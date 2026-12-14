@@ -3,111 +3,239 @@ import { Music, Loader2, Play, Plus, Heart, Check, Info, Download, Upload } from
 import { Track, Playlist } from "../types";
 import { aeroFetch } from "../lib/api";
 
-function parseCSVLine(line: string): string[] {
-  const result: string[] = [];
+type ParsedTrack = {
+  title: string;
+  artist: string;
+  album?: string;
+  duration?: string;
+  thumbnail?: string;
+  genre?: string;
+};
+
+function formatDurationValue(raw: unknown): string | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    // Values >= 1000 are treated as milliseconds; smaller values as seconds
+    const totalSecs = raw >= 1000 ? Math.floor(raw / 1000) : Math.floor(raw);
+    const mins = Math.floor(totalSecs / 60);
+    const secs = totalSecs % 60;
+    return `${mins}:${String(secs).padStart(2, "0")}`;
+  }
+  const str = String(raw).trim();
+  if (!str) return undefined;
+  if (/^\d+:\d{1,2}(:\d{1,2})?$/.test(str)) {
+    return str;
+  }
+  if (/^\d+$/.test(str)) {
+    const num = parseInt(str, 10);
+    const totalSecs = num >= 1000 ? Math.floor(num / 1000) : num;
+    const mins = Math.floor(totalSecs / 60);
+    const secs = totalSecs % 60;
+    return `${mins}:${String(secs).padStart(2, "0")}`;
+  }
+  return undefined;
+}
+
+function parseCSVRows(text: string, delimiter = ","): string[][] {
+  const cleanText = text.replace(/^\uFEFF/, ""); // Strip UTF-8 BOM
+  const rows: string[][] = [];
+  let row: string[] = [];
   let current = "";
   let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const char = line[i];
+
+  for (let i = 0; i < cleanText.length; i++) {
+    const char = cleanText[i];
+    const next = cleanText[i + 1];
+
     if (char === '"') {
-      inQuotes = !inQuotes;
-    } else if (char === ',' && !inQuotes) {
-      result.push(current.trim().replace(/^"|"$/g, ''));
+      if (inQuotes && next === '"') {
+        current += '"';
+        i++; // Skip escaped quote
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (char === delimiter && !inQuotes) {
+      row.push(current.trim());
+      current = "";
+    } else if ((char === "\r" || char === "\n") && !inQuotes) {
+      if (char === "\r" && next === "\n") i++;
+      row.push(current.trim());
+      if (row.some((cell) => cell.length > 0)) {
+        rows.push(row);
+      }
+      row = [];
       current = "";
     } else {
       current += char;
     }
   }
-  result.push(current.trim().replace(/^"|"$/g, ''));
-  return result;
+
+  row.push(current.trim());
+  if (row.some((cell) => cell.length > 0)) {
+    rows.push(row);
+  }
+  return rows;
 }
 
-function parseCSV(text: string): { title: string; artist: string; album?: string; duration?: string; thumbnail?: string }[] {
-  const lines = text.split(/\r?\n/);
-  if (lines.length < 2) return [];
-  
-  // Parse headers
-  const headers = parseCSVLine(lines[0]);
-  
-  // Find column indices
-  const titleAliases = ["track name", "title", "name", "trackname", "song"];
-  const artistAliases = ["artist name(s)", "artist", "artistname", "artist name", "artists", "artist(s)"];
-  const albumAliases = ["album name", "album", "collection"];
-  const durationAliases = ["duration", "time", "length", "duration_ms", "durationms"];
-  const coverAliases = ["image", "cover", "thumbnail", "art", "artwork", "imageurl", "coverurl"];
-  
-  const titleIdx = headers.findIndex(h => titleAliases.includes(h.toLowerCase().trim()));
-  const artistIdx = headers.findIndex(h => artistAliases.includes(h.toLowerCase().trim()));
-  const albumIdx = headers.findIndex(h => albumAliases.includes(h.toLowerCase().trim()));
-  const durationIdx = headers.findIndex(h => durationAliases.includes(h.toLowerCase().trim()));
-  const coverIdx = headers.findIndex(h => coverAliases.includes(h.toLowerCase().trim()));
-  
+function normalizeHeader(h: string): string {
+  return h.replace(/^\uFEFF/, "").toLowerCase().trim().replace(/\s+/g, " ");
+}
+
+function findHeaderIndex(headers: string[], aliases: string[]): number {
+  const normalized = headers.map(normalizeHeader);
+  for (const alias of aliases) {
+    const idx = normalized.indexOf(alias);
+    if (idx !== -1) return idx;
+  }
+  return -1;
+}
+
+function parseCSV(text: string): ParsedTrack[] {
+  const firstLine = text.replace(/^\uFEFF/, "").split(/\r?\n/, 1)[0] || "";
+  const delimiter =
+    (firstLine.match(/;/g)?.length || 0) > (firstLine.match(/,/g)?.length || 0)
+      ? ";"
+      : (firstLine.match(/\t/g)?.length || 0) > (firstLine.match(/,/g)?.length || 0)
+      ? "\t"
+      : ",";
+
+  const rows = parseCSVRows(text, delimiter);
+  if (rows.length < 2) return [];
+
+  const headers = rows[0];
+
+  const titleAliases = ["track name", "title", "name", "trackname", "track_name", "song", "song name"];
+  const artistAliases = ["artist name(s)", "artist(s)", "artist name", "artists", "artist", "artistname", "artist_name"];
+  const albumAliases = ["album name", "album", "collection", "albumname", "album_name"];
+  const durationAliases = ["duration (ms)", "track duration (ms)", "duration_ms", "durationms", "duration", "time", "length"];
+  const coverAliases = ["album image url", "track image url", "image url", "cover url", "image", "cover", "thumbnail", "art", "artwork", "imageurl", "coverurl"];
+  const genreAliases = ["genres", "genre", "artist genres"];
+
+  const titleIdx = findHeaderIndex(headers, titleAliases);
+  const artistIdx = findHeaderIndex(headers, artistAliases);
+  const albumIdx = findHeaderIndex(headers, albumAliases);
+  const durationIdx = findHeaderIndex(headers, durationAliases);
+  const coverIdx = findHeaderIndex(headers, coverAliases);
+  const genreIdx = findHeaderIndex(headers, genreAliases);
+
   if (titleIdx === -1 || artistIdx === -1) {
     throw new Error("Could not find Title or Artist columns in CSV file.");
   }
-  
-  const tracks: { title: string; artist: string; album?: string; duration?: string; thumbnail?: string }[] = [];
-  for (let i = 1; i < lines.length; i++) {
-    if (!lines[i].trim()) continue;
-    const cols = parseCSVLine(lines[i]);
-    const title = cols[titleIdx] || "";
-    const artist = cols[artistIdx] || "";
+
+  const tracks: ParsedTrack[] = [];
+  for (let i = 1; i < rows.length; i++) {
+    const cols = rows[i];
+    const title = (cols[titleIdx] || "").trim();
+    // Exportify separates multiple artists with semicolons or commas; normalize cleanly
+    const rawArtist = (cols[artistIdx] || "").trim();
+    const artist = rawArtist.includes(";")
+      ? rawArtist.split(";").map((a) => a.trim()).filter(Boolean).join(", ")
+      : rawArtist;
+
     if (title && artist) {
-      const album = albumIdx !== -1 ? cols[albumIdx] : undefined;
-      let duration = durationIdx !== -1 ? cols[durationIdx] : undefined;
-      const thumbnail = coverIdx !== -1 ? cols[coverIdx] : undefined;
-      
-      if (duration && /^\d+$/.test(duration)) {
-        const ms = parseInt(duration, 10);
-        const mins = Math.floor(ms / 60000);
-        const secs = Math.floor((ms % 60000) / 1000);
-        duration = `${mins}:${String(secs).padStart(2, "0")}`;
-      }
-      
-      tracks.push({ title, artist, album, duration, thumbnail });
+      const album = albumIdx !== -1 && cols[albumIdx] ? cols[albumIdx].trim() : undefined;
+      const duration = durationIdx !== -1 ? formatDurationValue(cols[durationIdx]) : undefined;
+      const rawThumb = coverIdx !== -1 && cols[coverIdx] ? cols[coverIdx].trim() : undefined;
+      const thumbnail = rawThumb && rawThumb.startsWith("http") ? rawThumb : undefined;
+      const rawGenre = genreIdx !== -1 && cols[genreIdx] ? cols[genreIdx].split(",")[0]?.trim() : undefined;
+      const genre = rawGenre || undefined;
+
+      tracks.push({ title, artist, album, duration, thumbnail, genre });
     }
   }
   return tracks;
 }
 
-function parseJSON(text: string): { title: string; artist: string; album?: string; duration?: string; thumbnail?: string }[] {
-  const data = JSON.parse(text);
-  const items = Array.isArray(data) ? data : (data.tracks || data.items || []);
-  if (!Array.isArray(items)) {
+function parseJSON(text: string): ParsedTrack[] {
+  const cleanText = text.replace(/^\uFEFF/, "");
+  const data = JSON.parse(cleanText);
+
+  let items: any[] = [];
+  if (Array.isArray(data)) {
+    items = data;
+  } else if (Array.isArray(data.tracks)) {
+    items = data.tracks;
+  } else if (Array.isArray(data.items)) {
+    items = data.items;
+  } else if (Array.isArray(data.playlists) && data.playlists.length > 0) {
+    // Spotify GDPR export (Playlist1.json) structure
+    items = data.playlists.flatMap((pl: any) => pl.items || pl.tracks || []);
+  } else {
     throw new Error("Invalid JSON structure: expected an array of tracks.");
   }
-  return items.map((item: any) => {
-    const trackObj = item.track || item;
-    const title = trackObj.title || trackObj.name || trackObj.trackName || trackObj.track_name;
-    let artist = trackObj.artist || trackObj.artists || trackObj.artistName || trackObj.artist_name;
-    if (Array.isArray(artist)) {
-      artist = artist.map((a: any) => typeof a === 'string' ? a : (a.name || a.display_name)).join(", ");
-    } else if (typeof artist === 'object' && artist !== null) {
-      artist = artist.name || artist.display_name;
-    }
-    
-    const album = trackObj.album?.name || trackObj.albumName || trackObj.album || (typeof trackObj.collectionName === 'string' ? trackObj.collectionName : undefined);
-    
-    let duration = trackObj.duration || trackObj.duration_ms || trackObj.durationms || trackObj.time || trackObj.length;
-    if (duration && typeof duration === 'number') {
-      const mins = Math.floor(duration / 60000);
-      const secs = Math.floor((duration % 60000) / 1000);
-      duration = `${mins}:${String(secs).padStart(2, "0")}`;
-    }
-    
-    let thumbnail = trackObj.thumbnail || trackObj.image || trackObj.coverUrl || trackObj.cover_url || trackObj.artworkUrl100;
-    if (!thumbnail && trackObj.album?.images && Array.isArray(trackObj.album.images) && trackObj.album.images.length > 0) {
-      thumbnail = trackObj.album.images[0]?.url || trackObj.album.images[0]?.uri;
-    }
-    
-    return {
-      title: typeof title === 'string' ? title : "Unknown Title",
-      artist: typeof artist === 'string' ? artist : "Unknown Artist",
-      album: typeof album === 'string' ? album : undefined,
-      duration: typeof duration === 'string' ? duration : undefined,
-      thumbnail: typeof thumbnail === 'string' ? thumbnail : undefined,
-    };
-  }).filter(t => t.title !== "Unknown Title");
+
+  return items
+    .map((item: any): ParsedTrack | null => {
+      if (!item || typeof item !== "object") return null;
+      const trackObj = item.track || item;
+      const title =
+        trackObj.title ||
+        trackObj.name ||
+        trackObj.trackName ||
+        trackObj.track_name ||
+        item.trackName;
+
+      let artist =
+        trackObj.artist ||
+        trackObj.artists ||
+        trackObj.artistName ||
+        trackObj.artist_name ||
+        item.artistName;
+
+      if (Array.isArray(artist)) {
+        artist = artist
+          .map((a: any) => (typeof a === "string" ? a : a?.name || a?.display_name))
+          .filter(Boolean)
+          .join(", ");
+      } else if (typeof artist === "object" && artist !== null) {
+        artist = artist.name || artist.display_name;
+      }
+
+      const album =
+        trackObj.album?.name ||
+        trackObj.albumName ||
+        trackObj.album_name ||
+        (typeof trackObj.album === "string" ? trackObj.album : undefined) ||
+        (typeof trackObj.collectionName === "string" ? trackObj.collectionName : undefined);
+
+      const duration = formatDurationValue(
+        trackObj.duration ??
+          trackObj.duration_ms ??
+          trackObj.durationms ??
+          trackObj.time ??
+          trackObj.length
+      );
+
+      let thumbnail =
+        trackObj.thumbnail ||
+        trackObj.image ||
+        trackObj.imageUrl ||
+        trackObj.coverUrl ||
+        trackObj.cover_url ||
+        trackObj.artworkUrl100;
+      if (!thumbnail && Array.isArray(trackObj.album?.images) && trackObj.album.images.length > 0) {
+        thumbnail = trackObj.album.images[0]?.url || trackObj.album.images[0]?.uri;
+      }
+
+      const genre =
+        typeof trackObj.genre === "string"
+          ? trackObj.genre
+          : Array.isArray(trackObj.genres) && trackObj.genres[0]
+          ? String(trackObj.genres[0])
+          : undefined;
+
+      if (typeof title !== "string" || !title.trim()) return null;
+
+      return {
+        title: title.trim(),
+        artist: typeof artist === "string" && artist.trim() ? artist.trim() : "Unknown Artist",
+        album: typeof album === "string" && album.trim() ? album.trim() : undefined,
+        duration,
+        thumbnail: typeof thumbnail === "string" && thumbnail.startsWith("http") ? thumbnail : undefined,
+        genre,
+      };
+    })
+    .filter((t): t is ParsedTrack => t !== null);
 }
 
 interface SpotifyImporterProps {
@@ -158,7 +286,7 @@ export default function SpotifyImporter({
       }
 
       try {
-        let parsedTracks: { title: string; artist: string }[] = [];
+        let parsedTracks: ParsedTrack[] = [];
         const fileName = file.name.toLowerCase();
 
         if (fileName.endsWith(".csv")) {
@@ -176,25 +304,47 @@ export default function SpotifyImporter({
         setStatusText(`Resolving ${parsedTracks.length} tracks using AeroAI...`);
 
         const playlistName = file.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ");
-        const response = await aeroFetch("/api/import-tracks", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ playlistName, tracks: parsedTracks }),
-          timeout: 180000, // 3 minutes timeout for large playlists
-        });
+        try {
+          const response = await aeroFetch("/api/import-tracks", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ playlistName, tracks: parsedTracks }),
+            timeout: 180000, // 3 minutes timeout for large playlists
+          });
 
-        const data = await response.json();
-        if (data.success && data.tracks && data.tracks.length > 0) {
-          const newPlaylist: Playlist = {
-            id: `spotify-file-${Date.now()}`,
-            name: data.playlistName || "Imported Playlist",
-            description: `Imported from ${file.name} containing ${data.tracks.length} matched tracks.`,
-            tracks: data.tracks,
-            coverUrl: data.tracks[0]?.thumbnail || ""
-          };
-          setImportedPlaylist(newPlaylist);
-        } else {
-          setFileError(data.error || "Failed to resolve tracks on the server.");
+          const data = await response.json();
+          if (data.success && data.tracks && data.tracks.length > 0) {
+            const newPlaylist: Playlist = {
+              id: `spotify-file-${Date.now()}`,
+              name: data.playlistName || playlistName || "Imported Playlist",
+              description: `Imported from ${file.name} containing ${data.tracks.length} matched tracks.`,
+              tracks: data.tracks,
+              coverUrl: data.tracks.find((t: any) => t.thumbnail)?.thumbnail || ""
+            };
+            setImportedPlaylist(newPlaylist);
+          } else {
+            setFileError(data.error || "Failed to resolve tracks on the server.");
+          }
+        } catch (netErr) {
+          // Offline / standalone fallback: build playable playlist directly from locally parsed metadata
+          const fallbackCover = parsedTracks.find((t) => t.thumbnail)?.thumbnail || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop";
+          const stamp = Date.now();
+          const localTracks: Track[] = parsedTracks.map((t, idx) => ({
+            id: `spotify-imp-${stamp}-${idx}`,
+            title: t.title,
+            artist: t.artist,
+            album: t.album || t.title,
+            thumbnail: t.thumbnail || fallbackCover,
+            duration: t.duration || "3:30",
+            genre: t.genre || "Music",
+          }));
+          setImportedPlaylist({
+            id: `spotify-file-${stamp}`,
+            name: playlistName || "Imported Playlist",
+            description: `Imported from ${file.name} containing ${localTracks.length} tracks.`,
+            tracks: localTracks,
+            coverUrl: fallbackCover,
+          });
         }
       } catch (err: any) {
         let errorMsg = err?.message || "An error occurred while parsing the file.";
