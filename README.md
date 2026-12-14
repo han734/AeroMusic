@@ -6,8 +6,8 @@
 
 **Your music, everywhere — ad-free streaming, offline downloads, live co-listening, and cross-device sync for Windows and Android.**
 
-[![Windows](https://img.shields.io/badge/Windows-Desktop_App-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#-available-platforms)
-[![Android](https://img.shields.io/badge/Android-Mobile_APK-3DDC84?style=for-the-badge&logo=android&logoColor=black)](#-available-platforms)
+[![Windows](https://img.shields.io/badge/Windows-Desktop_App-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/han734/AeroMusic/releases/download/Initial-release/AeroMusicInstaller.exe)
+[![Android](https://img.shields.io/badge/Android-Mobile_APK-3DDC84?style=for-the-badge&logo=android&logoColor=black)](https://github.com/han734/AeroMusic/releases/download/Initial-release/AeroMusic.apk)
 
 </div>
 
@@ -53,5 +53,7 @@ AeroMusic brings together seamless music streaming, offline listening, and socia
 
 ## Available Platforms
 
-- **Windows** — Desktop app with taskbar controls, Discord Rich Presence, and offline library support. *(Check **Releases** for the Windows installer.)*
-- **Android** — Mobile app with background playback, lock-screen controls, and standalone streaming. *(Check **Releases** for the latest `.apk`.)*
+- **Windows** — Desktop app with taskbar controls, Discord Rich Presence, and offline library support. ([Download AeroMusicInstaller.exe](https://github.com/han734/AeroMusic/releases/download/Initial-release/AeroMusicInstaller.exe))
+- **Android** — Mobile app with background playback, lock-screen controls, and standalone streaming. ([Download AeroMusic.apk](https://github.com/han734/AeroMusic/releases/download/Initial-release/AeroMusic.apk))
+
+See all release notes on the [Initial-release page](https://github.com/han734/AeroMusic/releases/tag/Initial-release).
