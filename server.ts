@@ -2460,7 +2460,7 @@ app.post("/api/dj/assistant", async (req, res) => {
   let replyText = "";
   let isFallback = false;
 
-  if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
+  if (!process.env.RENDER && (!apiKey || apiKey === "MY_GEMINI_API_KEY")) {
     try {
       console.log("[AI Sara] Executing local model text-generation...");
       const gen = await getLocalModel();
