@@ -228,7 +228,7 @@ export async function aeroFetch(endpoint: string, options: AeroFetchOptions = {}
     let timeoutMs = options.timeout;
     if (!timeoutMs) {
       if (endpoint.startsWith("/api/download") || endpoint.startsWith("/api/import")) {
-        timeoutMs = 180000; // 3 minutes for bulk downloads and imports
+        timeoutMs = 300000; // 5 minutes for bulk downloads and full-playlist imports
       } else if (endpoint.startsWith("/api/resolve") || endpoint.startsWith("/api/stream-url") || endpoint.startsWith("/api/auth/")) {
         timeoutMs = 25000; // 25s for stream/resolution/auth
       } else {

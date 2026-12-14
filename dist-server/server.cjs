@@ -66465,9 +66465,9 @@ app.post("/api/import-tracks", async (req, res) => {
   async function resolveTrackMetadata(title, artist) {
     try {
       const query = `${artist} ${title}`;
-      const searchRes = await ytMusicSearch(query);
-      if (searchRes.allTracks.length > 0) {
-        const best = searchRes.allTracks[0];
+      const songs = await ytMusicSearchSongs(query, 1);
+      if (songs.length > 0) {
+        const best = songs[0];
         return {
           id: best.id,
           thumbnail: best.thumbnail,
@@ -66483,9 +66483,13 @@ app.post("/api/import-tracks", async (req, res) => {
   }
   const resolvedTracks = [];
   let primaryPlaylistCover = "";
-  const maxEnrichCount = Math.min(inputTracks.length, 25);
-  const concurrencyLimit = 8;
+  const concurrencyLimit = 12;
+  let clientDisconnected = false;
+  req.on("close", () => {
+    clientDisconnected = true;
+  });
   for (let i = 0; i < inputTracks.length; i += concurrencyLimit) {
+    if (clientDisconnected) break;
     const chunk = inputTracks.slice(i, i + concurrencyLimit);
     const chunkPromises = chunk.map(async (t, chunkIdx) => {
       const globalIdx = i + chunkIdx;
@@ -66507,7 +66511,7 @@ app.post("/api/import-tracks", async (req, res) => {
       let finalAlbum = t.album;
       let finalDuration = t.duration;
       let finalGenre = t.genre || "Music";
-      if (globalIdx < maxEnrichCount && (!finalThumbnail || !finalId)) {
+      if (!finalThumbnail || !finalId) {
         try {
           const ytmMeta = await resolveTrackMetadata(title, artist);
           if (ytmMeta.id) finalId = ytmMeta.id;

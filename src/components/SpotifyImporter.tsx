@@ -309,7 +309,7 @@ export default function SpotifyImporter({
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ playlistName, tracks: parsedTracks }),
-            timeout: 180000, // 3 minutes timeout for large playlists
+            timeout: 300000, // 5 minutes timeout for full metadata resolution on large playlists
           });
 
           const data = await response.json();
