@@ -1,8 +1,14 @@
 <div align="center">
 
+<img src="public/logo.png" alt="AeroMusic Logo" width="128" height="128" />
+
 # AeroMusic
 
 **Your music, everywhere — ad-free streaming, offline downloads, live co-listening, and cross-device sync for Windows, Android, and Web.**
+
+[![Windows](https://img.shields.io/badge/Windows-Desktop_App-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#-available-platforms)
+[![Android](https://img.shields.io/badge/Android-Mobile_APK-3DDC84?style=for-the-badge&logo=android&logoColor=black)](#-available-platforms)
+[![Web](https://img.shields.io/badge/Web-Browser_Player-8B5CF6?style=for-the-badge&logo=googlechrome&logoColor=white)](#-available-platforms)
 
 </div>
 
@@ -11,6 +17,19 @@
 ## Why AeroMusic?
 
 AeroMusic brings together seamless music streaming, offline listening, and social features in one clean, fast app — whether you're at your desk on Windows, on the go with Android, or listening in your browser.
+
+---
+
+## Screenshots
+
+### Home & Active Playback
+![AeroMusic Home & Player](docs/screenshots/home-player.png)
+
+### My Music Library
+![AeroMusic Library](docs/screenshots/music-library.png)
+
+### Desktop App & Search
+![AeroMusic Desktop](docs/screenshots/desktop-search.png)
 
 ---
 
@@ -48,6 +67,6 @@ AeroMusic brings together seamless music streaming, offline listening, and socia
 
 ## Available Platforms
 
-- **Windows** — Desktop app with taskbar controls, Discord Rich Presence, and offline library support.
-- **Android** — Mobile app with background playback, lock-screen controls, and standalone streaming.
+- **Windows** — Desktop app with taskbar controls, Discord Rich Presence, and offline library support. *(Check **Releases** for the Windows installer.)*
+- **Android** — Mobile app with background playback, lock-screen controls, and standalone streaming. *(Check **Releases** for the latest `.apk`.)*
 - **Web** — Stream directly from any modern browser with full account sync.
