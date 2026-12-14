@@ -31,7 +31,8 @@
         <service
             android:name=".MediaNotificationService"
             android:foregroundServiceType="mediaPlayback"
-            android:exported="false" />
+            android:exported="false"
+            android:stopWithTask="false" />
 
         <!-- Media button receiver -->
         <receiver android:name="androidx.media.session.MediaButtonReceiver"

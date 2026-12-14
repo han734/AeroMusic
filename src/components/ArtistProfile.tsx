@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Play, Sparkles, Loader2, Check, Music } from "lucide-react";
 import { Track } from "../types";
 import { aeroFetch } from "../lib/api";
+import { ytMusicGetArtistProfile } from "../lib/ytMusicService";
 
 interface Album {
   title: string;
@@ -48,14 +49,49 @@ export default function ArtistProfile({
       body: JSON.stringify({ artistName })
     })
       .then(res => res.json())
-      .then(data => {
-        if (active && data.success) {
+      .then(async data => {
+        if (active && data.success && data.popularTracks && data.popularTracks.length > 0) {
           setProfile(data);
+          setLoading(false);
+          return;
+        }
+        // Direct client fallback
+        const direct = await ytMusicGetArtistProfile(artistName);
+        if (active) {
+          setProfile({
+            artistName: direct.artistName,
+            artistImageUrl: (direct.albums[0]?.thumbnail || direct.topSongs[0]?.thumbnail || ""),
+            popularTracks: direct.topSongs,
+            albums: direct.albums.map(a => ({
+              title: a.title,
+              artist: a.artist,
+              thumbnail: a.thumbnail,
+              releaseDate: a.year || "",
+              genre: a.genre || "Music"
+            }))
+          });
           setLoading(false);
         }
       })
-      .catch(err => {
-        console.error("Failed to load artist profile:", err);
+      .catch(async err => {
+        console.warn("Backend artist profile failed, using client fallback:", err);
+        try {
+          const direct = await ytMusicGetArtistProfile(artistName);
+          if (active) {
+            setProfile({
+              artistName: direct.artistName,
+              artistImageUrl: (direct.albums[0]?.thumbnail || direct.topSongs[0]?.thumbnail || ""),
+              popularTracks: direct.topSongs,
+              albums: direct.albums.map(a => ({
+                title: a.title,
+                artist: a.artist,
+                thumbnail: a.thumbnail,
+                releaseDate: a.year || "",
+                genre: a.genre || "Music"
+              }))
+            });
+          }
+        } catch {}
         if (active) setLoading(false);
       });
 
@@ -175,8 +211,8 @@ export default function ArtistProfile({
                         <img src={track.thumbnail} alt={track.title} className="w-full h-full object-cover" />
                       </div>
 
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-zinc-200 truncate group-hover:text-white transition">
+                      <div className="min-w-0 flex-1 pr-1">
+                        <p className="text-sm font-semibold text-zinc-200 line-clamp-2 leading-snug break-words group-hover:text-white transition">
                           {track.title}
                         </p>
                         <button 

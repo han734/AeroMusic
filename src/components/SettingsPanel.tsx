@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { Sliders, Volume2, Download, Zap, Radio, Layers, Check, RefreshCw, Link2, Sun, Moon } from "lucide-react";
-import { getApiBaseUrl, saveApiBaseUrl } from "../lib/api";
+import { Sliders, Volume2, Download, Zap, Radio, Layers, Check, RefreshCw, Link2, Sun, Moon, MessageSquare, Activity } from "lucide-react";
+import { getApiBaseUrl, saveApiBaseUrl, aeroFetch, autoDiscoverLanServer } from "../lib/api";
+import { SupportTicket } from "../types";
 import AuthPanel from "./AuthPanel";
 
 interface SettingsPanelProps {
@@ -9,6 +10,9 @@ interface SettingsPanelProps {
   onLogout: () => void;
   theme: string;
   onThemeChange: (theme: string) => void;
+  onOpenSupportModal?: (tab?: "new" | "list") => void;
+  supportTickets?: SupportTicket[];
+  onRefreshTickets?: () => void;
 }
 
 interface EQSliders {
@@ -28,7 +32,59 @@ const PRESETS: Record<string, EQSliders> = {
   vocal: { hz60: -3, hz230: -1, hz910: 4, hz4k: 5, hz14k: 2 }
 };
 
-export default function SettingsPanel({ currentUser, onLoginSuccess, onLogout, theme, onThemeChange }: SettingsPanelProps) {
+export default function SettingsPanel({
+  currentUser,
+  onLoginSuccess,
+  onLogout,
+  theme,
+  onThemeChange,
+  onOpenSupportModal,
+  supportTickets,
+  onRefreshTickets
+}: SettingsPanelProps) {
+  const [internalTickets, setInternalTickets] = useState<SupportTicket[]>([]);
+  const [loadingTickets, setLoadingTickets] = useState<boolean>(false);
+
+  const activeTickets = supportTickets !== undefined ? supportTickets : internalTickets;
+
+  const handleRefreshTickets = async () => {
+    if (onRefreshTickets) {
+      onRefreshTickets();
+    }
+    setLoadingTickets(true);
+    try {
+      const headers: Record<string, string> = {};
+      const token = localStorage.getItem("aero-session-token");
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+
+      let ids: string[] = [];
+      try {
+        ids = JSON.parse(localStorage.getItem("aero-my-ticket-ids") || "[]");
+      } catch {}
+
+      const params = new URLSearchParams();
+      if (currentUser?.username) params.set("username", currentUser.username);
+      if (ids.length > 0) params.set("ids", ids.join(","));
+
+      const query = params.toString() ? `?${params.toString()}` : "";
+      const res = await aeroFetch(`/api/support/my-tickets${query}`, { headers });
+      const data = await res.json();
+      if (res.ok && data.success && Array.isArray(data.tickets)) {
+        setInternalTickets(data.tickets);
+      }
+    } catch (e) {
+      console.warn("Failed to load settings tickets:", e);
+    } finally {
+      setLoadingTickets(false);
+    }
+  };
+
+  useEffect(() => {
+    if (supportTickets === undefined) {
+      handleRefreshTickets();
+    }
+  }, [currentUser?.username]);
+
   const [eqEnabled, setEqEnabled] = useState<boolean>(true);
   const [eqPreset, setEqPreset] = useState<string>("flat");
   const [sliders, setSliders] = useState<EQSliders>({
@@ -49,6 +105,28 @@ export default function SettingsPanel({ currentUser, onLoginSuccess, onLogout, t
     return localStorage.getItem("aero-show-devtools") === "true";
   });
   const [localLogs, setLocalLogs] = useState<string[]>([]);
+  const [discordRpcEnabled, setDiscordRpcEnabled] = useState<boolean>(() => {
+    return localStorage.getItem("aero_discord_rpc_enabled") !== "false";
+  });
+  const [discordClientId, setDiscordClientId] = useState<string>(() => {
+    return localStorage.getItem("aero_discord_client_id") || "";
+  });
+  const [discordSaved, setDiscordSaved] = useState<boolean>(false);
+
+  const handleSaveDiscord = () => {
+    localStorage.setItem("aero_discord_rpc_enabled", discordRpcEnabled ? "true" : "false");
+    localStorage.setItem("aero_discord_client_id", discordClientId.trim());
+    if (typeof window !== "undefined" && (window as any).electronAPI) {
+      if ((window as any).electronAPI.setDiscordEnabled) {
+        (window as any).electronAPI.setDiscordEnabled(discordRpcEnabled);
+      }
+      if ((window as any).electronAPI.setDiscordClientId) {
+        (window as any).electronAPI.setDiscordClientId(discordClientId.trim() || undefined);
+      }
+    }
+    setDiscordSaved(true);
+    setTimeout(() => setDiscordSaved(false), 2500);
+  };
 
 
   useEffect(() => {
@@ -128,6 +206,31 @@ export default function SettingsPanel({ currentUser, onLoginSuccess, onLogout, t
     saveApiBaseUrl("");
     setApiEndpoint("");
     window.location.reload();
+  };
+
+  const [isScanningEndpoint, setIsScanningEndpoint] = useState<boolean>(false);
+  const [scanEndpointStatus, setScanEndpointStatus] = useState<string | null>(null);
+
+  const handleAutoDiscoverEndpoint = async () => {
+    setIsScanningEndpoint(true);
+    setScanEndpointStatus("Scanning Wi-Fi network for AeroMusic PC server...");
+    try {
+      const found = await autoDiscoverLanServer();
+      if (found) {
+        setApiEndpoint(found);
+        setScanEndpointStatus(`Found server at ${found}! Saving & reloading...`);
+        setTimeout(() => {
+          saveApiBaseUrl(found);
+          window.location.reload();
+        }, 800);
+      } else {
+        setScanEndpointStatus("No PC server found on this Wi-Fi. Check that AeroMusic is open on your PC.");
+      }
+    } catch {
+      setScanEndpointStatus("Scan failed. Check your network.");
+    } finally {
+      setIsScanningEndpoint(false);
+    }
   };
 
   const saveSetting = (key: string, value: any) => {
@@ -602,7 +705,22 @@ export default function SettingsPanel({ currentUser, onLoginSuccess, onLogout, t
 
             <div className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-zinc-400 mb-2">Server Endpoint URL</label>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-xs font-bold text-zinc-400">Server Endpoint URL</label>
+                  <button
+                    type="button"
+                    onClick={handleAutoDiscoverEndpoint}
+                    disabled={isScanningEndpoint}
+                    className="text-[10px] bg-violet-600/20 hover:bg-violet-600/40 text-violet-300 border border-violet-500/30 font-bold px-2 py-0.5 rounded cursor-pointer transition flex items-center gap-1 disabled:opacity-50"
+                  >
+                    {isScanningEndpoint ? "Scanning Wi-Fi..." : "🔍 Auto-Detect PC"}
+                  </button>
+                </div>
+                {scanEndpointStatus && (
+                  <p className="text-[10px] text-violet-300 font-mono bg-violet-950/40 p-2 rounded-lg border border-violet-800/50 mb-2">
+                    {scanEndpointStatus}
+                  </p>
+                )}
                 <div className="relative">
                   <input
                     type="text"
@@ -643,7 +761,215 @@ export default function SettingsPanel({ currentUser, onLoginSuccess, onLogout, t
               </div>
             </div>
           </div>
+
+          {/* Discord Rich Presence (Desktop / Electron) */}
+          <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-2xl p-5 backdrop-blur-sm shadow-xl">
+            <div className="flex items-center justify-between pb-3 mb-4 border-b border-zinc-800/50">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-[#5865F2]/10 rounded-lg text-[#5865F2]">
+                  <Activity size={18} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                    Discord Rich Presence
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#5865F2]/20 text-[#5865F2] border border-[#5865F2]/30">
+                      Windows Desktop
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">Show currently playing songs & scrubber on your Discord profile.</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setDiscordRpcEnabled(!discordRpcEnabled)}
+                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
+                  discordRpcEnabled ? "bg-[#5865F2]" : "bg-zinc-800"
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                    discordRpcEnabled ? "translate-x-6" : "translate-x-1"
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-zinc-400 mb-2">
+                  Discord Application Client ID <span className="text-zinc-500 font-normal">(Optional for custom name)</span>
+                </label>
+                <input
+                  type="text"
+                  value={discordClientId}
+                  onChange={(e) => setDiscordClientId(e.target.value)}
+                  placeholder="Default: 1038970224050962582"
+                  className="w-full bg-zinc-950 border border-zinc-850 rounded-xl py-2.5 px-3 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-[#5865F2] font-mono transition"
+                />
+              </div>
+
+              <button
+                onClick={handleSaveDiscord}
+                className="w-full bg-[#5865F2] hover:bg-[#4752C4] text-white font-bold text-xs py-2.5 px-4 rounded-xl cursor-pointer transition flex items-center justify-center gap-1.5 shadow-lg shadow-[#5865F2]/10"
+              >
+                {discordSaved ? "Saved Discord Settings!" : "Save Discord Settings"}
+              </button>
+
+              <div className="p-3 bg-zinc-950/60 border border-zinc-900 rounded-xl text-[10px] text-zinc-400 leading-relaxed font-medium space-y-1.5">
+                <span className="font-bold text-zinc-300 block mb-0.5">⚠️ Discord Setup Checklist:</span>
+                <p>1. Ensure the <strong>Discord Desktop App</strong> is open and running on your PC.</p>
+                <p>2. In Discord, go to <strong>User Settings (⚙️) → Activity Privacy</strong> and turn <strong>ON</strong>: <br/>
+                  <code className="text-emerald-400 font-mono">"Display current activity as a status message"</code>
+                </p>
+                <p>3. Make sure your Discord profile status is <strong>Online</strong>, <strong>Idle</strong>, or <strong>DND</strong> (not Invisible).</p>
+                <p>4. <em>Want it to say "Listening to AeroMusic"?</em> Go to <a href="https://discord.com/developers/applications" target="_blank" rel="noreferrer" className="text-[#5865F2] underline">discord.com/developers/applications</a>, click "New Application", name it <strong>AeroMusic</strong>, copy the Application ID and paste it above!</p>
+              </div>
+            </div>
+          </div>
         </div>
+      </div>
+
+      {/* Support & Admin Feedback Section */}
+      <div className="mt-8 bg-zinc-900/40 border border-zinc-800/80 rounded-2xl p-5 backdrop-blur-sm shadow-xl">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 mb-4 border-b border-zinc-800/50">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-violet-500/10 rounded-lg text-violet-400">
+              <MessageSquare size={18} />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <span>Support Complaints & Admin Feedback</span>
+                {activeTickets.some(t => !!t.adminReply) && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-600/30 text-violet-300 border border-violet-500/30">
+                    New Reply
+                  </span>
+                )}
+              </h3>
+              <p className="text-[11px] text-zinc-400 mt-0.5">
+                Check direct responses from admins on your reported issues and feature requests.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleRefreshTickets}
+              disabled={loadingTickets}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 border border-zinc-700/60 rounded-lg cursor-pointer transition"
+            >
+              <RefreshCw size={12} className={loadingTickets ? "animate-spin" : ""} />
+              Refresh
+            </button>
+            {onOpenSupportModal && (
+              <button
+                onClick={() => onOpenSupportModal("new")}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-violet-600 hover:bg-violet-500 rounded-lg cursor-pointer transition shadow-md shadow-violet-600/20"
+              >
+                <span>✍️</span> Raise Complaint
+              </button>
+            )}
+          </div>
+        </div>
+
+        {activeTickets.length === 0 ? (
+          <div className="p-6 rounded-xl bg-zinc-950/40 border border-zinc-900 text-center flex flex-col items-center justify-center">
+            <span className="text-3xl mb-2">💬</span>
+            <p className="text-xs font-bold text-white">No Support Tickets Yet</p>
+            <p className="text-[11px] text-zinc-400 mt-1 max-w-sm">
+              If you experience any issues or have feedback, submit a complaint. Our administrators will reply to you directly here.
+            </p>
+            {onOpenSupportModal && (
+              <button
+                onClick={() => onOpenSupportModal("new")}
+                className="mt-3 px-3 py-1.5 text-xs font-semibold text-violet-400 hover:text-violet-300 underline cursor-pointer"
+              >
+                Submit your first ticket &rarr;
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {activeTickets.slice(0, 5).map((ticket) => {
+              const isResolved = ticket.status === "Resolved";
+              const dateStr = ticket.createdAt
+                ? new Date(ticket.createdAt).toLocaleDateString(undefined, {
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit"
+                  })
+                : "";
+              const replyDateStr = ticket.repliedAt
+                ? new Date(ticket.repliedAt).toLocaleDateString(undefined, {
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit"
+                  })
+                : "";
+
+              return (
+                <div
+                  key={ticket.id}
+                  className="bg-zinc-950/60 border border-zinc-900/80 rounded-xl p-3.5 transition"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <span className="text-[10px] text-zinc-400 font-mono">{dateStr}</span>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                        isResolved
+                          ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
+                          : "bg-amber-500/10 text-amber-400 border-amber-500/30"
+                      }`}
+                    >
+                      {isResolved ? "✓ Resolved" : "⏳ In Progress"}
+                    </span>
+                  </div>
+
+                  <h4 className="text-xs font-bold text-white">{ticket.title}</h4>
+                  <p className="text-[11px] text-zinc-300 mt-1 leading-relaxed">
+                    {ticket.description}
+                  </p>
+
+                  {ticket.adminReply ? (
+                    <div className="mt-2.5 p-3 rounded-lg bg-violet-950/30 border border-violet-500/40 text-violet-200">
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-violet-300">
+                          <span>🛡️</span>
+                          <span>Admin Response:</span>
+                        </div>
+                        {replyDateStr && (
+                          <span className="text-[10px] text-zinc-400 font-mono">{replyDateStr}</span>
+                        )}
+                      </div>
+                      <p className="text-xs text-zinc-100 whitespace-pre-wrap leading-relaxed font-medium">
+                        {ticket.adminReply}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="mt-2 text-[10px] text-zinc-500 flex items-center gap-1.5 font-medium">
+                      <span>⏳</span>
+                      <span>Awaiting admin review.</span>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {onOpenSupportModal && (
+              <div className="pt-2 flex items-center justify-between border-t border-zinc-800/40">
+                <span className="text-[11px] text-zinc-500 font-medium">
+                  Showing {Math.min(5, activeTickets.length)} of {activeTickets.length} tickets
+                </span>
+                <button
+                  onClick={() => onOpenSupportModal("list")}
+                  className="text-xs font-bold text-violet-400 hover:text-violet-300 underline cursor-pointer"
+                >
+                  View All & Track Status in Support Center &rarr;
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="mt-8 bg-zinc-900/40 border border-zinc-800/80 rounded-2xl p-5 backdrop-blur-sm shadow-xl">

@@ -6,3 +6,14 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Bundled binaries
+tools/bin/*.exe
+tools/bin/*.dll
+!tools/bin/.gitkeep
+
+# Large Windows installers & local AI model weights (>100MB GitHub limit)
+release/windows/*.exe
+models/
+preview_*.png
+

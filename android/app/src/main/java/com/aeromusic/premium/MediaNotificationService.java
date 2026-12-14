@@ -61,8 +61,8 @@ public class MediaNotificationService extends Service implements
         @Override
         public void onReceive(Context context, Intent intent) {
             if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
-                pauseMediaPlayer();
-                broadcastAction("pause");
+                handlePauseAction();
+                showNotification(lastBitmap);
             }
         }
     };
@@ -89,11 +89,14 @@ public class MediaNotificationService extends Service implements
     };
 
     // Last known metadata/playback state for redraw
-    private String  lastTitle     = "";
-    private String  lastArtist    = "";
-    private String  lastArtwork   = "";
-    private boolean lastIsPlaying = false;
-    private Bitmap  lastBitmap    = null;
+    private String  lastTitle      = "";
+    private String  lastArtist     = "";
+    private String  lastArtwork    = "";
+    private boolean lastIsPlaying  = false;
+    private long    lastDurationMs = 0;
+    private long    lastPositionMs = 0;
+    private Bitmap  lastBitmap     = null;
+    private PowerManager.WakeLock wakeLock = null;
 
     // -------------------------------------------------------------------------
 
@@ -103,6 +106,15 @@ public class MediaNotificationService extends Service implements
         createNotificationChannel();
 
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AeroMusic:PlaybackWakeLock");
+                wakeLock.setReferenceCounted(false);
+            }
+        } catch (Exception e) {
+            android.util.Log.w("AeroMusicService", "Could not initialize WakeLock: " + e.getMessage());
+        }
 
         // MediaSessionCompat setup
         ComponentName mbr = new ComponentName(this, MediaButtonReceiver.class);
@@ -126,10 +138,12 @@ public class MediaNotificationService extends Service implements
             }
             @Override
             public void onSeekTo(long pos) {
-                if (mediaPlayer != null) {
+                lastPositionMs = pos;
+                if (mediaPlayer != null && isPrepared) {
                     mediaPlayer.seekTo((int) pos);
-                    updateMediaSession();
                 }
+                updateMediaSession();
+                broadcastSeek(pos / 1000.0);
             }
         });
         
@@ -151,16 +165,52 @@ public class MediaNotificationService extends Service implements
         progressHandler.post(progressUpdater);
     }
 
-    private void handlePlayAction() {
-        if (requestAudioFocus()) {
-            playMediaPlayer();
-            broadcastAction("play");
+    private void acquireWakeLock() {
+        if (wakeLock != null && !wakeLock.isHeld()) {
+            try {
+                wakeLock.acquire(24 * 60 * 60 * 1000L);
+            } catch (Exception e) {
+                android.util.Log.w("AeroMusicService", "Failed to acquire wakeLock: " + e.getMessage());
+            }
         }
     }
 
+    private void releaseWakeLock() {
+        if (wakeLock != null && wakeLock.isHeld()) {
+            try {
+                wakeLock.release();
+            } catch (Exception e) {
+                android.util.Log.w("AeroMusicService", "Failed to release wakeLock: " + e.getMessage());
+            }
+        }
+    }
+
+    private void handlePlayAction() {
+        lastIsPlaying = true;
+        acquireWakeLock();
+        requestAudioFocus();
+        playMediaPlayer();
+        broadcastAction("play");
+        updateMediaSession();
+        showNotification(lastBitmap);
+    }
+
     private void handlePauseAction() {
+        lastIsPlaying = false;
+        releaseWakeLock();
         pauseMediaPlayer();
         broadcastAction("pause");
+        updateMediaSession();
+        showNotification(lastBitmap);
+        stopForeground(false);
+    }
+
+    private void broadcastSeek(double seconds) {
+        Intent i = new Intent(BROADCAST_ACTION);
+        i.setPackage(getPackageName());
+        i.putExtra("action", "seek");
+        i.putExtra("position", seconds);
+        sendBroadcast(i);
     }
 
     private void initMediaPlayer() {
@@ -207,6 +257,8 @@ public class MediaNotificationService extends Service implements
                 broadcastAction("prev");
                 return START_STICKY;
             case ACTION_STOP:
+                lastIsPlaying = false;
+                releaseWakeLock();
                 stopForeground(true);
                 stopSelf();
                 return START_NOT_STICKY;
@@ -218,10 +270,22 @@ public class MediaNotificationService extends Service implements
         lastArtwork   = intent.getStringExtra("artwork"); if (lastArtwork == null) lastArtwork = "";
         lastIsPlaying = intent.getBooleanExtra("isPlaying", false);
 
+        long durationMs = intent.getLongExtra("durationMs", 0);
+        long positionMs = intent.getLongExtra("positionMs", 0);
+        if (durationMs > 0) lastDurationMs = durationMs;
+        if (positionMs >= 0) lastPositionMs = positionMs;
+
+        if (lastIsPlaying) {
+            acquireWakeLock();
+            requestAudioFocus();
+        } else {
+            releaseWakeLock();
+        }
+
         String url = intent.getStringExtra("url");
         int seekToMs = intent.getIntExtra("seekTo", -1);
 
-        // Handle URL change / play start
+        // Handle URL change / play start if a direct stream URL was provided
         if (url != null && !url.isEmpty() && !url.equals(currentUrl)) {
             currentUrl = url;
             isPrepared = false;
@@ -237,9 +301,9 @@ public class MediaNotificationService extends Service implements
             // Handle simple play/pause update
             if (isPrepared) {
                 if (lastIsPlaying) {
-                    handlePlayAction();
+                    playMediaPlayer();
                 } else {
-                    handlePauseAction();
+                    pauseMediaPlayer();
                 }
             }
 
@@ -277,13 +341,13 @@ public class MediaNotificationService extends Service implements
         if (startPositionMs > 0) {
             mp.seekTo(startPositionMs);
             startPositionMs = 0;
-        } else {
-            if (lastIsPlaying) {
-                handlePlayAction();
-            }
+        }
+        if (lastIsPlaying) {
+            handlePlayAction();
         }
         broadcastAction("prepared");
         updateMediaSession();
+        showNotification(lastBitmap);
     }
 
     @Override
@@ -315,6 +379,7 @@ public class MediaNotificationService extends Service implements
         if (mediaPlayer != null && isPrepared && !mediaPlayer.isPlaying()) {
             mediaPlayer.start();
             lastIsPlaying = true;
+            acquireWakeLock();
             updateMediaSession();
             showNotification(lastBitmap);
         }
@@ -324,6 +389,7 @@ public class MediaNotificationService extends Service implements
         if (mediaPlayer != null && isPrepared && mediaPlayer.isPlaying()) {
             mediaPlayer.pause();
             lastIsPlaying = false;
+            releaseWakeLock();
             updateMediaSession();
             showNotification(lastBitmap);
             // Allow notification dismissal when paused
@@ -334,18 +400,23 @@ public class MediaNotificationService extends Service implements
     // -------------------------------------------------------------------------
 
     private void updateMediaSession() {
-        MediaMetadataCompat metadata = new MediaMetadataCompat.Builder()
+        MediaMetadataCompat.Builder metaBuilder = new MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE,  lastTitle)
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, lastArtist)
-                .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, lastBitmap)
-                .build();
-        mediaSession.setMetadata(metadata);
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, lastArtist);
+
+        if (lastDurationMs > 0) {
+            metaBuilder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, lastDurationMs);
+        }
+        if (lastBitmap != null) {
+            metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, lastBitmap);
+        }
+        mediaSession.setMetadata(metaBuilder.build());
 
         long actions = PlaybackStateCompat.ACTION_PLAY | PlaybackStateCompat.ACTION_PAUSE
                 | PlaybackStateCompat.ACTION_SKIP_TO_NEXT | PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
                 | PlaybackStateCompat.ACTION_SEEK_TO | PlaybackStateCompat.ACTION_PLAY_PAUSE;
 
-        int currentPos = (mediaPlayer != null && isPrepared) ? mediaPlayer.getCurrentPosition() : 0;
+        long currentPos = (mediaPlayer != null && isPrepared) ? mediaPlayer.getCurrentPosition() : lastPositionMs;
 
         PlaybackStateCompat state = new PlaybackStateCompat.Builder()
                 .setActions(actions)
@@ -399,12 +470,23 @@ public class MediaNotificationService extends Service implements
 
         Notification notification = builder.build();
         if (lastIsPlaying) {
+            acquireWakeLock();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
             } else {
                 startForeground(NOTIFICATION_ID, notification);
             }
         } else {
+            releaseWakeLock();
+            // Android 8.0+ crashes with ForegroundServiceDidNotStartInTimeException if a service
+            // started via startForegroundService() doesn't call startForeground().
+            // We call startForeground() first to satisfy the contract, then stopForeground(false) so it can be dismissed.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+            stopForeground(false);
             notificationManager.notify(NOTIFICATION_ID, notification);
         }
     }
@@ -456,24 +538,22 @@ public class MediaNotificationService extends Service implements
             case AudioManager.AUDIOFOCUS_GAIN:
                 if (mediaPlayer != null) {
                     mediaPlayer.setVolume(1.0f, 1.0f);
-                    if (resumeOnFocusGain) {
-                        playMediaPlayer();
-                        broadcastAction("play");
-                        resumeOnFocusGain = false;
-                    }
+                }
+                if (resumeOnFocusGain) {
+                    handlePlayAction();
+                    showNotification(lastBitmap);
+                    resumeOnFocusGain = false;
                 }
                 break;
             case AudioManager.AUDIOFOCUS_LOSS:
-                pauseMediaPlayer();
-                broadcastAction("pause");
+                handlePauseAction();
+                showNotification(lastBitmap);
                 resumeOnFocusGain = false;
                 break;
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
-                if (mediaPlayer != null && mediaPlayer.isPlaying()) {
-                    pauseMediaPlayer();
-                    broadcastAction("pause");
-                    resumeOnFocusGain = true;
-                }
+                handlePauseAction();
+                showNotification(lastBitmap);
+                resumeOnFocusGain = true;
                 break;
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
                 if (mediaPlayer != null && mediaPlayer.isPlaying()) {
@@ -485,12 +565,14 @@ public class MediaNotificationService extends Service implements
 
     private void broadcastAction(String action) {
         Intent i = new Intent(BROADCAST_ACTION);
+        i.setPackage(getPackageName());
         i.putExtra("action", action);
         sendBroadcast(i);
     }
 
     private void broadcastTimeUpdate(double currentTime, double duration) {
         Intent i = new Intent(BROADCAST_ACTION);
+        i.setPackage(getPackageName());
         i.putExtra("action", "timeUpdate");
         i.putExtra("currentTime", currentTime);
         i.putExtra("duration", duration);
@@ -504,6 +586,9 @@ public class MediaNotificationService extends Service implements
 
     @Override
     public void onDestroy() {
+        if (wakeLock != null && wakeLock.isHeld()) {
+            try { wakeLock.release(); } catch (Exception ignored) {}
+        }
         unregisterReceiver(becomingNoisyReceiver);
         progressHandler.removeCallbacks(progressUpdater);
         if (mediaPlayer != null) {

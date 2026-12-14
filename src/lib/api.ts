@@ -4,14 +4,25 @@ import { DEFAULT_API_ENDPOINT } from "./default_endpoint";
 
 // Returns the saved API base URL or defaults to the current origin
 export function getApiBaseUrl(): string {
+  // 1. Check if running in Electron (where local Express backend server is running in-process)
+  const isElectron = typeof window !== "undefined" && (
+    window.navigator.userAgent.toLowerCase().includes("electron") ||
+    !!(window as any).electronAPI
+  );
+
+  // If running in Electron, prioritize the local in-process Express server!
+  if (isElectron) {
+    if (window.location.port === "5173") {
+      return "http://localhost:3000";
+    }
+    return "";
+  }
+
+  // 2. Check localStorage for user-configured endpoint, purging stale Render URLs
   try {
     const saved = localStorage.getItem("aero-api-endpoint");
     if (saved) {
-      const isSavedLocalIp = saved.includes("192.168.") || saved.includes("10.") || saved.includes("172.") || saved.includes("localhost") || saved.includes("127.0.0.1");
-      const isCloudDefault = DEFAULT_API_ENDPOINT && (DEFAULT_API_ENDPOINT.includes("onrender.com") || DEFAULT_API_ENDPOINT.startsWith("https"));
-
-      if (isSavedLocalIp && isCloudDefault) {
-        // Clear the stale local/LAN IP so we default back to the cloud URL
+      if (saved.includes("aeromusic.onrender.com")) {
         localStorage.removeItem("aero-api-endpoint");
       } else {
         return saved;
@@ -21,16 +32,29 @@ export function getApiBaseUrl(): string {
     // Ignore localStorage failures
   }
 
-  // Default to Render cloud endpoint on all platforms out-of-the-box
-  if (DEFAULT_API_ENDPOINT) {
-    return DEFAULT_API_ENDPOINT;
-  }
-  
-  // If running in development browser (Vite port 5173), automatically fallback to local backend server port
+  // 3. If running in development browser (Vite port 5173), automatically fallback to local backend server port
   if (typeof window !== "undefined" && window.location.port === "5173") {
     return "http://localhost:3000";
   }
 
+  // 4. Check if running on Android/iOS Capacitor or mobile WebView
+  const isCapacitorOrMobile = typeof window !== "undefined" && (
+    !!(window as any).Capacitor ||
+    window.location.protocol === "file:" ||
+    /Android|iPhone|iPad|iPod/i.test(window.navigator.userAgent)
+  );
+
+  // 5. Default to configured endpoint if valid (and not obsolete Render URL)
+  const endpointStr: string = DEFAULT_API_ENDPOINT;
+  if (endpointStr && !endpointStr.includes("aeromusic.onrender.com")) {
+    return endpointStr;
+  }
+
+  // 6. If running in a standard desktop browser accessing localhost directly (not inside Android WebView)
+  if (typeof window !== "undefined" && !isCapacitorOrMobile && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) {
+    return "";
+  }
+  
   // Default to empty string (relative paths) for standard web preview
   return "";
 }
@@ -58,8 +82,110 @@ export function saveApiBaseUrl(url: string): void {
   }
 }
 
-// Wrapper for fetch that automatically prepends the current active server base URL
-export async function aeroFetch(endpoint: string, options: RequestInit = {}): Promise<Response> {
+// Probes an IP:port to check if the AeroMusic Express server is live
+export async function probeEndpoint(url: string, timeoutMs = 800): Promise<boolean> {
+  if (!url) return false;
+  try {
+    const clean = url.trim().replace(/\/$/, "");
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), timeoutMs);
+    const res = await fetch(`${clean}/api/health`, {
+      method: "GET",
+      signal: controller.signal
+    });
+    clearTimeout(tid);
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      return data?.app === "AeroMusic" || data?.status === "ok";
+    }
+  } catch (_) {}
+  return false;
+}
+
+let discoveryInProgress = false;
+let discoveryPromise: Promise<string | null> | null = null;
+
+// Rapid subnet scanner that auto-detects the host PC server on the local Wi-Fi
+export async function autoDiscoverLanServer(): Promise<string | null> {
+  if (discoveryPromise) return discoveryPromise;
+
+  discoveryInProgress = true;
+  discoveryPromise = (async () => {
+    try {
+      // 1. First probe current saved endpoint
+      const current = getApiBaseUrl();
+      if (current && await probeEndpoint(current, 800)) {
+        return current;
+      }
+
+      // 2. Probe default configured endpoint if different
+      if (DEFAULT_API_ENDPOINT && DEFAULT_API_ENDPOINT !== current && await probeEndpoint(DEFAULT_API_ENDPOINT, 800)) {
+        saveApiBaseUrl(DEFAULT_API_ENDPOINT);
+        return DEFAULT_API_ENDPOINT;
+      }
+
+      // 3. Scan nearby IP addresses on the local subnet (e.g. 192.168.1.X)
+      const baseMatch = (DEFAULT_API_ENDPOINT || current || "").match(/(192\.168\.\d+\.)|(10\.\d+\.\d+\.)/);
+      const subnet = baseMatch ? baseMatch[0] : "192.168.1.";
+
+      const candidateIps: string[] = [];
+      const defaultOctet = parseInt((DEFAULT_API_ENDPOINT || "").match(/\.(\d+):/)?.[1] || "35", 10);
+      
+      // Check closest octets first (+- 10 from known IP)
+      for (let offset = -10; offset <= 10; offset++) {
+        const oct = defaultOctet + offset;
+        if (oct > 1 && oct < 255) candidateIps.push(`${subnet}${oct}`);
+      }
+      // Common DHCP pool ranges
+      for (let i = 2; i <= 60; i++) {
+        const ip = `${subnet}${i}`;
+        if (!candidateIps.includes(ip)) candidateIps.push(ip);
+      }
+      for (let i = 100; i <= 130; i++) {
+        const ip = `${subnet}${i}`;
+        if (!candidateIps.includes(ip)) candidateIps.push(ip);
+      }
+
+      // Scan candidates in parallel batches of 12
+      const batchSize = 12;
+      for (let b = 0; b < candidateIps.length; b += batchSize) {
+        const batch = candidateIps.slice(b, b + batchSize);
+        const probes = batch.map(async (ip) => {
+          const testUrl = `http://${ip}:3000`;
+          const ok = await probeEndpoint(testUrl, 750);
+          return ok ? testUrl : null;
+        });
+
+        const results = await Promise.all(probes);
+        const liveServer = results.find(Boolean);
+        if (liveServer) {
+          console.log(`[LAN Auto-Discovery] Found active AeroMusic server at: ${liveServer}`);
+          saveApiBaseUrl(liveServer);
+          return liveServer;
+        }
+      }
+    } catch (e) {
+      console.warn("LAN Auto-Discovery encountered an error:", e);
+    } finally {
+      discoveryInProgress = false;
+      discoveryPromise = null;
+    }
+    return null;
+  })();
+
+  return discoveryPromise;
+}
+
+// Client-side in-memory response cache for rapid instant navigation
+const apiCache = new Map<string, { data: string; timestamp: number }>();
+const CACHE_TTL_MS = 120000; // 2 minutes
+
+export interface AeroFetchOptions extends RequestInit {
+  timeout?: number;
+}
+
+// Wrapper for fetch that automatically prepends the current active server base URL and caches GET requests
+export async function aeroFetch(endpoint: string, options: AeroFetchOptions = {}): Promise<Response> {
   let baseUrl = getApiBaseUrl();
 
   // Detect Electron environment
@@ -74,8 +200,66 @@ export async function aeroFetch(endpoint: string, options: RequestInit = {}): Pr
   }
 
   const fullUrl = baseUrl ? `${baseUrl}${endpoint}` : endpoint;
-  console.log(`[aeroFetch] Requesting: ${fullUrl}`);
-  return fetch(fullUrl, options);
+  const isGet = !options.method || options.method.toUpperCase() === "GET";
+  const isCacheable = isGet && (
+    endpoint.startsWith("/api/curated") ||
+    endpoint.startsWith("/api/charts") ||
+    endpoint.startsWith("/api/new-releases") ||
+    endpoint.startsWith("/api/system-announcements")
+  );
+
+  if (isCacheable) {
+    const cached = apiCache.get(fullUrl);
+    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+      return new Response(cached.data, {
+        status: 200,
+        headers: { "Content-Type": "application/json", "X-Aero-Cached": "true" }
+      });
+    }
+  }
+
+  let signal = options.signal;
+  let timeoutId: any = null;
+  if (!signal) {
+    const controller = new AbortController();
+    signal = controller.signal;
+    
+    // Determine sensible timeout per endpoint category
+    let timeoutMs = options.timeout;
+    if (!timeoutMs) {
+      if (endpoint.startsWith("/api/download") || endpoint.startsWith("/api/import")) {
+        timeoutMs = 180000; // 3 minutes for bulk downloads and imports
+      } else if (endpoint.startsWith("/api/resolve") || endpoint.startsWith("/api/stream-url") || endpoint.startsWith("/api/auth/")) {
+        timeoutMs = 25000; // 25s for stream/resolution/auth
+      } else {
+        const isMobile = typeof window !== "undefined" && (!!(window as any).Capacitor || /Android|iPhone/i.test(navigator.userAgent));
+        timeoutMs = isMobile ? 4000 : 8000; // Fast failover on mobile to prevent UI stalling
+      }
+    }
+
+    timeoutId = setTimeout(() => {
+      controller.abort(new Error(`Request to ${endpoint} timed out after ${Math.round(timeoutMs / 1000)}s`));
+    }, timeoutMs);
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(fullUrl, { ...options, signal });
+    if (timeoutId) clearTimeout(timeoutId);
+  } catch (err) {
+    if (timeoutId) clearTimeout(timeoutId);
+    throw err;
+  }
+
+  if (isCacheable && res.ok) {
+    try {
+      const cloned = res.clone();
+      const text = await cloned.text();
+      apiCache.set(fullUrl, { data: text, timestamp: Date.now() });
+    } catch {}
+  }
+
+  return res;
 }
 
 // Returns the WebSocket URL corresponding to the active server endpoint

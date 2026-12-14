@@ -19,6 +19,7 @@ import {
 import { Track, Playlist } from "../types";
 import PlaylistCover from "./PlaylistCover";
 import JSZip from "jszip";
+import { getApiBaseUrl } from "../lib/api";
 
 // Dummy MP3 builder for export convenience from within the library
 function generateDummyMp3Bytes(title: string, artist: string, album: string): Uint8Array {
@@ -651,8 +652,8 @@ export default function MyLibrary({
                         </div>
 
                         {/* Text info */}
-                        <div className="min-w-0 flex-1">
-                          <p className={`text-xs font-bold truncate ${isCurrent ? "text-violet-400" : "text-zinc-200"}`}>
+                        <div className="min-w-0 flex-1 pr-1">
+                          <p className={`text-xs font-bold line-clamp-2 leading-snug break-words ${isCurrent ? "text-violet-400" : "text-zinc-200"}`}>
                             {track.title}
                           </p>
                           <p className="text-[10px] text-zinc-500 truncate mt-0.5">
@@ -987,8 +988,8 @@ export default function MyLibrary({
                         </div>
 
                         {/* Text info */}
-                        <div className="min-w-0 flex-1">
-                          <p className={`text-xs font-bold truncate ${isCurrent ? "text-violet-400" : "text-zinc-200"}`}>
+                        <div className="min-w-0 flex-1 pr-1">
+                          <p className={`text-xs font-bold line-clamp-2 leading-snug break-words ${isCurrent ? "text-violet-400" : "text-zinc-200"}`}>
                             {track.title}
                           </p>
                           <p className="text-[10px] text-zinc-500 truncate mt-0.5">

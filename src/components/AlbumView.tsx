@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Play, Loader2, Heart, Download, Check, ChevronLeft, Music, Clock } from "lucide-react";
 import { Track } from "../types";
 import { aeroFetch } from "../lib/api";
+import { ytMusicGetAlbumTracks } from "../lib/ytMusicService";
 
 interface Album {
   title: string;
@@ -47,6 +48,23 @@ export default function AlbumView({
   } | null>(null);
   const [otherAlbums, setOtherAlbums] = useState<Album[]>([]);
 
+  const fetchAlbumTracksDirect = async (alb: string, art: string): Promise<Track[]> => {
+    const cleanAlbum = alb.replace(/ - (ep|single|soundtrack)/gi, "").trim();
+    const cleanArtist = (art || "").trim();
+
+    // YouTube Music direct client album track fallback
+    try {
+      const directTracks = await ytMusicGetAlbumTracks(cleanAlbum, cleanArtist);
+      if (directTracks.length > 0) {
+        return directTracks;
+      }
+    } catch (e) {
+      console.warn("Direct ytMusicGetAlbumTracks client fallback error:", e);
+    }
+
+    return [];
+  };
+
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -58,17 +76,40 @@ export default function AlbumView({
       body: JSON.stringify({ albumName, artistName })
     })
       .then(res => res.json())
-      .then(data => {
-        if (active && data.success) {
+      .then(async data => {
+        if (active && data.success && data.tracks && data.tracks.length > 0) {
           setAlbumData(data);
           setLoading(false);
-        } else if (active) {
+          return;
+        }
+        // Direct fallback
+        const fallbackTracks = await fetchAlbumTracksDirect(albumName, artistName);
+        if (active) {
+          if (fallbackTracks.length > 0) {
+            setAlbumData({
+              albumName,
+              artistName,
+              thumbnail: thumbnail || fallbackTracks[0].thumbnail,
+              tracks: fallbackTracks
+            });
+          }
           setLoading(false);
         }
       })
-      .catch(err => {
-        console.error("Failed to load album tracks:", err);
-        if (active) setLoading(false);
+      .catch(async err => {
+        console.warn("Failed to load album tracks from backend, using direct fallback:", err);
+        const fallbackTracks = await fetchAlbumTracksDirect(albumName, artistName);
+        if (active) {
+          if (fallbackTracks.length > 0) {
+            setAlbumData({
+              albumName,
+              artistName,
+              thumbnail: thumbnail || fallbackTracks[0].thumbnail,
+              tracks: fallbackTracks
+            });
+          }
+          setLoading(false);
+        }
       });
 
     // Fetch artist profile to display other albums
@@ -247,10 +288,10 @@ export default function AlbumView({
                       </td>
                       
                       <td className="py-3 px-3 align-middle min-w-0">
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1 pr-1">
                           <p 
                             onClick={() => onTrackSelect(track, albumData.tracks)}
-                            className="text-sm font-semibold text-zinc-200 truncate cursor-pointer hover:text-white transition"
+                            className="text-sm font-semibold text-zinc-200 line-clamp-2 leading-snug break-words cursor-pointer hover:text-white transition"
                           >
                             {track.title}
                           </p>

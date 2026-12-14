@@ -1,6 +1,6 @@
 import React from "react";
 import { motion } from "motion/react";
-import { Play, Pause, SkipBack, SkipForward, Maximize2, Shuffle, Repeat, Heart, Check, Download, Volume2, VolumeX } from "lucide-react";
+import { Play, Pause, SkipBack, SkipForward, Maximize2, Shuffle, Repeat, Heart, Check, Download, Volume2, VolumeX, Loader2 } from "lucide-react";
 import { Track } from "../types";
 
 interface MiniPlayerProps {
@@ -23,6 +23,8 @@ interface MiniPlayerProps {
   onToggleLike: (track: Track) => void;
   onDownloadTrack: (track: Track) => void;
   onRestore: () => void;
+  downloadingTrackId?: string | null;
+  downloadPercent?: number | null;
 }
 
 export default function MiniPlayer({
@@ -45,6 +47,8 @@ export default function MiniPlayer({
   onToggleLike,
   onDownloadTrack,
   onRestore,
+  downloadingTrackId,
+  downloadPercent,
 }: MiniPlayerProps) {
   const formatTime = (seconds: number) => {
     if (isNaN(seconds) || seconds === Infinity) return "0:00";
@@ -94,8 +98,8 @@ export default function MiniPlayer({
             referrerPolicy="no-referrer"
           />
         </div>
-        <div className="min-w-0 flex-1">
-          <h4 className="text-xs font-semibold truncate text-zinc-100">{currentTrack.title}</h4>
+        <div className="min-w-0 flex-1 pr-1">
+          <h4 className="text-xs font-semibold line-clamp-2 leading-tight break-words text-zinc-100">{currentTrack.title}</h4>
           <p className="text-[10px] text-zinc-400 truncate">{currentTrack.artist}</p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -214,15 +218,37 @@ export default function MiniPlayer({
           </div>
         </div>
 
-        <button
-          onClick={() => onDownloadTrack(currentTrack)}
-          className={`transition cursor-pointer p-1 rounded-md hover:bg-zinc-900 ${
-            isDownloaded ? "text-violet-400" : "text-zinc-500 hover:text-zinc-300"
-          }`}
-          title={isDownloaded ? "Downloaded" : "Download MP3"}
-        >
-          {isDownloaded ? <Check size={11} className="stroke-[3]" /> : <Download size={11} />}
-        </button>
+        {(() => {
+          const isDownloading = Boolean(currentTrack && downloadingTrackId === currentTrack.id);
+          return (
+            <button
+              onClick={() => onDownloadTrack(currentTrack)}
+              disabled={isDownloading}
+              className={`transition cursor-pointer p-1 rounded-md hover:bg-zinc-900 flex items-center justify-center ${
+                isDownloaded
+                  ? "text-violet-400"
+                  : isDownloading
+                  ? "text-violet-400 bg-violet-500/10"
+                  : "text-zinc-500 hover:text-zinc-300"
+              }`}
+              title={
+                isDownloading
+                  ? `Downloading: ${downloadPercent ?? 0}%`
+                  : isDownloaded
+                  ? "Downloaded"
+                  : "Download MP3"
+              }
+            >
+              {isDownloading ? (
+                <Loader2 size={11} className="animate-spin text-violet-400" />
+              ) : isDownloaded ? (
+                <Check size={11} className="stroke-[3]" />
+              ) : (
+                <Download size={11} />
+              )}
+            </button>
+          );
+        })()}
       </div>
     </motion.div>
   );

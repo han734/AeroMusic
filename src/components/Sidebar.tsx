@@ -146,6 +146,7 @@ export default function Sidebar({
           <span className="font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-violet-400 to-indigo-300">AeroWrapped</span>
         </button>
 
+
       </nav>
 
       {/* Library & Playlists */}

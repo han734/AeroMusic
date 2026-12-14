@@ -10,4 +10,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   rendererReady: () => ipcRenderer.send('renderer-ready'),
   // Toggles the Developer Tools visibility
   toggleDevTools: (open) => ipcRenderer.invoke('toggle-devtools', open),
+  // Direct zero-CORS URL fetcher for high-precision YouTube matching
+  fetchUrl: (url) => ipcRenderer.invoke('fetch-url', url),
+  isElectron: true,
+  // Windows Taskbar Thumbnail Toolbar Controls
+  updateThumbarState: (state) => ipcRenderer.send('update-thumbar-state', state),
+  // Discord Rich Presence Integration
+  updateDiscordPresence: (state) => ipcRenderer.send('update-discord-presence', state),
+  setDiscordClientId: (clientId) => ipcRenderer.send('set-discord-client-id', clientId),
+  setDiscordEnabled: (enabled) => ipcRenderer.send('set-discord-enabled', enabled),
+  onThumbarAction: (callback) => {
+    const handler = (_event, action) => callback(action);
+    ipcRenderer.on('thumbar-action', handler);
+    return () => ipcRenderer.removeListener('thumbar-action', handler);
+  }
 });
+contextBridge.exposeInMainWorld('isElectron', true);
+

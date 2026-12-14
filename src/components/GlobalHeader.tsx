@@ -27,14 +27,29 @@ export default function GlobalHeader({
   onSupportClick,
 }: GlobalHeaderProps) {
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const isElectron = typeof window !== "undefined" && (
+    window.navigator.userAgent.toLowerCase().includes("electron") ||
+    !!(window as any).electronAPI
+  );
 
   return (
-    <header className="h-16 bg-transparent px-6 flex items-center justify-between shrink-0 relative z-50">
+    <header className="min-h-16 pt-safe bg-zinc-950/80 md:bg-transparent px-4 md:pl-6 md:pr-44 py-2.5 md:py-0 flex items-center justify-between shrink-0 relative z-50 backdrop-blur-xl md:backdrop-blur-none border-b border-zinc-900/50 md:border-none app-drag">
       
-      {/* Left: Navigation and Home */}
-      <div className="flex items-center gap-2">
-        {/* Navigation Arrows */}
-        <div className="hidden sm:flex items-center gap-1.5 mr-2">
+      {/* Left: Navigation and Home (Desktop) OR Brand Logo (Mobile) */}
+      <div className="flex items-center gap-2 app-no-drag">
+        {/* Mobile Brand Logo when not in search */}
+        <div 
+          onClick={() => setActiveTab("home")} 
+          className="flex md:hidden items-center gap-2 cursor-pointer active:scale-95 transition"
+        >
+          <div className="w-8 h-8 rounded-xl overflow-hidden flex items-center justify-center border border-zinc-800/80 shadow-md shadow-violet-500/10 shrink-0 bg-zinc-950">
+            <img src="/logo.png" className="w-full h-full object-cover scale-[1.02]" alt="AeroMusic Logo" />
+          </div>
+          <span className="font-extrabold text-sm tracking-tight text-white">Aero<span className="text-violet-400">Music</span></span>
+        </div>
+
+        {/* Navigation Arrows (Desktop) */}
+        <div className="hidden md:flex items-center gap-1.5 mr-2">
           <button
             onClick={() => setActiveTab("home")}
             className="w-8 h-8 rounded-full bg-zinc-900/60 hover:bg-zinc-800 text-zinc-400 hover:text-white flex items-center justify-center transition cursor-pointer border border-zinc-850/40"
@@ -51,10 +66,10 @@ export default function GlobalHeader({
           </button>
         </div>
 
-        {/* Home Button */}
+        {/* Home Button (Desktop) */}
         <button
           onClick={() => setActiveTab("home")}
-          className={`w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer ${
+          className={`hidden md:flex w-8 h-8 rounded-full items-center justify-center transition cursor-pointer ${
             activeTab === "home"
               ? "bg-white text-black font-extrabold"
               : "bg-zinc-900/60 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-850/40"
@@ -65,8 +80,8 @@ export default function GlobalHeader({
         </button>
       </div>
 
-      {/* Center: Search Bar */}
-      <div className="flex-1 max-w-md mx-4">
+      {/* Center: Search Bar (Always visible on Desktop, visible on Mobile when on search tab or screen allows) */}
+      <div className={`${activeTab === "search" ? "flex-1 ml-3 mr-2 md:mx-4" : "hidden md:block flex-1 max-w-md mx-4"} app-no-drag`}>
         <div className="relative flex items-center">
           <span className="absolute left-3.5 text-zinc-400 pointer-events-none">
             <Search size={15} />
@@ -81,7 +96,7 @@ export default function GlobalHeader({
                 setActiveTab("search");
               }
             }}
-            className="w-full h-9 bg-zinc-900 hover:bg-zinc-850 focus:bg-zinc-900 border border-zinc-800 focus:border-zinc-700/80 rounded-full pl-10 pr-10 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none transition-all"
+            className="w-full h-9 bg-zinc-900/90 hover:bg-zinc-850 focus:bg-zinc-900 border border-zinc-800 focus:border-violet-500/50 rounded-full pl-10 pr-10 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none transition-all shadow-inner"
           />
           {searchQuery && (
             <button
@@ -96,7 +111,7 @@ export default function GlobalHeader({
       </div>
 
       {/* Right: Notifications, Members/Listening Room, Profile Avatar */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 app-no-drag">
         {/* Friends/Listening Room Activity Button */}
         <button
           onClick={() => setActiveTab("listening-room")}

@@ -1,4 +1,4 @@
-import express from "express";
+﻿import express from "express";
 import path from "path";
 import dotenv from "dotenv";
 import fs from 'fs';
@@ -9,6 +9,18 @@ import { WebSocketServer, WebSocket } from "ws";
 import crypto from "crypto";
 import { SpotifyApi } from "@spotify/web-api-ts-sdk";
 import ytdl from "@distube/ytdl-core";
+import {
+  ytMusicSearch,
+  ytMusicSearchSongs,
+  ytMusicSearchAlbums,
+  ytMusicSearchArtists,
+  ytMusicGetAlbumTracks,
+  ytMusicGetArtistProfile,
+  ytMusicGetCurated,
+  ytMusicGetCharts,
+  ytMusicGetNewReleases,
+  ytMusicGetTrackRadio
+} from "./src/lib/ytMusicService";
 
 import { fileURLToPath } from 'url';
 const __filenameLoc = typeof import.meta !== 'undefined' && import.meta.url ? fileURLToPath(import.meta.url) : '';
@@ -133,42 +145,16 @@ function loadLocalSongs() {
 }
 
 async function syncDatabase() {
-  console.log("Automatic Database Sync: Fetching latest Apple Music charts (US + India)...");
-
-  const mapItems = (items: any[], source: string) => items.map((item: any) => ({
-    id: `itunes-${item.id}`,
-    title: item.name,
-    artist: item.artistName,
-    album: item.collectionName || "Top Hit",
-    thumbnail: item.artworkUrl100
-      ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg")
-      : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-    duration: "3:30",
-    genre: item.genres?.[0]?.name || "Music",
-    _source: source
-  }));
-
-  const feeds = [
-    { url: "https://rss.applemarketingtools.com/api/v2/us/music/most-played/50/songs.json", label: "US Top 50" },
-    { url: "https://rss.applemarketingtools.com/api/v2/in/music/most-played/50/songs.json", label: "India Top 50" },
-  ];
+  console.log("Automatic Database Sync: Fetching latest YouTube Music charts (Global + India)...");
 
   const allTracks: any[] = [];
-
-  for (const feed of feeds) {
-    try {
-      const response = await fetch(feed.url, { signal: AbortSignal.timeout(10000) });
-      if (response.ok) {
-        const data = await response.json() as any;
-        if (data.feed?.results && data.feed.results.length > 0) {
-          const mapped = mapItems(data.feed.results, feed.label);
-          allTracks.push(...mapped);
-          console.log(`  ${feed.label}: ${mapped.length} tracks fetched`);
-        }
-      }
-    } catch (err: any) {
-      console.warn(`  Failed to fetch ${feed.label}:`, err.message || err);
-    }
+  try {
+    const globalHits = await ytMusicGetCharts("GLOBAL", 50);
+    const indiaHits = await ytMusicGetCharts("IN", 50);
+    allTracks.push(...globalHits, ...indiaHits);
+    console.log(`  YouTube Music: ${globalHits.length} Global hits + ${indiaHits.length} India hits fetched`);
+  } catch (err: any) {
+    console.warn("  Failed to fetch YouTube Music sync charts:", err.message || err);
   }
 
   if (allTracks.length === 0) {
@@ -176,7 +162,6 @@ async function syncDatabase() {
     return;
   }
 
-  // Deduplicate by id, preserving order (US first, India appended)
   const seen = new Set<string>();
   const syncedTracks = allTracks.filter(t => {
     if (seen.has(t.id)) return false;
@@ -191,7 +176,7 @@ async function syncDatabase() {
     fs.writeFileSync(musicJsonPath, JSON.stringify(syncedTracks, null, 2), "utf8");
     LOCAL_SONGS.length = 0;
     syncedTracks.forEach((track: any) => LOCAL_SONGS.push(track));
-    console.log(`Automatic Database Sync SUCCESS: ${syncedTracks.length} total tracks saved (US + India).`);
+    console.log(`Automatic Database Sync SUCCESS: ${syncedTracks.length} total tracks saved (YouTube Music).`);
   } catch (err: any) {
     console.error("Failed to write music.json:", err.message || err);
   }
@@ -235,126 +220,28 @@ function setSyncMeta(meta: { lastDeepSync: number }) {
   try { fs.writeFileSync(syncMetaPath, JSON.stringify(meta), "utf8"); } catch {}
 }
 
-// Deep sync: refresh JioSaavn India releases + global Apple Music charts to disk cache
+// Deep sync: refresh YouTube Music India releases + Global charts to disk cache
 async function deepSync() {
-  console.log("═══ DEEP SYNC: Refreshing India new releases + Global charts ═══");
+  console.log("═══ DEEP SYNC: Refreshing India trending + Global charts via YouTube Music ═══");
 
-  // 1. JioSaavn India new releases
   try {
-    const saavnRes = await fetch(
-      "https://www.jiosaavn.com/api.php?__call=content.getAlbums&_format=json&_marker=0&api_version=4&ctx=wap6dot0&n=25&page=1",
-      { signal: AbortSignal.timeout(10000) }
-    );
-    const saavnData = await saavnRes.json() as any;
-    const albums = saavnData.data || [];
-
-    const albumResults = await Promise.allSettled(
-      albums.slice(0, 15).map((album: any) =>
-        fetch(
-          `https://www.jiosaavn.com/api.php?__call=content.getAlbumDetails&albumid=${album.id}&_format=json&_marker=0&api_version=4&ctx=wap6dot0`,
-          { signal: AbortSignal.timeout(6000) }
-        ).then(r => r.json())
-      )
-    );
-
-    const currentYear = new Date().getFullYear().toString();
-    const lastYear    = (new Date().getFullYear() - 1).toString();
-    const indiaTracks: any[] = [];
-
-    for (const result of albumResults) {
-      if (result.status !== "fulfilled") continue;
-      const albumData = result.value as any;
-      if (!albumData?.year) continue;
-      if (albumData.year !== currentYear && albumData.year !== lastYear) continue;
-      const songs: any[] = albumData.list || albumData.songs || [];
-      for (const song of songs) {
-        const title = (song.title || song.name || "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').trim();
-        const artistRaw = (song.primary_artists || song.subtitle || "").split(" - ")[0];
-        const artist    = artistRaw.replace(/&amp;/g, "&").replace(/&quot;/g, '"').trim();
-        if (!title || title.includes("sample trailer")) continue;
-        const rawImg = (song.image || "").replace("150x150", "500x500");
-        const durationSec = parseInt(song.duration || "210", 10);
-        indiaTracks.push({
-          id: `saavn-${song.id}`,
-          title, artist,
-          album: (albumData.title || "New Release").replace(/&quot;/g, '"'),
-          thumbnail: rawImg || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop",
-          duration: `${Math.floor(durationSec / 60)}:${String(durationSec % 60).padStart(2, "0")}`,
-          genre: song.language ? song.language.charAt(0).toUpperCase() + song.language.slice(1) : "Music",
-        });
-      }
-    }
-
-    const seenIndia = new Set<string>();
-    const dedupedIndia = indiaTracks.filter(t => { if (seenIndia.has(t.id)) return false; seenIndia.add(t.id); return true; });
-    if (dedupedIndia.length > 0) {
-      writeCache(indiaReleasesCache, dedupedIndia);
-      console.log(`  Deep sync: Cached ${dedupedIndia.length} India new releases.`);
+    const indiaTracks = await ytMusicGetCurated("Trending Songs India 2026", 50);
+    if (indiaTracks.length > 0) {
+      writeCache(indiaReleasesCache, indiaTracks);
+      console.log(`  Deep sync: Cached ${indiaTracks.length} India trending releases from YouTube Music.`);
     }
   } catch (err: any) {
-    console.warn("  Deep sync: JioSaavn India failed, falling back to Apple Music India Top 50:", err.message || err);
-    try {
-      const appleRes = await fetch("https://rss.applemarketingtools.com/api/v2/in/music/most-played/50/songs.json", { signal: AbortSignal.timeout(8000) });
-      if (appleRes.ok) {
-        const appleData = await appleRes.json() as any;
-        if (appleData.feed?.results) {
-          const mapped = appleData.feed.results.map((item: any) => ({
-            id: `itunes-${item.id}`,
-            title: item.name,
-            artist: item.artistName,
-            album: item.collectionName || "Top Hit",
-            thumbnail: item.artworkUrl100
-              ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg")
-              : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-            duration: "3:30",
-            genre: item.genres?.[0]?.name || "Music",
-          }));
-          if (mapped.length > 0) {
-            writeCache(indiaReleasesCache, mapped);
-            console.log(`  Deep sync fallback: Cached ${mapped.length} India new releases from Apple Music.`);
-          }
-        }
-      }
-    } catch (appleErr: any) {
-      console.error("  Deep sync fallback: Apple Music India failed:", appleErr.message || appleErr);
-    }
+    console.warn("  Deep sync: India trending failed:", err.message || err);
   }
 
-  // 2. Apple Music global charts (US + GB + AU + CA)
   try {
-    const regions = ["us", "gb", "au", "ca", "in"];
-    const feeds = await Promise.allSettled(
-      regions.map(r =>
-        fetch(`https://rss.applemarketingtools.com/api/v2/${r}/music/most-played/50/songs.json`, { signal: AbortSignal.timeout(8000) })
-          .then(res => res.json())
-      )
-    );
-
-    const globalTracks: any[] = [];
-    for (const f of feeds) {
-      if (f.status === "fulfilled" && f.value?.feed?.results) {
-        for (const item of f.value.feed.results) {
-          globalTracks.push({
-            id: `itunes-${item.id}`,
-            title: item.name,
-            artist: item.artistName,
-            album: item.collectionName || "Top Hit",
-            thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "",
-            duration: "3:30",
-            genre: item.genres?.[0]?.name || "Music",
-          });
-        }
-      }
-    }
-
-    const seenGlobal = new Set<string>();
-    const dedupedGlobal = globalTracks.filter(t => { if (seenGlobal.has(t.id)) return false; seenGlobal.add(t.id); return true; });
-    if (dedupedGlobal.length > 0) {
-      writeCache(globalReleasesCache, dedupedGlobal);
-      console.log(`  Deep sync: Cached ${dedupedGlobal.length} global chart tracks.`);
+    const globalTracks = await ytMusicGetCharts("GLOBAL", 50);
+    if (globalTracks.length > 0) {
+      writeCache(globalReleasesCache, globalTracks);
+      console.log(`  Deep sync: Cached ${globalTracks.length} global chart tracks from YouTube Music.`);
     }
   } catch (err: any) {
-    console.warn("  Deep sync: Global charts failed:", err.message);
+    console.warn("  Deep sync: Global charts failed:", err.message || err);
   }
 
   setSyncMeta({ lastDeepSync: Date.now() });
@@ -455,131 +342,48 @@ function generateDynamicTrack(title: string, artist: string, genreHint?: string)
 // API ENDPOINTS
 // ----------------------------------------------------
 
-// 1. Get Curated/Local Catalog
-app.get("/api/catalog", async (req, res) => {
-  let tracks: any[] = [];
-  try {
-    const response = await fetch("https://rss.applemarketingtools.com/api/v2/us/music/most-played/50/songs.json");
-    if (response.ok) {
-      const data = await response.json() as any;
-      if (data.feed?.results && data.feed.results.length > 0) {
-        tracks = data.feed.results.map((item: any) => ({
-          id: `itunes-${item.id}`,
-          title: item.name,
-          artist: item.artistName,
-          album: item.collectionName || "Top Hit",
-          thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-          duration: "3:30",
-          genre: item.genres?.[0]?.name || "Music"
-        }));
-      }
-    }
-  } catch (err) {
-    console.warn("Failed to fetch live catalog charts, trying backup iTunes search:", err);
-  }
-
-  if (tracks.length === 0) {
-    try {
-      const backupRes = await fetch("https://itunes.apple.com/search?term=pop&entity=song&limit=50");
-      if (backupRes.ok) {
-        const data = await backupRes.json() as any;
-        if (data.results && data.results.length > 0) {
-          tracks = data.results.map((item: any) => ({
-            id: `itunes-${item.trackId}`,
-            title: item.trackName,
-            artist: item.artistName,
-            album: item.collectionName || "Single",
-            thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-            duration: formatDuration(item.trackTimeMillis),
-            genre: item.primaryGenreName || "Music"
-          }));
-        }
-      }
-    } catch (backupErr) {
-      console.error("Backup search failed:", backupErr);
-    }
-  }
-
-  // Backup: Deezer search backup in case both Apple and iTunes fail
-  if (tracks.length === 0) {
-    console.log("Both Apple RSS and iTunes catalog fetches failed. Trying live Deezer Charts API backup...");
-    try {
-      const deezRes = await fetch("https://api.deezer.com/search?q=pop&limit=50");
-      if (deezRes.ok) {
-        const deezData = await deezRes.json() as any;
-        if (deezData.data && deezData.data.length > 0) {
-          tracks = deezData.data.map((item: any) => {
-            const mins = Math.floor(item.duration / 60);
-            const secs = String(item.duration % 60).padStart(2, "0");
-            return {
-              id: `deezer-${item.id}`,
-              title: item.title,
-              artist: item.artist?.name || "Unknown Artist",
-              album: item.album?.title || "Top Hit",
-              thumbnail: item.album?.cover_medium || item.album?.cover_big || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-              duration: `${mins}:${secs}`,
-              genre: "Music"
-            };
-          });
-        }
-      }
-    } catch (deezErr) {
-      console.error("Deezer Charts API backup fetch failed:", deezErr);
-    }
-  }
-
-  res.json({ success: true, tracks });
+// Health probe for LAN discovery and status checking
+app.get("/api/health", (req, res) => {
+  res.json({ status: "ok", app: "AeroMusic", timestamp: Date.now() });
 });
 
-// 1b. Get Country Charts (iTunes RSS feed integration)
-app.get("/api/charts", async (req, res) => {
-  const { country, limit } = req.query;
-  const countryCode = (country as string) || "us";
-  const limitVal = parseInt((limit as string) || "30", 10);
-  
+// 1. Get Curated/Local Catalog (Powered by YouTube Music)
+app.get("/api/catalog", async (req, res) => {
+  if (LOCAL_SONGS.length > 0) {
+    return res.json({ success: true, tracks: LOCAL_SONGS });
+  }
+
   try {
-    const response = await fetch(`https://rss.applemarketingtools.com/api/v2/${countryCode}/music/most-played/${limitVal}/songs.json`);
-    const data = await response.json() as any;
-    
-    if (data.feed?.results) {
-      const tracks = data.feed.results.map((item: any) => ({
-        id: `itunes-${item.id}`,
-        title: item.name,
-        artist: item.artistName,
-        album: item.collectionName || "Top Hit",
-        thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-        duration: "3:30",
-        genre: item.genres?.[0]?.name || "Music"
-      }));
+    const tracks = await ytMusicGetCharts("GLOBAL", 50);
+    if (tracks.length > 0) {
       return res.json({ success: true, tracks });
     }
-  } catch (err) {
-    console.warn(`Failed to fetch live charts for country ${countryCode}:`, err);
+  } catch (err: any) {
+    console.warn("Failed to fetch live catalog from YouTube Music:", err.message || err);
   }
 
-  // Fallback to backup iTunes search
-  let fallbackTracks: any[] = [];
-  try {
-    const backupRes = await fetch(`https://itunes.apple.com/search?term=charts&entity=song&limit=${limitVal}`);
-    if (backupRes.ok) {
-      const data = await backupRes.json() as any;
-      if (data.results) {
-        fallbackTracks = data.results.map((item: any) => ({
-          id: `itunes-${item.trackId}`,
-          title: item.trackName,
-          artist: item.artistName,
-          album: item.collectionName || "Single",
-          thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-          duration: formatDuration(item.trackTimeMillis),
-          genre: item.primaryGenreName || "Music"
-        }));
-      }
-    }
-  } catch (e) {}
-  res.json({ success: true, tracks: fallbackTracks });
+  return res.json({ success: true, tracks: [] });
 });
 
-// 1c. Dynamic Curated Search (Hybrid Spotify-Grade Curation Engine)
+// 1b. Get Country Charts (YouTube Music Charts integration)
+app.get("/api/charts", async (req, res) => {
+  const { country, limit } = req.query;
+  const countryCode = ((country as string) || "us").toUpperCase();
+  const limitVal = parseInt((limit as string) || "30", 10);
+
+  try {
+    const tracks = await ytMusicGetCharts(countryCode, limitVal);
+    if (tracks.length > 0) {
+      return res.json({ success: true, tracks });
+    }
+  } catch (err: any) {
+    console.warn(`Failed to fetch live YouTube Music charts for country ${countryCode}:`, err.message || err);
+  }
+
+  return res.json({ success: true, tracks: LOCAL_SONGS.slice(0, limitVal) });
+});
+
+// 1c. Dynamic Curated Search (YouTube Music Curation Engine)
 app.get("/api/curated", async (req, res) => {
   const { query, limit } = req.query;
   const limitVal = parseInt((limit as string) || "25", 10);
@@ -588,176 +392,27 @@ app.get("/api/curated", async (req, res) => {
     return res.status(400).json({ error: "Query is required" });
   }
 
-  const q = query.toLowerCase().trim();
-  console.log(`Curated lookup for: "${q}"`);
+  const q = query.trim();
+  console.log(`[Curated] YouTube Music lookup for: "${q}"`);
 
-  // ─── JioSaavn: Indian regional language playlists ───────────────────────────
-  // Use JioSaavn language-filtered search for any Tamil/Malayalam/Telugu/Hindi query
-  const saavnLanguageMap: Record<string, string> = {
-    "tamil":     "tamil",
-    "malayalam": "malayalam",
-    "telugu":    "telugu",
-    "hindi":     "hindi",
-    "bollywood": "hindi",
-    "punjabi":   "punjabi",
-    "kannada":   "kannada",
-    "bengali":   "bengali",
-    "marathi":   "marathi",
-  };
-
-  const matchedLang = Object.entries(saavnLanguageMap).find(([key]) => q.includes(key));
-
-  if (matchedLang) {
-    const langCode = matchedLang[1];
-    // Strip the language word from the search term to get the mood/theme
-    const mood = q.replace(matchedLang[0], "").replace(/hits?|music|songs?|love|latest/gi, "").trim();
-    const searchTerm = mood.length > 1 ? mood : "hits";
-
-    try {
-      // Include language in search term — JioSaavn returns language-specific results this way
-      const searchQ = mood.length > 1 ? `${mood} ${langCode}` : langCode;
-      const saavnRes = await fetch(
-        `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=wap6dot0&n=${limitVal}&p=1&q=${encodeURIComponent(searchQ)}`,
-        { signal: AbortSignal.timeout(8000) }
-      );
-      const saavnData = await saavnRes.json() as any;
-      const results = saavnData.results || saavnData.songs?.results || [];
-
-      if (results.length > 0) {
-        const tracks = results
-          .filter((song: any) => {
-            // Only keep songs that are in the target language
-            const songLang = (song.language || song.more_info?.language || "").toLowerCase();
-            return songLang === langCode || songLang === "";
-          })
-          .map((song: any) => {
-          const title = (song.title || song.name || "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').trim();
-          const artistRaw = (song.primary_artists || song.subtitle || song.more_info?.singers || "").split(" - ")[0];
-          const artist = artistRaw.replace(/&amp;/g, "&").replace(/&quot;/g, '"').trim();
-          const rawImg = (song.image || "").replace("150x150", "500x500");
-          const durationSec = parseInt(song.duration || song.more_info?.duration || "210", 10);
-          return {
-            id: `saavn-${song.id}`,
-            title: title || "Unknown",
-            artist: artist || "Unknown",
-            album: (song.more_info?.album || song.album || title).replace(/&quot;/g, '"'),
-            thumbnail: rawImg || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop",
-            duration: `${Math.floor(durationSec / 60)}:${String(durationSec % 60).padStart(2, "0")}`,
-            genre: langCode.charAt(0).toUpperCase() + langCode.slice(1),
-          };
-        }).filter((t: any) => t.title !== "Unknown");
-        console.log(`  JioSaavn ${langCode}: ${tracks.length} tracks for "${searchTerm}"`);
-        return res.json({ success: true, tracks });
-      }
-    } catch (err: any) {
-      console.warn(`  JioSaavn ${langCode} failed:`, err.message);
-    }
-
-    // Fallback to iTunes India store for Indian language playlists
-    try {
-      const itunesRes = await fetch(
-        `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=${limitVal}&country=in&explicit=yes`,
-        { signal: AbortSignal.timeout(6000) }
-      );
-      if (itunesRes.ok) {
-        const data = await itunesRes.json() as any;
-        if (data.results?.length > 0) {
-          const tracks = data.results
-            .filter((item: any) => {
-              // Filter to only include tracks that plausibly match the language
-              const genre = (item.primaryGenreName || "").toLowerCase();
-              const artist = (item.artistName || "").toLowerCase();
-              const album = (item.collectionName || "").toLowerCase();
-              return genre.includes(langCode) || artist.length > 0;
-            })
-            .map((item: any) => ({
-              id: `itunes-${item.trackId}`,
-              title: item.trackName,
-              artist: item.artistName,
-              album: item.collectionName || "Album",
-              thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "",
-              duration: formatDuration(item.trackTimeMillis),
-              genre: item.primaryGenreName || "Music",
-            }));
-          if (tracks.length > 0) return res.json({ success: true, tracks });
-        }
-      }
-    } catch {}
-  }
-
-  // ─── Region-specific iTunes for K-Pop / J-Pop / Latin ──────────────────────
-  const regionMap: Record<string, { country: string; genre?: string }> = {
-    "k-pop": { country: "kr" },
-    "kpop":  { country: "kr" },
-    "j-pop": { country: "jp" },
-    "jpop":  { country: "jp" },
-    "latin": { country: "mx" },
-    "afrobeats": { country: "ng" },
-    "arabic": { country: "sa" },
-  };
-  const matchedRegion = Object.entries(regionMap).find(([key]) => q.includes(key));
-  if (matchedRegion) {
-    try {
-      const { country } = matchedRegion[1];
-      const itunesRes = await fetch(
-        `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song&limit=${limitVal}&country=${country}&explicit=yes`,
-        { signal: AbortSignal.timeout(6000) }
-      );
-      if (itunesRes.ok) {
-        const data = await itunesRes.json() as any;
-        if (data.results?.length > 0) {
-          const tracks = data.results.map((item: any) => ({
-            id: `itunes-${item.trackId}`,
-            title: item.trackName,
-            artist: item.artistName,
-            album: item.collectionName || "Album",
-            thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "",
-            duration: formatDuration(item.trackTimeMillis),
-            genre: item.primaryGenreName || "Music",
-          }));
-          return res.json({ success: true, tracks });
-        }
-      }
-    } catch {}
-  }
-
-  // ─── iTunes global search for everything else (English artists, genres) ─────
-  let tracks: any[] = [];
   try {
-    const itunesRes = await fetch(
-      `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song&limit=${limitVal}&country=us&explicit=yes`,
-      { signal: AbortSignal.timeout(6000) }
-    );
-    if (itunesRes.ok) {
-      const data = await itunesRes.json() as any;
-      if (data.results?.length > 0) {
-        tracks = data.results.map((item: any) => ({
-          id: `itunes-${item.trackId}`,
-          title: item.trackName,
-          artist: item.artistName,
-          album: item.collectionName || "Album",
-          thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-          duration: formatDuration(item.trackTimeMillis),
-          genre: item.primaryGenreName || "Music",
-        }));
-      }
+    const tracks = await ytMusicGetCurated(q, limitVal);
+    if (tracks.length > 0) {
+      return res.json({ success: true, tracks });
     }
-  } catch (err) {
-    console.warn(`iTunes search failed for "${query}":`, err);
+  } catch (err: any) {
+    console.warn(`YouTube Music curated lookup failed for "${q}":`, err.message || err);
   }
 
-  res.json({ success: true, tracks });
+  const filtered = LOCAL_SONGS.filter(s =>
+    s.title?.toLowerCase().includes(q.toLowerCase()) ||
+    s.artist?.toLowerCase().includes(q.toLowerCase()) ||
+    s.genre?.toLowerCase().includes(q.toLowerCase())
+  );
+  res.json({ success: true, tracks: filtered.slice(0, limitVal) });
 });
 
-function formatDuration(ms: number): string {
-  if (!ms) return "3:30";
-  const totalSecs = Math.floor(ms / 1000);
-  const mins = Math.floor(totalSecs / 60);
-  const secs = String(totalSecs % 60).padStart(2, "0");
-  return `${mins}:${secs}`;
-}
-
-// 2. Search Music (uses live iTunes database with localized offline fallback)
+// 2. Search Music — Multi-entity search via YouTube Music (Tracks, Albums, Artists, Top Result)
 app.post("/api/search", async (req, res) => {
   const { query, preferredGenres } = req.body;
   if (!query || typeof query !== "string" || query.trim() === "") {
@@ -765,522 +420,587 @@ app.post("/api/search", async (req, res) => {
   }
 
   const cleanQuery = query.trim();
-  console.log(`Searching for: "${cleanQuery}"`);
+  console.log(`[Search] Querying YouTube Music for: "${cleanQuery}"`);
 
-  const allTracks: any[] = [];
-
-  // ─── Source 1: JioSaavn (primary — works globally, finds English + Indian songs) ───
   try {
-    const saavnRes = await fetch(
-      `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=wap6dot0&n=20&p=1&q=${encodeURIComponent(cleanQuery)}`,
-      { signal: AbortSignal.timeout(6000) }
-    );
-    const saavnData = await saavnRes.json() as any;
-    const results = saavnData.results || saavnData.songs?.results || [];
-    for (const song of results) {
-      const title = (song.title || song.name || "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').trim();
-      const artistRaw = (song.primary_artists || song.subtitle || "").split(" - ")[0];
-      const artist = artistRaw.replace(/&amp;/g, "&").replace(/&quot;/g, '"').trim();
-      if (!title) continue;
-      const rawImg = (song.image || "").replace("150x150", "500x500");
-      const durationSec = parseInt(song.duration || song.more_info?.duration || "210", 10);
-      const lang = song.language || "Music";
-      allTracks.push({
-        id: `saavn-${song.id}`,
-        title,
-        artist: artist || "Unknown Artist",
-        album: (song.more_info?.album || song.album || title).replace(/&quot;/g, '"'),
-        thumbnail: rawImg || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop",
-        duration: `${Math.floor(durationSec / 60)}:${String(durationSec % 60).padStart(2, "0")}`,
-        genre: lang.charAt(0).toUpperCase() + lang.slice(1),
-      });
+    const result = await ytMusicSearch(cleanQuery);
+    let sortedTracks = result.allTracks;
+
+    // Optional personalization boost if user preferred genres provided
+    if (preferredGenres && preferredGenres.length > 0 && sortedTracks.length > 0) {
+      try {
+        const pSet = new Set(preferredGenres.map((g: string) => String(g).toLowerCase().trim()));
+        sortedTracks.sort((a, b) => {
+          const aMatch = pSet.has(a.genre?.toLowerCase()) ? -1 : 0;
+          const bMatch = pSet.has(b.genre?.toLowerCase()) ? -1 : 0;
+          return aMatch - bMatch;
+        });
+      } catch {}
     }
-    console.log(`  JioSaavn: ${allTracks.length} results`);
-  } catch (err: any) {
-    console.warn("JioSaavn search failed:", err.message);
-  }
 
-  // ─── Source 2: iTunes (secondary — try in parallel, skip if blocked) ───
-  try {
-    const itunesRes = await fetch(
-      `https://itunes.apple.com/search?term=${encodeURIComponent(cleanQuery)}&entity=song&limit=15&country=us&explicit=yes`,
-      { signal: AbortSignal.timeout(5000) }
-    );
-    if (itunesRes.ok) {
-      const text = await itunesRes.text();
-      if (text && text.trim().startsWith("{")) {
-        const data = JSON.parse(text) as any;
-        if (data.results?.length > 0) {
-          for (const item of data.results) {
-            allTracks.push({
-              id: `itunes-${item.trackId}`,
-              title: item.trackName,
-              artist: item.artistName,
-              album: item.collectionName || "Single",
-              thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "",
-              duration: formatDuration(item.trackTimeMillis),
-              genre: item.primaryGenreName || "Music",
-            });
+    // Fallback to local catalog if online returned zero tracks
+    if (sortedTracks.length === 0 && result.allAlbums.length === 0) {
+      const q = cleanQuery.toLowerCase();
+      const localMatches = LOCAL_SONGS.filter(s =>
+        s.title?.toLowerCase().includes(q) ||
+        s.artist?.toLowerCase().includes(q) ||
+        s.album?.toLowerCase().includes(q)
+      );
+      if (localMatches.length > 0) {
+        return res.json({
+          success: true,
+          tracks: localMatches,
+          albums: [],
+          artists: [],
+          topResult: {
+            type: "track",
+            id: localMatches[0].id,
+            title: localMatches[0].title,
+            subtitle: `${localMatches[0].artist} • ${localMatches[0].album}`,
+            thumbnail: localMatches[0].thumbnail,
+            item: localMatches[0]
           }
-          console.log(`  iTunes: ${data.results.length} additional results`);
-        }
-      }
-    }
-  } catch (err: any) {
-    console.warn("iTunes search failed (using JioSaavn only):", err.message);
-  }
-
-  // Deduplicate by title+artist (case-insensitive)
-  const seen = new Set<string>();
-  const deduped = allTracks.filter(t => {
-    const key = `${t.title.toLowerCase()}-${t.artist.toLowerCase()}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-
-  let sortedTracks = deduped;
-  if (deduped.length > 0) {
-    // Personalized ranking based on user listening history (preferredGenres)
-    try {
-      const counts: { [key: string]: number } = {};
-      let maxCount = 0;
-      let dominantGenre = "";
-      for (const g of preferredGenres || []) {
-        if (!g) continue;
-        const lg = String(g).toLowerCase().trim();
-        counts[lg] = (counts[lg] || 0) + 1;
-        if (counts[lg] > maxCount) {
-          maxCount = counts[lg];
-          dominantGenre = lg;
-        }
-      }
-
-      // Only boost if there is a reliable history (at least 5 plays total, and dominant language has >= 3 plays)
-      const shouldBoost = (preferredGenres && preferredGenres.length >= 5 && maxCount >= 3 && dominantGenre !== "");
-      
-      const mapped = deduped.map((track, index) => {
-        let score = index;
-        const trackTitleLower = track.title.toLowerCase();
-        const queryLower = cleanQuery.toLowerCase();
-        
-        // 1. Exact Query Matches (highest priority)
-        if (trackTitleLower === queryLower || track.artist.toLowerCase() === queryLower) {
-          score -= 100;
-        } else if (trackTitleLower.includes(queryLower)) {
-          // 2. Partial matches get a small base priority boost
-          score -= 2;
-        }
-
-        // 3. User listening language matches (medium priority)
-        if (shouldBoost && track.genre && track.genre.toLowerCase() === dominantGenre) {
-          score -= 15;
-        }
-
-        return { track, score };
-      });
-
-      mapped.sort((a, b) => a.score - b.score);
-      sortedTracks = mapped.map(item => item.track);
-    } catch (e) {
-      console.warn("Failed to personalize search ranking:", e);
-    }
-
-    return res.json({ success: true, tracks: sortedTracks });
-  }
-
-  // ─── Fallback: local catalog fuzzy match ───
-  const localMatches = LOCAL_SONGS.filter(s => {
-    const q = cleanQuery.toLowerCase();
-    return s.title?.toLowerCase().includes(q) || s.artist?.toLowerCase().includes(q) || s.album?.toLowerCase().includes(q);
-  });
-  if (localMatches.length > 0) {
-    return res.json({ success: true, tracks: localMatches });
-  }
-
-  return res.json({ success: true, tracks: [], isOffline: true });
-});
-
-// 2b. Friday New Releases — JioSaavn India new releases + Apple Music US
-app.get("/api/new-releases", async (req, res) => {
-  const tracks: any[] = [];
-
-  // === Source 1: JioSaavn new Indian album releases ===
-  try {
-    const saavnRes = await fetch(
-      "https://www.jiosaavn.com/api.php?__call=content.getAlbums&_format=json&_marker=0&api_version=4&ctx=wap6dot0&n=20&page=1",
-      { signal: AbortSignal.timeout(8000) }
-    );
-    const saavnData = await saavnRes.json() as any;
-    const albums = saavnData.data || [];
-
-    // Fetch songs from each album in parallel (up to 10 albums)
-    const albumResults = await Promise.allSettled(
-      albums.slice(0, 10).map((album: any) =>
-        fetch(
-          `https://www.jiosaavn.com/api.php?__call=content.getAlbumDetails&albumid=${album.id}&_format=json&_marker=0&api_version=4&ctx=wap6dot0`,
-          { signal: AbortSignal.timeout(5000) }
-        ).then(r => r.json())
-      )
-    );
-
-    const currentYear = new Date().getFullYear().toString();
-    const lastYear = (new Date().getFullYear() - 1).toString();
-
-    for (let i = 0; i < albumResults.length; i++) {
-      const result = albumResults[i];
-      if (result.status !== "fulfilled") continue;
-      const albumData = result.value as any;
-      if (!albumData || !albumData.year) continue;
-      // Only include albums from this year or last year
-      if (albumData.year !== currentYear && albumData.year !== lastYear) continue;
-
-      const songs: any[] = albumData.list || albumData.songs || [];
-      for (const song of songs) {
-        const title = (song.title || song.name || "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').trim();
-        const artistRaw = (song.primary_artists || song.subtitle || song.more_info?.music || "").split(" - ")[0];
-        const artist = artistRaw.replace(/&amp;/g, "&").replace(/&quot;/g, '"').trim();
-        if (!title || title.includes("sample trailer")) continue;
-
-        // Use JioSaavn image, upscale from 150x150 to 500x500
-        const rawImg = (song.image || "").replace("150x150", "500x500");
-        const thumbnail = rawImg || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop";
-
-        const durationSec = parseInt(song.duration || song.more_info?.duration || "210", 10);
-        const mins = Math.floor(durationSec / 60);
-        const secs = String(durationSec % 60).padStart(2, "0");
-
-        tracks.push({
-          id: `saavn-${song.id}`,
-          title,
-          artist,
-          album: (albumData.title || "New Release").replace(/&quot;/g, '"'),
-          thumbnail,
-          duration: `${mins}:${secs}`,
-          genre: song.language ? song.language.charAt(0).toUpperCase() + song.language.slice(1) : "Music",
         });
       }
     }
-    console.log(`JioSaavn new releases: ${tracks.length} Indian tracks fetched`);
+
+    return res.json({
+      success: true,
+      tracks: sortedTracks,
+      albums: result.allAlbums,
+      artists: result.allArtists,
+      topResult: result.topResult ? {
+        type: "track",
+        id: result.topResult.id,
+        title: result.topResult.title,
+        subtitle: `${result.topResult.artist} • ${result.topResult.album}`,
+        thumbnail: result.topResult.thumbnail,
+        item: result.topResult
+      } : (sortedTracks[0] ? {
+        type: "track",
+        id: sortedTracks[0].id,
+        title: sortedTracks[0].title,
+        subtitle: `${sortedTracks[0].artist} • ${sortedTracks[0].album}`,
+        thumbnail: sortedTracks[0].thumbnail,
+        item: sortedTracks[0]
+      } : null)
+    });
   } catch (err: any) {
-    console.warn("JioSaavn new releases failed:", err.message || err);
+    console.error("[Search] YouTube Music error:", err.message || err);
+    return res.status(500).json({ error: "Failed to search tracks" });
+  }
+});
+
+// 2b. Friday New Releases — Powered by YouTube Music
+app.get("/api/new-releases", async (req, res) => {
+  try {
+    const tracks = await ytMusicGetNewReleases(30);
+    return res.json({ success: true, tracks });
+  } catch (err: any) {
+    console.warn("YouTube Music new releases failed:", err.message || err);
+    return res.json({ success: true, tracks: LOCAL_SONGS.slice(0, 30) });
+  }
+});
+
+// 2b-india. India New Music — Powered by YouTube Music
+app.get("/api/new-releases-india", async (req, res) => {
+  const cached = readCache(indiaReleasesCache);
+  if (cached.length > 0) {
+    return res.json({ success: true, tracks: cached, fromCache: true });
+  }
+  try {
+    const tracks = await ytMusicGetCurated("Trending Songs India 2026", 50);
+    if (tracks.length > 0) writeCache(indiaReleasesCache, tracks);
+    return res.json({ success: true, tracks });
+  } catch (err: any) {
+    console.warn("YouTube Music India releases failed:", err.message || err);
+    return res.json({ success: true, tracks: LOCAL_SONGS.slice(0, 30) });
+  }
+});
+
+// 2b-global. Global New Music — Powered by YouTube Music
+app.get("/api/new-releases-global", async (req, res) => {
+  const cached = readCache(globalReleasesCache);
+  if (cached.length > 0) {
+    return res.json({ success: true, tracks: cached, fromCache: true });
+  }
+  try {
+    const tracks = await ytMusicGetCharts("GLOBAL", 50);
+    if (tracks.length > 0) writeCache(globalReleasesCache, tracks);
+    return res.json({ success: true, tracks });
+  } catch (err: any) {
+    console.warn("YouTube Music Global releases failed:", err.message || err);
+    return res.json({ success: true, tracks: LOCAL_SONGS.slice(0, 30) });
+  }
+});
+
+// ─────────────────────────────────────────────
+// High-Precision YouTube Matcher (Remix & Normal Song Separator)
+// ─────────────────────────────────────────────
+
+const REMIX_MODIFIERS = [
+  "remix", "re-mix", "remixed", "club mix", "extended mix", "extended version",
+  "extended", "vip mix", "vip", "dub mix", "dub", "radio edit", "radio mix",
+  "dj edit", "dance mix", "bootleg", "flip", "mashup", "rework", "re-work"
+];
+
+const ALT_MODIFIERS = [
+  "slowed", "slowed + reverb", "slowed and reverb", "sped up", "speed up", "speedup",
+  "nightcore", "daycore", "bass boosted", "8d audio", "8d", "tiktok", "tik tok",
+  "lofi", "lo-fi", "reprise", "cover", "karaoke", "instrumental", "acoustic",
+  "unplugged", "orchestral", "piano version", "live", "parody", "reaction"
+];
+
+const ALL_VERSION_MODIFIERS = [...REMIX_MODIFIERS, ...ALT_MODIFIERS];
+
+function extractVersionModifiers(text: string): string[] {
+  if (!text) return [];
+  const lower = text.toLowerCase();
+  return ALL_VERSION_MODIFIERS.filter(m => {
+    const reg = new RegExp(`(?:^|[^a-z0-9])${m.replace(/[-+]/g, "\\$&")}(?:$|[^a-z0-9])`, "i");
+    return reg.test(lower);
+  });
+}
+
+function parseDurationToSec(str: string | number | undefined): number {
+  if (!str) return 0;
+  if (typeof str === "number") return str;
+  const parts = String(str).split(":").map(Number);
+  if (parts.some(isNaN)) return 0;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return 0;
+}
+
+interface YtCandidate {
+  videoId: string;
+  title: string;
+  channel: string;
+  durationSec: number;
+  score?: number;
+}
+
+function cleanSplitArtists(str: string): string[] {
+  return String(str)
+    .split(/,\s*|\s+feat\.?\s+|\s+featuring\.?\s+|\s+ft\.?\s+|\s+with\s+|\s+&\s+|\s+and\s+|\s+[xX]\s+|\s*;\s*|\s+\/\s+/i)
+    .map(a => a.replace(/^[.\s]+|[.\s]+$/g, '').trim())
+    .filter(Boolean);
+}
+
+function extractArtists(rawArtist: string, rawTitle: string): { primaryArtist: string; allArtists: string[]; featuredArtists: string[]; remixers: string[] } {
+  const featRegex = /\((?:feat\.?|featuring|ft\.?|with)\s+([^)]+)\)|\[(?:feat\.?|featuring|ft\.?|with)\s+([^\]]+)\]/gi;
+  const titleFeatures: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = featRegex.exec(rawTitle)) !== null) {
+    const featStr = (m[1] || m[2] || '').trim();
+    if (featStr) {
+      cleanSplitArtists(featStr).forEach(a => titleFeatures.push(a));
+    }
   }
 
-  // === Source 2: Apple Music US Top 50 (global context) ===
+  // Extract remixers from (X Remix) or [X Mix]
+  const remixRegex = /\(([^)]+?)\s+(?:remix|mix|edit|bootleg)\)|\[([^\]]+?)\s+(?:remix|mix|edit|bootleg)\]/gi;
+  const remixers: string[] = [];
+  while ((m = remixRegex.exec(rawTitle + " " + rawArtist)) !== null) {
+    const rStr = (m[1] || m[2] || '').trim();
+    if (rStr) {
+      cleanSplitArtists(rStr).forEach(r => remixers.push(r));
+    }
+  }
+
+  const artistParts = cleanSplitArtists(rawArtist);
+  const primaryArtist = artistParts[0] || String(rawArtist).trim();
+  const allArtistsSet = new Set<string>();
+
+  artistParts.forEach(a => allArtistsSet.add(a));
+  titleFeatures.forEach(a => allArtistsSet.add(a));
+  remixers.forEach(r => allArtistsSet.add(r));
+
+  const allArtists = Array.from(allArtistsSet);
+  const featuredArtists = allArtists.filter(a => a.toLowerCase() !== primaryArtist.toLowerCase());
+
+  return { primaryArtist, allArtists, featuredArtists, remixers };
+}
+
+function cleanSongTitle(rawTitle: string): { coreTitle: string; movieOrContext?: string } {
+  let text = String(rawTitle).trim();
+
+  // Extract (From "Movie Name") or [From "Movie Name"]
+  let movieOrContext: string | undefined;
+  const fromMatch = text.match(/\((?:From|from)\s+["'“]?([^"'”)]+)["'”]?\)/i) ||
+                     text.match(/\[(?:From|from)\s+["'“]?([^"'”\]]+)["'”]?\]/i);
+  if (fromMatch && fromMatch[1]) {
+    movieOrContext = fromMatch[1].trim();
+  }
+
+  // Remove common metadata tags and parentheticals that clutter search
+  text = text
+    .replace(/\((?:From|from)\s+[^)]+\)/gi, "")
+    .replace(/\[(?:From|from)\s+[^\]]+\]/gi, "")
+    .replace(/\((?:feat\.|featuring|ft\.|with)\s+[^)]+\)/gi, "")
+    .replace(/\[(?:feat\.|featuring|ft\.|with)\s+[^\]]+\]/gi, "")
+    .replace(/\((?:official\s+)?(?:music\s+)?video\)/gi, "")
+    .replace(/\[(?:official\s+)?(?:music\s+)?video\]/gi, "")
+    .replace(/\((?:official\s+)?audio\)/gi, "")
+    .replace(/\[(?:official\s+)?audio\]/gi, "")
+    .replace(/\(lyric\s+video\)/gi, "")
+    .replace(/\[lyric\s+video\]/gi, "")
+    .replace(/\(lyrics\)/gi, "")
+    .replace(/\[lyrics\]/gi, "")
+    .replace(/\(visualizer\)/gi, "")
+    .replace(/\[visualizer\]/gi, "")
+    .replace(/\(soundtrack\)/gi, "")
+    .replace(/\[soundtrack\]/gi, "")
+    .replace(/\(original motion picture soundtrack\)/gi, "")
+    .replace(/\[original motion picture soundtrack\]/gi, "")
+    .replace(/\(ost\)/gi, "")
+    .replace(/\[ost\]/gi, "")
+    .replace(/\(single\)/gi, "")
+    .replace(/\[single\]/gi, "")
+    .replace(/\(ep\)/gi, "")
+    .replace(/\[ep\]/gi, "")
+    .replace(/\s*-\s*from\s+.*$/i, "")
+    .trim();
+
+  return { coreTitle: text || rawTitle.trim(), movieOrContext };
+}
+
+async function resolveBestYouTubeMatch(
+  rawTitle: string,
+  rawArtist: string,
+  durationHint?: string | number,
+  isMv: boolean = false
+): Promise<string | null> {
   try {
-    const usRes = await fetch(
-      "https://rss.applemarketingtools.com/api/v2/us/music/most-played/50/songs.json",
-      { signal: AbortSignal.timeout(8000) }
-    );
-    if (usRes.ok) {
-      const data = await usRes.json() as any;
-      if (data.feed?.results) {
-        for (const item of data.feed.results) {
-          tracks.push({
-            id: `itunes-${item.id}`,
-            title: item.name,
-            artist: item.artistName,
-            album: item.collectionName || "Top Hit",
-            thumbnail: item.artworkUrl100
-              ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg")
-              : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-            duration: "3:30",
-            genre: item.genres?.[0]?.name || "Music",
-          });
+    const { primaryArtist, allArtists, featuredArtists, remixers } = extractArtists(rawArtist, rawTitle);
+    const { coreTitle, movieOrContext } = cleanSongTitle(rawTitle);
+    const targetDurationSec = parseDurationToSec(durationHint);
+
+    const reqMods = extractVersionModifiers(`${rawTitle} ${rawArtist}`);
+    const isRemixOrAlt = reqMods.length > 0;
+
+    // Build targeted query variants
+    const queriesToTry: string[] = [];
+
+    if (isMv) {
+      queriesToTry.push(`${primaryArtist} ${coreTitle} official music video`);
+      if (movieOrContext) {
+        queriesToTry.push(`${coreTitle} ${movieOrContext} ${primaryArtist} official video`);
+      }
+      if (featuredArtists.length > 0) {
+        queriesToTry.push(`${primaryArtist} ${featuredArtists[0]} ${coreTitle} official video`);
+      }
+      queriesToTry.push(`${primaryArtist} ${coreTitle} official video`);
+    } else {
+      queriesToTry.push(`${primaryArtist} ${coreTitle} audio`);
+      queriesToTry.push(`${primaryArtist} ${coreTitle} official audio`);
+      if (movieOrContext) {
+        queriesToTry.push(`${coreTitle} ${movieOrContext} ${primaryArtist} audio`);
+      }
+      if (featuredArtists.length > 0) {
+        queriesToTry.push(`${primaryArtist} ${featuredArtists[0]} ${coreTitle} audio`);
+      } else if (isRemixOrAlt) {
+        queriesToTry.push(`${primaryArtist} ${rawTitle} audio`);
+      }
+      // Universal fallback query
+      queriesToTry.push(`${coreTitle} ${primaryArtist}`);
+    }
+
+    const coreLower = coreTitle.toLowerCase();
+    const cleanTokens = coreLower
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter(t => t.length > 2);
+
+    for (const query of queriesToTry) {
+      try {
+        const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+        const response = await fetch(searchUrl, {
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+          },
+          signal: AbortSignal.timeout(8000)
+        });
+        const html = await response.text();
+
+        let startIdx = html.indexOf("var ytInitialData = ");
+        if (startIdx === -1) {
+          startIdx = html.indexOf('window["ytInitialData"] = ');
         }
+        if (startIdx === -1) continue;
+
+        const offset = html.indexOf("=", startIdx) + 1;
+        const endIdx = html.indexOf(";</script>", offset);
+        if (endIdx === -1) continue;
+
+        const rawJson = html.substring(offset, endIdx).trim();
+        const data = JSON.parse(rawJson);
+        const rawVideos: YtCandidate[] = [];
+
+        function findVideos(obj: any) {
+          if (!obj || typeof obj !== "object") return;
+          if (obj.videoRenderer) {
+            const vr = obj.videoRenderer;
+            const vId = vr.videoId;
+            const vTitle = vr.title?.runs?.[0]?.text || "";
+            const lenText = vr.lengthText?.simpleText || "";
+            const vChannel = vr.ownerText?.runs?.[0]?.text || vr.shortBylineText?.runs?.[0]?.text || "";
+            if (vId) {
+              rawVideos.push({
+                videoId: vId,
+                title: vTitle,
+                channel: vChannel,
+                durationSec: parseDurationToSec(lenText)
+              });
+            }
+          } else {
+            for (const key of Object.keys(obj)) {
+              findVideos(obj[key]);
+            }
+          }
+        }
+        findVideos(data);
+
+        if (rawVideos.length === 0) continue;
+
+        // Scoring & Filtering
+        const scoredCandidates: YtCandidate[] = [];
+
+        for (const v of rawVideos) {
+          const lowerTitle = v.title.toLowerCase();
+          const lowerChannel = v.channel.toLowerCase();
+
+          // 1. Hard filters: skip teasers, trailers, snippets, lessons, reactions
+          if (
+            lowerTitle.includes("teaser") ||
+            lowerTitle.includes("trailer") ||
+            lowerTitle.includes("preview") ||
+            lowerTitle.includes("snippet") ||
+            lowerTitle.includes("short") ||
+            lowerTitle.includes("reaction") ||
+            lowerTitle.includes("review") ||
+            lowerTitle.includes("tutorial") ||
+            lowerTitle.includes("guitar lesson") ||
+            lowerTitle.includes("piano tutorial") ||
+            lowerTitle.includes("how to play") ||
+            lowerTitle.includes("parody") ||
+            lowerTitle.includes("behind the scenes") ||
+            lowerTitle.includes("making of")
+          ) {
+            continue;
+          }
+
+          // Skip clips < 50s unless target is specifically short
+          if (v.durationSec > 0 && v.durationSec < 50 && targetDurationSec >= 50) {
+            continue;
+          }
+          // Skip 15+ min loop/mega-mixes unless target is long
+          if (v.durationSec > 900 && targetDurationSec < 600) {
+            continue;
+          }
+
+          const candMods = extractVersionModifiers(lowerTitle);
+          const isCandMod = candMods.length > 0;
+
+          let score = 100;
+
+          // 2. Featured / Collaborator Artist Matching
+          if (featuredArtists.length > 0) {
+            const matchesFeature = featuredArtists.some(fa => {
+              const faLower = fa.toLowerCase();
+              const faParts = faLower.split(/\s+/);
+              return lowerTitle.includes(faLower) ||
+                lowerChannel.includes(faLower) ||
+                (faParts.length > 1 && (lowerTitle.includes(faParts[0]) || lowerTitle.includes(faParts[faParts.length - 1])));
+            });
+
+            if (matchesFeature) {
+              score += 250;
+            } else {
+              score -= 30; // Mild deduction when topic/label audio omits guest names, never disqualify!
+            }
+          } else {
+            const hasUnrequestedFeature = /\b(feat\.?|featuring|ft\.?|with)\s+[a-z0-9]/i.test(lowerTitle);
+            if (hasUnrequestedFeature) {
+              score -= 150;
+            }
+          }
+
+          // Remixer matching
+          if (remixers.length > 0) {
+            const matchesRemixer = remixers.some(r => {
+              const rLower = r.toLowerCase();
+              return lowerTitle.includes(rLower) || lowerChannel.includes(rLower);
+            });
+            if (matchesRemixer) {
+              score += 400;
+            } else {
+              score -= 400;
+            }
+          }
+
+          // 3. Remix / Version Alignment
+          if (!isRemixOrAlt) {
+            if (isCandMod) {
+              score -= 500;
+            } else {
+              score += 60;
+            }
+          } else {
+            const hasMatchingMod = reqMods.some(m => candMods.includes(m));
+            if (hasMatchingMod) {
+              score += 350;
+            } else if (!isCandMod) {
+              score -= 500;
+            } else {
+              score -= 150;
+            }
+          }
+
+          // 4. Linguistic Title Similarity Scoring
+          const candTitleTokens = lowerTitle
+            .replace(/[^a-z0-9\s]/g, " ")
+            .split(/\s+/)
+            .filter(t => t.length > 2);
+
+          if (lowerTitle.includes(coreLower)) {
+            score += 250;
+          } else {
+            let matchCount = 0;
+            for (const tok of cleanTokens) {
+              if (candTitleTokens.includes(tok)) matchCount++;
+            }
+            if (cleanTokens.length > 0) {
+              const matchRatio = matchCount / cleanTokens.length;
+              if (matchRatio >= 0.8) {
+                score += 200;
+              } else if (matchRatio >= 0.5) {
+                score += 100;
+              } else if (matchRatio < 0.3) {
+                score -= 300;
+              }
+            }
+          }
+
+          // Artist presence check (with punctuation normalization)
+          const primLower = primaryArtist.toLowerCase();
+          const normPrimary = primLower.replace(/[^a-z0-9]/g, "");
+          const normTitle = lowerTitle.replace(/[^a-z0-9]/g, "");
+          const normChannel = lowerChannel.replace(/[^a-z0-9]/g, "");
+          const artistInVideo = lowerTitle.includes(primLower) ||
+                                lowerChannel.includes(primLower) ||
+                                (normPrimary.length >= 3 && (normTitle.includes(normPrimary) || normChannel.includes(normPrimary)));
+          if (artistInVideo) {
+            score += 150;
+          } else {
+            score -= 100;
+          }
+
+          // Movie / Soundtrack context bonus
+          if (movieOrContext) {
+            const movLower = movieOrContext.toLowerCase();
+            if (lowerTitle.includes(movLower) || lowerChannel.includes(movLower)) {
+              score += 150;
+            }
+          }
+
+          // 5. Channel Credibility & Official Releases
+          if (lowerChannel.endsWith("- topic")) {
+            score += 220;
+          } else if (lowerChannel.includes("vevo")) {
+            score += 160;
+          } else if (lowerChannel.includes(primLower) || (normPrimary.length >= 3 && normChannel.includes(normPrimary))) {
+            score += 120;
+          }
+
+          // 6. Content Type Indicators
+          if (isMv) {
+            if (lowerTitle.includes("official music video") || lowerTitle.includes("official video")) {
+              score += 160;
+            } else if (lowerTitle.includes("video")) {
+              score += 50;
+            }
+          } else {
+            if (lowerTitle.includes("official audio") || lowerTitle.includes("(audio)") || lowerTitle.includes("visualizer")) {
+              score += 140;
+            } else if (lowerTitle.includes("lyric video") || lowerTitle.includes("(lyrics)")) {
+              score += 50;
+            }
+          }
+
+          // 7. Duration Proximity Matching
+          if (targetDurationSec > 0 && v.durationSec > 0) {
+            const diff = Math.abs(v.durationSec - targetDurationSec);
+            if (diff <= 8) {
+              score += 110;
+            } else if (diff <= 20) {
+              score += 60;
+            } else if (diff > 50 && diff <= 120) {
+              score -= 120;
+            } else if (diff > 120) {
+              score -= 350;
+            }
+          }
+
+          v.score = score;
+          scoredCandidates.push(v);
+        }
+
+        scoredCandidates.sort((a, b) => (b.score || 0) - (a.score || 0));
+
+        // Test candidates with positive score for embeddability
+        for (const cand of scoredCandidates) {
+          if ((cand.score || 0) < 50) continue;
+          try {
+            const oembedResp = await fetch(
+              `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${cand.videoId}&format=json`,
+              { signal: AbortSignal.timeout(3000) }
+            );
+            if (oembedResp.ok) {
+              console.log(`[resolveBestYouTubeMatch] Resolved "${rawArtist} - ${rawTitle}" -> "${cand.title}" (${cand.videoId}, score: ${cand.score})`);
+              return cand.videoId;
+            }
+          } catch (e) {
+            // continue
+          }
+        }
+
+        // Fallback test: if no candidate reached 50, test the top scored candidate if positive
+        if (scoredCandidates.length > 0 && (scoredCandidates[0].score || 0) > 0) {
+          const topCand = scoredCandidates[0];
+          try {
+            const oembedResp = await fetch(
+              `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${topCand.videoId}&format=json`,
+              { signal: AbortSignal.timeout(3000) }
+            );
+            if (oembedResp.ok) {
+              console.log(`[resolveBestYouTubeMatch] Fallback resolved "${rawArtist} - ${rawTitle}" -> "${topCand.title}" (${topCand.videoId}, score: ${topCand.score})`);
+              return topCand.videoId;
+            }
+          } catch (e) {}
+        }
+      } catch (err) {
+        // continue to next query
       }
     }
   } catch (err) {
-    console.warn("Apple Music US feed failed:", err);
+    console.warn(`YouTube resolve error for "${rawArtist} - ${rawTitle}":`, err);
   }
+  return null;
+}
 
-  // Deduplicate and return
-  const seen = new Set<string>();
-  const deduped = tracks.filter(t => { if (seen.has(t.id)) return false; seen.add(t.id); return true; });
-
-  if (deduped.length > 0) {
-    return res.json({ success: true, tracks: deduped });
-  }
-
-  // Fallback: iTunes search
-  try {
-    const backupRes = await fetch("https://itunes.apple.com/search?term=new&entity=song&limit=15");
-    if (backupRes.ok) {
-      const data = await backupRes.json() as any;
-      if (data.results) {
-        const fallback = data.results.map((item: any) => ({
-          id: `itunes-${item.trackId}`,
-          title: item.trackName,
-          artist: item.artistName,
-          album: item.collectionName || "Single",
-          thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-          duration: formatDuration(item.trackTimeMillis),
-          genre: item.primaryGenreName || "Music"
-        }));
-        return res.json({ success: true, tracks: fallback });
-      }
-    }
-  } catch (e) {}
-  res.json({ success: true, tracks: [] });
-});
-
-// 2b-india. New Music Friday India — cache-first, background-refresh
-app.get("/api/new-releases-india", async (req, res) => {
-  // Serve cached data immediately (populated by deepSync)
-  const cached = readCache(indiaReleasesCache);
-  if (cached.length > 0) {
-    res.json({ success: true, tracks: cached, fromCache: true });
-    // Refresh cache in background if older than 24h
-    const meta = getSyncMeta();
-    if (Date.now() - meta.lastDeepSync > 24 * 60 * 60 * 1000) {
-      deepSync().catch(() => {});
-    }
-    return;
-  }
-
-  // No cache yet — fetch live and cache for next time
-  const tracks: any[] = [];
-  try {
-    const saavnRes = await fetch(
-      "https://www.jiosaavn.com/api.php?__call=content.getAlbums&_format=json&_marker=0&api_version=4&ctx=wap6dot0&n=25&page=1",
-      { signal: AbortSignal.timeout(8000) }
-    );
-    const saavnData = await saavnRes.json() as any;
-    const albums = saavnData.data || [];
-
-    const albumResults = await Promise.allSettled(
-      albums.slice(0, 15).map((album: any) =>
-        fetch(
-          `https://www.jiosaavn.com/api.php?__call=content.getAlbumDetails&albumid=${album.id}&_format=json&_marker=0&api_version=4&ctx=wap6dot0`,
-          { signal: AbortSignal.timeout(5000) }
-        ).then(r => r.json())
-      )
-    );
-
-    const currentYear = new Date().getFullYear().toString();
-    const lastYear = (new Date().getFullYear() - 1).toString();
-
-    for (const result of albumResults) {
-      if (result.status !== "fulfilled") continue;
-      const albumData = result.value as any;
-      if (!albumData?.year) continue;
-      if (albumData.year !== currentYear && albumData.year !== lastYear) continue;
-      const songs: any[] = albumData.list || albumData.songs || [];
-      for (const song of songs) {
-        const title = (song.title || song.name || "").replace(/&amp;/g, "&").replace(/&quot;/g, '"').trim();
-        const artistRaw = (song.primary_artists || song.subtitle || "").split(" - ")[0];
-        const artist = artistRaw.replace(/&amp;/g, "&").replace(/&quot;/g, '"').trim();
-        if (!title || title.includes("sample trailer")) continue;
-        const rawImg = (song.image || "").replace("150x150", "500x500");
-        const durationSec = parseInt(song.duration || "210", 10);
-        tracks.push({
-          id: `saavn-${song.id}`,
-          title, artist,
-          album: (albumData.title || "New Release").replace(/&quot;/g, '"'),
-          thumbnail: rawImg || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop",
-          duration: `${Math.floor(durationSec / 60)}:${String(durationSec % 60).padStart(2, "0")}`,
-          genre: song.language ? song.language.charAt(0).toUpperCase() + song.language.slice(1) : "Music",
-        });
-      }
-    }
-  } catch (err: any) {
-    console.warn("JioSaavn India new releases failed, falling back to Apple Music India Top 50:", err.message || err);
-    try {
-      const appleRes = await fetch("https://rss.applemarketingtools.com/api/v2/in/music/most-played/50/songs.json", { signal: AbortSignal.timeout(8000) });
-      if (appleRes.ok) {
-        const appleData = await appleRes.json() as any;
-        if (appleData.feed?.results) {
-          const mapped = appleData.feed.results.map((item: any) => ({
-            id: `itunes-${item.id}`,
-            title: item.name,
-            artist: item.artistName,
-            album: item.collectionName || "Top Hit",
-            thumbnail: item.artworkUrl100
-              ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg")
-              : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-            duration: "3:30",
-            genre: item.genres?.[0]?.name || "Music",
-          }));
-          tracks.push(...mapped);
-        }
-      }
-    } catch (appleErr: any) {
-      console.error("Apple Music India fallback failed:", appleErr.message || appleErr);
-    }
-  }
-
-  const seen = new Set<string>();
-  const deduped = tracks.filter(t => { if (seen.has(t.id)) return false; seen.add(t.id); return true; });
-  if (deduped.length > 0) writeCache(indiaReleasesCache, deduped);
-  res.json({ success: true, tracks: deduped });
-});
-
-// 2b-global. Global New Music — cache-first, background-refresh
-app.get("/api/new-releases-global", async (req, res) => {
-  // Serve cached data immediately
-  const cached = readCache(globalReleasesCache);
-  if (cached.length > 0) {
-    res.json({ success: true, tracks: cached, fromCache: true });
-    const meta = getSyncMeta();
-    if (Date.now() - meta.lastDeepSync > 24 * 60 * 60 * 1000) {
-      deepSync().catch(() => {});
-    }
-    return;
-  }
-
-  // No cache yet — fetch live
-  const mapFeed = (items: any[]) => items.map((item: any) => ({
-    id: `itunes-${item.id}`,
-    title: item.name,
-    artist: item.artistName,
-    album: item.collectionName || "Top Hit",
-    thumbnail: item.artworkUrl100
-      ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg")
-      : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-    duration: "3:30",
-    genre: item.genres?.[0]?.name || "Music",
-  }));
-
-  const regions = ["us", "gb", "au", "ca"];
-  const feeds = await Promise.allSettled(
-    regions.map(r =>
-      fetch(`https://rss.applemarketingtools.com/api/v2/${r}/music/most-played/50/songs.json`, { signal: AbortSignal.timeout(8000) })
-        .then(res => res.json())
-    )
-  );
-
-  const all: any[] = [];
-  for (const f of feeds) {
-    if (f.status === "fulfilled" && f.value?.feed?.results) {
-      all.push(...mapFeed(f.value.feed.results));
-    }
-  }
-
-  const seen = new Set<string>();
-  const deduped = all.filter(t => { if (seen.has(t.id)) return false; seen.add(t.id); return true; });
-  if (deduped.length > 0) writeCache(globalReleasesCache, deduped);
-  res.json({ success: true, tracks: deduped.length > 0 ? deduped : [] });
-});
-
-// 2c. On-Demand YouTube ID Resolver (Background search scraper)
+// 2c. On-Demand YouTube ID Resolver (Background search scraper with Precision Matching)
 app.get("/api/resolve", async (req, res) => {
-  const { title, artist } = req.query;
+  const { title, artist, duration } = req.query;
   if (!title || !artist) {
     return res.status(400).json({ error: "Title and artist are required" });
   }
 
-  console.log(`Resolving stream for: "${artist} - ${title}"`);
+  console.log(`Resolving stream for: "${artist} - ${title}" (durationHint: ${duration || 'none'})`);
 
   try {
-    const cleanArtist = String(artist).split(/,|\bfeat\b|&|\band\b|;/i)[0].trim() || String(artist);
-    const cleanTitle = String(title).replace(/\([^)]*\)/g, "").replace(/\[[^\]]*\]/g, "").trim() || String(title);
-    const query = `${cleanArtist} ${cleanTitle} audio`;
-    const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
-    const response = await fetch(searchUrl, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-      }
-    });
-    const html = await response.text();
-    
-    // Find ytInitialData JSON block to parse metadata
-    let startIdx = html.indexOf("var ytInitialData = ");
-    if (startIdx === -1) {
-      startIdx = html.indexOf("window[\"ytInitialData\"] = ");
-    }
-    
-    let videoId: string | null = null;
-    
-    if (startIdx !== -1) {
-      const offset = html.indexOf("=", startIdx) + 1;
-      const endIdx = html.indexOf(";</script>", offset);
-      if (endIdx !== -1) {
-        const rawJson = html.substring(offset, endIdx).trim();
-        try {
-          const data = JSON.parse(rawJson);
-          const videos: Array<{ videoId: string; title: string; lengthText: string }> = [];
-          
-          function findVideos(obj: any) {
-            if (!obj || typeof obj !== "object") return;
-            if (obj.videoRenderer) {
-              const vr = obj.videoRenderer;
-              const vId = vr.videoId;
-              const vTitle = vr.title?.runs?.[0]?.text || "";
-              const lenText = vr.lengthText?.simpleText || "";
-              if (vId) {
-                videos.push({ videoId: vId, title: vTitle, lengthText: lenText });
-              }
-            } else {
-              for (const key of Object.keys(obj)) {
-                findVideos(obj[key]);
-              }
-            }
-          }
-          
-          findVideos(data);
-          
-          function durationToSeconds(str: string): number {
-            if (!str) return 0;
-            const parts = str.split(":").map(Number);
-            if (parts.some(isNaN)) return 0;
-            if (parts.length === 2) return parts[0] * 60 + parts[1];
-            if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-            return 0;
-          }
-          
-          for (const v of videos) {
-            const lowerTitle = v.title.toLowerCase();
-            const seconds = durationToSeconds(v.lengthText);
-            
-            // Filter out teasers, trailers, snippets, shorts, previews
-            if (
-              lowerTitle.includes("teaser") ||
-              lowerTitle.includes("trailer") ||
-              lowerTitle.includes("preview") ||
-              lowerTitle.includes("snippet") ||
-              lowerTitle.includes("short")
-            ) {
-              continue;
-            }
-            
-            // Filter out videos shorter than 60 seconds
-            if (v.lengthText && seconds < 60) {
-              continue;
-            }
+    const videoId = await resolveBestYouTubeMatch(String(title), String(artist), duration as string, false);
 
-            // Semantic check: Filter out remix, cover, lofi, reprise, karaoke, etc. if not in original track title
-            const modifiers = ["reprise", "remix", "cover", "lofi", "lo-fi", "karaoke", "instrumental", "slowed", "speed up", "speedup", "mashup", "parody", "reaction", "review", "tutorial"];
-            const lowerTrackTitle = cleanTitle.toLowerCase();
-            let isModifierMatchError = false;
-            for (const mod of modifiers) {
-              if (lowerTitle.includes(mod) && !lowerTrackTitle.includes(mod)) {
-                isModifierMatchError = true;
-                break;
-              }
-            }
-            if (isModifierMatchError) {
-              continue;
-            }
-            
-            // Check embeddability
-            try {
-              const oembedResp = await fetch(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${v.videoId}&format=json`);
-              if (oembedResp.ok) {
-                videoId = v.videoId;
-                break;
-              }
-            } catch (e) {
-              console.warn(`Embeddable check failed for ${v.videoId}:`, e);
-            }
-          }
-        } catch (e) {
-          console.warn("JSON parse of ytInitialData failed:", e);
-        }
-      }
-    }
-    
-    // Fallback if parsing failed completely (removed dangerous match regex to avoid incorrect random video matches)
-    
     if (videoId) {
       // Record this video as a downloaded track
       const dlPath = path.join(writableDataDir, "downloaded.json");
@@ -1293,7 +1013,7 @@ app.get("/api/resolve", async (req, res) => {
         if (fs.existsSync(dlPath)) {
           existing = JSON.parse(fs.readFileSync(dlPath, "utf-8"));
         }
-        const newEntry = { id: videoId, title: String(title), artist: String(artist), album: "Unknown Album", duration: "0:00" };
+        const newEntry = { id: videoId, title: String(title), artist: String(artist), album: "Unknown Album", duration: String(duration || "0:00") };
         const updated = [...existing.filter(e => e.id !== videoId), newEntry];
         fs.writeFileSync(dlPath, JSON.stringify(updated, null, 2));
       } catch (e) {
@@ -1306,20 +1026,11 @@ app.get("/api/resolve", async (req, res) => {
     console.error("Failed to resolve stream ID:", err);
   }
 
-  // Fallback to a random default song from pool
-  const pool = ["fHI8X4OXluQ", "H5v3kku4y6Q", "fJ9rUzIMcZQ", "JGwWNGJdvx8", "34Na4j8AVgA"];
-  const seed = `${title} - ${artist}`;
-  let hash = 0;
-  for (let i = 0; i < seed.length; i++) {
-    hash = (hash << 5) - hash + seed.charCodeAt(i);
-    hash |= 0;
-  }
-  const index = Math.abs(hash) % pool.length;
-  return res.json({ success: true, videoId: pool[index] });
+  return res.status(404).json({ success: false, error: "Could not find a matching track" });
 });
 
 app.get("/api/resolve-mv", async (req, res) => {
-  const { title, artist } = req.query;
+  const { title, artist, duration } = req.query;
   if (!title || !artist) {
     return res.status(400).json({ error: "Title and artist are required" });
   }
@@ -1327,111 +1038,7 @@ app.get("/api/resolve-mv", async (req, res) => {
   console.log(`Resolving official Music Video (MV) for: "${artist} - ${title}"`);
 
   try {
-    const cleanArtist = String(artist).split(/,|\bfeat\b|&|\band\b|;/i)[0].trim() || String(artist);
-    const cleanTitle = String(title).replace(/\([^)]*\)/g, "").replace(/\[[^\]]*\]/g, "").trim() || String(title);
-    
-    // Target official music video / official mv search
-    const query = `${cleanArtist} ${cleanTitle} official music video`;
-    const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
-    const response = await fetch(searchUrl, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-      }
-    });
-    const html = await response.text();
-    
-    let startIdx = html.indexOf("var ytInitialData = ");
-    if (startIdx === -1) {
-      startIdx = html.indexOf("window[\"ytInitialData\"] = ");
-    }
-    
-    let videoId: string | null = null;
-    
-    if (startIdx !== -1) {
-      const offset = html.indexOf("=", startIdx) + 1;
-      const endIdx = html.indexOf(";</script>", offset);
-      if (endIdx !== -1) {
-        const rawJson = html.substring(offset, endIdx).trim();
-        try {
-          const data = JSON.parse(rawJson);
-          const videos: Array<{ videoId: string; title: string; lengthText: string }> = [];
-          
-          function findVideos(obj: any) {
-            if (!obj || typeof obj !== "object") return;
-            if (obj.videoRenderer) {
-              const vr = obj.videoRenderer;
-              const vId = vr.videoId;
-              const vTitle = vr.title?.runs?.[0]?.text || "";
-              const lenText = vr.lengthText?.simpleText || "";
-              if (vId) {
-                videos.push({ videoId: vId, title: vTitle, lengthText: lenText });
-              }
-            } else {
-              for (const key of Object.keys(obj)) {
-                findVideos(obj[key]);
-              }
-            }
-          }
-          
-          findVideos(data);
-          
-          function durationToSeconds(str: string): number {
-            if (!str) return 0;
-            const parts = str.split(":").map(Number);
-            if (parts.some(isNaN)) return 0;
-            if (parts.length === 2) return parts[0] * 60 + parts[1];
-            if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-            return 0;
-          }
-          
-          for (const v of videos) {
-            const lowerTitle = v.title.toLowerCase();
-            const seconds = durationToSeconds(v.lengthText);
-            
-            if (
-              lowerTitle.includes("teaser") ||
-              lowerTitle.includes("trailer") ||
-              lowerTitle.includes("preview") ||
-              lowerTitle.includes("snippet") ||
-              lowerTitle.includes("short")
-            ) {
-              continue;
-            }
-            
-            if (v.lengthText && seconds < 60) {
-              continue;
-            }
-
-            // Semantic check: Filter out remix, cover, lofi, reprise, karaoke, etc. if not in original track title
-            const modifiers = ["reprise", "remix", "cover", "lofi", "lo-fi", "karaoke", "instrumental", "slowed", "speed up", "speedup", "mashup", "parody", "reaction", "review", "tutorial"];
-            const lowerTrackTitle = cleanTitle.toLowerCase();
-            let isModifierMatchError = false;
-            for (const mod of modifiers) {
-              if (lowerTitle.includes(mod) && !lowerTrackTitle.includes(mod)) {
-                isModifierMatchError = true;
-                break;
-              }
-            }
-            if (isModifierMatchError) {
-              continue;
-            }
-            
-            try {
-              const oembedResp = await fetch(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${v.videoId}&format=json`);
-              if (oembedResp.ok) {
-                videoId = v.videoId;
-                break;
-              }
-            } catch (e) {
-              console.warn(`Embeddable check failed for ${v.videoId}:`, e);
-            }
-          }
-        } catch (e) {
-          console.warn("JSON parse of ytInitialData failed:", e);
-        }
-      }
-    }
-    
+    const videoId = await resolveBestYouTubeMatch(String(title), String(artist), duration as string, true);
     if (videoId) {
       console.log(`Resolved official MV for "${artist} - ${title}" to videoId: ${videoId}`);
       return res.json({ success: true, videoId });
@@ -1440,15 +1047,7 @@ app.get("/api/resolve-mv", async (req, res) => {
     console.error("Failed to resolve MV stream ID:", err);
   }
 
-  const pool = ["fHI8X4OXluQ", "H5v3kku4y6Q", "fJ9rUzIMcZQ", "JGwWNGJdvx8", "34Na4j8AVgA"];
-  const seed = `${title} - ${artist} mv`;
-  let hash = 0;
-  for (let i = 0; i < seed.length; i++) {
-    hash = (hash << 5) - hash + seed.charCodeAt(i);
-    hash |= 0;
-  }
-  const index = Math.abs(hash) % pool.length;
-  return res.json({ success: true, videoId: pool[index] });
+  return res.status(404).json({ success: false, error: "Could not find official music video" });
 });
 
 // ----------------------------------------------------
@@ -1508,6 +1107,133 @@ function deleteOfflineAudioForTrack(trackId: string) {
   }
 }
 
+/**
+ * Resolves the path to the yt-dlp binary.
+ * Checks bundled Electron resources (process.resourcesPath/tools/bin/yt-dlp.exe),
+ * unpacked asar directories, user data, workspace tools folder, and system PATH.
+ */
+function findYtDlpBinary(): string | null {
+  const resourcesDir = (process as any).resourcesPath || process.env.RESOURCES_PATH || '';
+  const isWindows = process.platform === 'win32';
+  const binaryNames = isWindows ? ['yt-dlp.exe', 'yt-dlp'] : ['yt-dlp', 'yt-dlp.exe'];
+
+  const candidateBases = [
+    // 1. Packaged Electron resourcesPath (e.g. <install_dir>/resources/tools/bin/yt-dlp.exe)
+    resourcesDir ? path.join(resourcesDir, 'tools', 'bin') : '',
+    resourcesDir ? path.join(resourcesDir, 'app.asar.unpacked', 'tools', 'bin') : '',
+    resourcesDir ? path.join(resourcesDir, 'tools') : '',
+    resourcesDir ? path.join(resourcesDir, 'bin') : '',
+    resourcesDir,
+
+    // 2. User Data Directory (e.g. AppData/Roaming/AeroMusic/tools/bin)
+    process.env.USER_DATA_PATH ? path.join(process.env.USER_DATA_PATH, 'tools', 'bin') : '',
+    process.env.USER_DATA_PATH ? path.join(process.env.USER_DATA_PATH, 'bin') : '',
+
+    // 3. Current working directory & workspace relative
+    path.join(process.cwd(), 'tools', 'bin'),
+    path.join(process.cwd(), 'tools'),
+    path.join(process.cwd(), 'bin'),
+    path.join(currentDirname, '..', 'tools', 'bin'),
+    path.join(currentDirname, '..', '..', 'tools', 'bin'),
+    path.join(currentDirname, 'tools', 'bin'),
+    path.join(currentDirname, 'bin'),
+
+    // 4. Custom directory override
+    process.env.YT_DLP_DIR || '',
+  ].filter(Boolean) as string[];
+
+  // Explicit env var pointing directly to executable
+  if (process.env.YT_DLP_PATH && fs.existsSync(process.env.YT_DLP_PATH)) {
+    return process.env.YT_DLP_PATH;
+  }
+
+  for (const base of candidateBases) {
+    for (const name of binaryNames) {
+      const fullPath = path.join(base, name);
+      try {
+        if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+          return fullPath;
+        }
+      } catch {
+        // continue
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Resolves the path to the ffmpeg binary.
+ * Checks bundled Electron resources (process.resourcesPath/tools/bin/ffmpeg.exe),
+ * unpacked asar directories, user data, workspace tools folder, and system PATH.
+ */
+function findFfmpegBinary(): string | null {
+  const resourcesDir = (process as any).resourcesPath || process.env.RESOURCES_PATH || '';
+  const isWindows = process.platform === 'win32';
+  const binaryNames = isWindows ? ['ffmpeg.exe', 'ffmpeg'] : ['ffmpeg', 'ffmpeg.exe'];
+
+  const candidateBases = [
+    // 1. Packaged Electron resourcesPath (e.g. <install_dir>/resources/tools/bin/ffmpeg.exe)
+    resourcesDir ? path.join(resourcesDir, 'tools', 'bin') : '',
+    resourcesDir ? path.join(resourcesDir, 'app.asar.unpacked', 'tools', 'bin') : '',
+    resourcesDir ? path.join(resourcesDir, 'tools') : '',
+    resourcesDir ? path.join(resourcesDir, 'bin') : '',
+    resourcesDir,
+
+    // 2. User Data Directory (e.g. AppData/Roaming/AeroMusic/tools/bin)
+    process.env.USER_DATA_PATH ? path.join(process.env.USER_DATA_PATH, 'tools', 'bin') : '',
+    process.env.USER_DATA_PATH ? path.join(process.env.USER_DATA_PATH, 'bin') : '',
+
+    // 3. Current working directory & workspace relative
+    path.join(process.cwd(), 'tools', 'bin'),
+    path.join(process.cwd(), 'tools'),
+    path.join(process.cwd(), 'bin'),
+    path.join(currentDirname, '..', 'tools', 'bin'),
+    path.join(currentDirname, '..', '..', 'tools', 'bin'),
+    path.join(currentDirname, 'tools', 'bin'),
+    path.join(currentDirname, 'bin'),
+
+    // 4. Common standard Windows installations
+    ...(isWindows ? [
+      'C:\\ffmpeg\\bin',
+      'C:\\ffmpeg',
+      'C:\\Program Files\\ffmpeg\\bin',
+      'C:\\Program Files\\ffmpeg',
+      'C:\\Program Files (x86)\\ffmpeg\\bin',
+      'C:\\ProgramData\\chocolatey\\bin',
+      path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WinGet', 'Links'),
+    ] : [
+      '/usr/local/bin',
+      '/usr/bin',
+      '/opt/homebrew/bin'
+    ]),
+
+    // 5. Custom directory override
+    process.env.FFMPEG_DIR || '',
+  ].filter(Boolean) as string[];
+
+  // Explicit env var pointing directly to executable
+  if (process.env.FFMPEG_PATH && fs.existsSync(process.env.FFMPEG_PATH)) {
+    return process.env.FFMPEG_PATH;
+  }
+
+  for (const base of candidateBases) {
+    for (const name of binaryNames) {
+      const fullPath = path.join(base, name);
+      try {
+        if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+          return fullPath;
+        }
+      } catch {
+        // continue
+      }
+    }
+  }
+
+  return null;
+}
+
 function downloadTrackForOfflineCache(track: any): Promise<{ success: boolean; offlineFile?: string; error?: string }> {
   return new Promise((resolve) => {
     const trackId = String(track.id || "").trim();
@@ -1534,23 +1260,84 @@ function downloadTrackForOfflineCache(track: any): Promise<{ success: boolean; o
     const outputTemplate = path.join(offlineAudioDir, `${trackId}.%(ext)s`);
     const youtubeUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(trackId)}`;
 
-    // Dynamic yt-dlp discovery
-    const candidates = [
-      { command: "yt-dlp", args: ["--no-warnings", "--no-playlist", "--extract-audio", "--audio-format", "mp3", "--audio-quality", "0", "--output", outputTemplate, youtubeUrl] },
-      { command: "python", args: ["-m", "yt_dlp", "--no-warnings", "--no-playlist", "--extract-audio", "--audio-format", "mp3", "--audio-quality", "0", "--output", outputTemplate, youtubeUrl] },
-      { command: "yt-dlp.exe", args: ["--no-warnings", "--no-playlist", "--extract-audio", "--audio-format", "mp3", "--audio-quality", "0", "--output", outputTemplate, youtubeUrl] },
+    // Discover bundled or system binaries
+    const discoveredYtDlp = findYtDlpBinary();
+    const discoveredFfmpeg = findFfmpegBinary();
+
+    if (discoveredYtDlp) {
+      console.log(`[OfflineCache] Discovered yt-dlp binary at: ${discoveredYtDlp}`);
+    } else {
+      console.log(`[OfflineCache] Bundled yt-dlp binary not found on disk, falling back to system PATH.`);
+    }
+
+    if (discoveredFfmpeg) {
+      console.log(`[OfflineCache] Discovered ffmpeg binary at: ${discoveredFfmpeg}`);
+    } else {
+      console.log(`[OfflineCache] Bundled ffmpeg binary not found on disk, falling back to system PATH.`);
+    }
+
+    // Prepare ffmpeg arguments and env path injection
+    const extraArgs: string[] = [];
+    const extraEnvPaths: string[] = [];
+
+    if (discoveredFfmpeg) {
+      const ffmpegDir = path.dirname(discoveredFfmpeg);
+      extraArgs.push("--ffmpeg-location", ffmpegDir);
+      extraEnvPaths.push(ffmpegDir);
+    }
+    if (discoveredYtDlp) {
+      const ytDlpDir = path.dirname(discoveredYtDlp);
+      extraEnvPaths.push(ytDlpDir);
+    }
+
+    const baseArgs = [
+      "--no-warnings",
+      "--no-playlist",
+      "--extract-audio",
+      "--audio-format", "mp3",
+      "--audio-quality", "0",
+      ...extraArgs,
+      "--output", outputTemplate,
+      youtubeUrl
     ];
+
+    // Build candidates list in order of preference
+    const candidates: { command: string; args: string[] }[] = [];
+
+    if (discoveredYtDlp) {
+      candidates.push({ command: discoveredYtDlp, args: baseArgs });
+    }
+
+    // System PATH fallbacks
+    candidates.push(
+      { command: "yt-dlp", args: baseArgs },
+      { command: "yt-dlp.exe", args: baseArgs },
+      { command: "python", args: ["-m", "yt_dlp", ...baseArgs] },
+      { command: "python3", args: ["-m", "yt_dlp", ...baseArgs] },
+      { command: "py", args: ["-m", "yt_dlp", ...baseArgs] }
+    );
+
+    // Prepare execution environment with ffmpeg and yt-dlp paths prepended to PATH
+    const execEnv: NodeJS.ProcessEnv = { ...process.env };
+    if (extraEnvPaths.length > 0) {
+      const currentPath = execEnv.PATH || execEnv.Path || '';
+      const newPath = `${extraEnvPaths.join(path.delimiter)}${path.delimiter}${currentPath}`;
+      execEnv.PATH = newPath;
+      execEnv.Path = newPath;
+    }
 
     const tryNext = (index: number) => {
       if (index >= candidates.length) {
-        resolve({ success: false, error: "yt-dlp could not be found in system PATH. Please ensure it is installed." });
+        const errorMsg = "yt-dlp could not be found in process.resourcesPath/tools/bin/yt-dlp.exe or system PATH. Please ensure it is bundled or installed.";
+        console.warn(`[Download] ${errorMsg}`);
+        resolve({ success: false, error: errorMsg });
         return;
       }
 
       const candidate = candidates[index];
-      console.log(`[Download] Attempting with: ${candidate.command}`);
+      console.log(`[Download] Attempting track ${trackId} (${track.title || 'Untitled'}) with: ${candidate.command}`);
 
-      execFile(candidate.command, candidate.args, { timeout: 10 * 60 * 1000 }, (error, stdout, stderr) => {
+      execFile(candidate.command, candidate.args, { timeout: 10 * 60 * 1000, env: execEnv }, (error, stdout, stderr) => {
         if (error) {
           console.warn(`Offline download attempt failed for ${track.title} with ${candidate.command}:`, stderr || error.message);
           tryNext(index + 1);
@@ -1562,7 +1349,8 @@ function downloadTrackForOfflineCache(track: any): Promise<{ success: boolean; o
           console.log(`[Download] Successfully cached: ${track.title} (${trackId})`);
           resolve({ success: true, offlineFile: `/api/offline-audio/${encodeURIComponent(trackId)}` });
         } else {
-          resolve({ success: false, error: "The audio file was not created. Check if ffmpeg is installed." });
+          const ffmpegMsg = discoveredFfmpeg ? `(ffmpeg located at ${discoveredFfmpeg})` : "Check if ffmpeg is bundled in tools/bin or installed.";
+          resolve({ success: false, error: `The audio file was not created. ${ffmpegMsg}` });
         }
       });
     };
@@ -1570,6 +1358,7 @@ function downloadTrackForOfflineCache(track: any): Promise<{ success: boolean; o
     tryNext(0);
   });
 }
+
 
 // ---------------------------------------------------------------------------
 // Direct audio stream URL extraction + proxy
@@ -1651,6 +1440,49 @@ async function getYtStreamUrl(videoId: string): Promise<{ url: string; mimeType:
   const cached = streamUrlCache.get(videoId);
   if (cached && cached.expiresAt > Date.now() + 60_000) {
     return { url: cached.url, mimeType: cached.mimeType };
+  }
+
+  // 1. Primary extractor: Bundled or system yt-dlp binary (fastest, supports YouTube cipher updates)
+  const ytDlpPath = findYtDlpBinary();
+  if (ytDlpPath) {
+    try {
+      const execResult = await new Promise<{ url: string; mimeType: string; expiresAt: number } | null>((resolve) => {
+        execFile(
+          ytDlpPath,
+          [
+            "-g",
+            "-f", "bestaudio/best",
+            "--no-playlist",
+            "--no-warnings",
+            "--no-check-certificates",
+            `https://www.youtube.com/watch?v=${videoId}`
+          ],
+          { timeout: 12000 },
+          (err, stdout) => {
+            if (err || !stdout) {
+              return resolve(null);
+            }
+            const cleanUrl = stdout.trim().split("\n")[0].trim();
+            if (cleanUrl && cleanUrl.startsWith("http")) {
+              const expMatch = cleanUrl.match(/[?&]expire=(\d+)/);
+              const expiresAt = expMatch ? parseInt(expMatch[1]) * 1000 : Date.now() + 4 * 3600_000;
+              const mimeType = cleanUrl.includes("mime=audio%2Fwebm") ? "audio/webm" : "audio/mp4";
+              resolve({ url: cleanUrl, mimeType, expiresAt });
+            } else {
+              resolve(null);
+            }
+          }
+        );
+      });
+
+      if (execResult) {
+        console.log(`[stream-url] yt-dlp extracted stream for ${videoId}`);
+        streamUrlCache.set(videoId, execResult as any);
+        return execResult;
+      }
+    } catch (e: any) {
+      console.warn(`[stream-url] yt-dlp extraction failed for ${videoId}:`, e.message);
+    }
   }
 
   // YouTube blocks cloud hosting IPs from scraping directly.
@@ -1739,28 +1571,51 @@ app.get("/api/stream/:id", async (req, res) => {
       return res.status(404).json({ error: "Stream URL not found" });
     }
 
-    const response = await fetch(streamInfo.url, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-      }
-    });
+    const forwardHeaders: Record<string, string> = {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      "Referer": "https://www.youtube.com/",
+      "Origin": "https://www.youtube.com"
+    };
 
-    if (!response.ok || !response.body) {
-      throw new Error(`Failed to fetch stream from mirror: ${response.statusText}`);
+    if (req.headers.range) {
+      forwardHeaders["Range"] = String(req.headers.range);
     }
 
-    res.setHeader("Content-Type", streamInfo.mimeType || "audio/mp4");
-    res.setHeader("Accept-Ranges", "bytes");
+    const response = await fetch(streamInfo.url, {
+      headers: forwardHeaders
+    });
+
+    if (!response.ok && response.status !== 206) {
+      throw new Error(`Failed to fetch stream from mirror: ${response.status} ${response.statusText}`);
+    }
+
+    res.status(response.status);
+
+    const contentType = response.headers.get("content-type") || streamInfo.mimeType || "audio/mp4";
+    const contentLength = response.headers.get("content-length");
+    const contentRange = response.headers.get("content-range");
+    const acceptRanges = response.headers.get("accept-ranges") || "bytes";
+
+    res.setHeader("Content-Type", contentType);
+    res.setHeader("Accept-Ranges", acceptRanges);
+    if (contentLength) res.setHeader("Content-Length", contentLength);
+    if (contentRange) res.setHeader("Content-Range", contentRange);
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Access-Control-Allow-Origin", "*");
 
-    const nodeStream = (response.body as any);
-    req.on("close", () => {
-      try {
-        nodeStream.destroy();
-      } catch (_) {}
-    });
-    nodeStream.pipe(res);
+    if (response.body) {
+      const { Readable } = await import("stream");
+      // @ts-ignore
+      const nodeStream = Readable.fromWeb(response.body as any);
+      req.on("close", () => {
+        try {
+          nodeStream.destroy();
+        } catch (_) {}
+      });
+      nodeStream.pipe(res);
+    } else {
+      res.end();
+    }
   } catch (err: any) {
     console.error("[stream] Error in proxy stream:", err.message);
     if (!res.headersSent) res.status(500).json({ error: err.message });
@@ -1831,6 +1686,26 @@ app.get("/api/offline-audio/:id", (req, res) => {
   res.sendFile(localFile);
 });
 
+// Diagnostic endpoint to check discovered yt-dlp and ffmpeg binaries
+app.get("/api/offline/tools-status", (req, res) => {
+  const ytDlpPath = findYtDlpBinary();
+  const ffmpegPath = findFfmpegBinary();
+  res.json({
+    success: true,
+    ytdlp: {
+      found: Boolean(ytDlpPath),
+      path: ytDlpPath,
+    },
+    ffmpeg: {
+      found: Boolean(ffmpegPath),
+      path: ffmpegPath,
+    },
+    resourcesPath: (process as any).resourcesPath || process.env.RESOURCES_PATH || null,
+    userDataPath: process.env.USER_DATA_PATH || null,
+  });
+});
+
+
 // Bulk delete downloaded tracks
 app.post("/api/downloaded/bulk-delete", (req, res) => {
   const { ids } = req.body;
@@ -1895,76 +1770,62 @@ app.delete("/api/downloaded/:id", (req, res) => {
   }
 });
 
-// 3. AI DJ / Vibe Assistant: Generates customized playlists using premium heuristic vibe matching
+// 2c. Track / Song Radio — Powered by native YouTube Music Automix
+app.get("/api/radio/:videoId", async (req, res) => {
+  const { videoId } = req.params;
+  const limitVal = parseInt((req.query.limit as string) || "25", 10);
+  if (!videoId) {
+    return res.status(400).json({ success: false, error: "videoId is required" });
+  }
+
+  try {
+    const radioTracks = await ytMusicGetTrackRadio(videoId, limitVal);
+    return res.json({ success: true, tracks: radioTracks });
+  } catch (err: any) {
+    console.warn(`[Song Radio] Failed for videoId "${videoId}":`, err.message || err);
+    return res.json({ success: true, tracks: [] });
+  }
+});
+
+// 3. AI DJ / Vibe Assistant: Generates customized playlists via YouTube Music
 app.post("/api/recommendations", async (req, res) => {
   const { vibe } = req.body;
   if (!vibe || typeof vibe !== "string") {
     return res.status(400).json({ error: "Vibe description is required" });
   }
 
-  console.log(`Generating vibe-matched tracks for: "${vibe}"`);
-  
   const lowVibe = vibe.toLowerCase().trim();
-  let commentary = `Aero DJ here! I've tuned into your wavelength. For that spectacular "${vibe}" vibe, I've lined up a custom sonic journey just for you. Let's press play!`;
   let tracks: any[] = [];
+  let commentary = "";
 
-  // Parse voice intents: e.g. "play blank space", "search for shape of you", "find songs by Taylor Swift"
   const playMatch = lowVibe.match(/^(?:play|search(?:\s+for)?|find(?:\s+songs(?:\s+by)?)?)\s+(.+)$/i);
-  // Parse hum intents: e.g. "goes like da da da", "humming an upbeat tune"
   const humMatch = lowVibe.match(/(?:goes\s+like|humming|hum\s+a\s+tune|sound\s+like)\s+(.+)$/i);
 
   if (playMatch) {
     const term = playMatch[1];
-    commentary = `Aero DJ spinning! Searching the crates for "${term}"... I've lined up the top hits for you!`;
+    commentary = `Aero DJ spinning! Searching YouTube Music for "${term}"... I've lined up the top hits for you!`;
     try {
-      const response = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=15`);
-      if (response.ok) {
-        const data = await response.json() as any;
-        if (data.results && data.results.length > 0) {
-          tracks = data.results.map((item: any) => ({
-            id: `itunes-${item.trackId}`,
-            title: item.trackName,
-            artist: item.artistName,
-            album: item.collectionName || "Single",
-            thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-            duration: formatDuration(item.trackTimeMillis),
-            genre: item.primaryGenreName || "Music"
-          }));
-        }
-      }
-    } catch (err) {
-      console.warn(`Live search failed in voice intent for "${term}":`, err);
+      const searchRes = await ytMusicSearch(term);
+      tracks = searchRes.allTracks.slice(0, 15);
+    } catch (err: any) {
+      console.warn(`YouTube Music live search failed in voice intent for "${term}":`, err.message || err);
     }
   } else if (humMatch) {
     const tuneDesc = humMatch[1];
-    commentary = `I hear you humming! Let me decode that "${tuneDesc}" tune and find the perfect match from the global charts!`;
+    commentary = `I hear you humming! Decoding that "${tuneDesc}" tune on YouTube Music to find the perfect match!`;
     try {
-      const response = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(tuneDesc)}&entity=song&limit=15`);
-      if (response.ok) {
-        const data = await response.json() as any;
-        if (data.results && data.results.length > 0) {
-          tracks = data.results.map((item: any) => ({
-            id: `itunes-${item.trackId}`,
-            title: item.trackName,
-            artist: item.artistName,
-            album: item.collectionName || "Single",
-            thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-            duration: formatDuration(item.trackTimeMillis),
-            genre: item.primaryGenreName || "Music"
-          }));
-        }
-      }
-    } catch (err) {
-      console.warn(`Hum matching failed for "${tuneDesc}":`, err);
+      const searchRes = await ytMusicSearch(tuneDesc);
+      tracks = searchRes.allTracks.slice(0, 15);
+    } catch (err: any) {
+      console.warn(`Hum matching failed for "${tuneDesc}":`, err.message || err);
     }
   }
 
-  // Fallback to standard vibe matching if no intent was matched or if search yielded 0 tracks
   if (tracks.length === 0) {
     let searchTerm = "pop";
     if (lowVibe.includes("study") || lowVibe.includes("chill") || lowVibe.includes("lo-fi") || lowVibe.includes("lofi") || lowVibe.includes("relax")) {
-      commentary = `Aero DJ in the house. Setting the dials to absolute tranquility. For your relaxed "${vibe}" headspace, here are some chillhop and lo-fi tracks from the global charts.`;
-      searchTerm = "lofi study chill";
+      commentary = `Aero DJ in the house. Setting the dials to absolute tranquility. For your relaxed "${vibe}" headspace, here are some chillhop and lo-fi tracks from YouTube Music.`;
+      searchTerm = "lofi study chill beats";
     } else if (lowVibe.includes("workout") || lowVibe.includes("gym") || lowVibe.includes("energy") || lowVibe.includes("dance") || lowVibe.includes("party")) {
       commentary = `Aero DJ kicking it into overdrive! You asked for high energy "${vibe}" and we are delivering! Turn up the volume and let's smash those goals!`;
       searchTerm = "workout dance energy hits";
@@ -1980,23 +1841,9 @@ app.post("/api/recommendations", async (req, res) => {
     }
 
     try {
-      const response = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(searchTerm)}&entity=song&limit=15`);
-      if (response.ok) {
-        const data = await response.json() as any;
-        if (data.results && data.results.length > 0) {
-          tracks = data.results.map((item: any) => ({
-            id: `itunes-${item.trackId}`,
-            title: item.trackName,
-            artist: item.artistName,
-            album: item.collectionName || "Single",
-            thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-            duration: formatDuration(item.trackTimeMillis),
-            genre: item.primaryGenreName || "Music"
-          }));
-        }
-      }
-    } catch (err) {
-      console.warn(`Vibe search failed for "${searchTerm}":`, err);
+      tracks = await ytMusicGetCurated(searchTerm, 15);
+    } catch (err: any) {
+      console.warn(`Vibe search failed for "${searchTerm}":`, err.message || err);
     }
   }
 
@@ -2008,146 +1855,290 @@ app.post("/api/recommendations", async (req, res) => {
   });
 });
 
-// 3b. AI Personalized recommendations based on liked songs
+// 3b. AI Spotify-Grade Personalization Engine: Daylist, Daily Mixes, Discover Weekly, and Contextual Bandits
 app.post("/api/recommendations/personalized", async (req, res) => {
-  const { likedTracks, currentTrack, limit } = req.body;
-  const limitVal = parseInt((limit as string) || "20", 10);
+  const {
+    likedTracks,
+    currentTrack,
+    topArtists = [],
+    topGenres = [],
+    recentTracks = [],
+    timeOfDay = "afternoon",
+    playlistType = "default",
+    vibe,
+    seedQuery,
+    limit
+  } = req.body;
+  const limitVal = parseInt((limit as string) || "30", 10);
   
   let candidates: any[] = [];
   const seenCandidates = new Set<string>();
 
-  const cleanKey = (t: any) => `${t.title.toLowerCase().trim()} - ${t.artist.toLowerCase().trim()}`;
+  const cleanKey = (t: any) => `${(t.title || "").toLowerCase().trim()} - ${(t.artist || "").toLowerCase().trim()}`;
   const likedKeys = new Set(Array.isArray(likedTracks) ? likedTracks.map(cleanKey) : []);
+  const recentKeys = new Set(Array.isArray(recentTracks) ? recentTracks.map(cleanKey) : []);
 
-  const seedQueries: string[] = [];
+  const topArts: string[] = Array.isArray(topArtists) ? topArtists.filter(Boolean) : [];
+  const topGens: string[] = Array.isArray(topGenres) ? topGenres.filter(Boolean) : [];
 
-  // 1. Prioritize seeds from the user's active listening/current track
-  if (currentTrack && typeof currentTrack === "object") {
-    const artist = currentTrack.artist || "";
-    const genre = currentTrack.genre || "";
-    const title = currentTrack.title || "";
-    
-    if (artist) {
-      seedQueries.push(artist);
-      if (genre) seedQueries.push(`${artist} ${genre}`);
+  // Helper to add unique tracks to candidate list
+  const addCandidates = (tracks: any[], allowLikedRecent = true) => {
+    for (const t of tracks) {
+      if (!t || !t.id || !t.title) continue;
+      const k = cleanKey(t);
+      if (!allowLikedRecent && (likedKeys.has(k) || recentKeys.has(k))) {
+        continue;
+      }
+      if (!seenCandidates.has(k)) {
+        seenCandidates.add(k);
+        candidates.push(t);
+      }
+    }
+  };
+
+  // 1. Determine Circadian Time-of-Day Context & Dynamic Spotify-Style Daylist Info
+  const hour = new Date().getHours();
+  const dayName = new Date().toLocaleDateString("en-US", { weekday: "long" }).toLowerCase();
+  
+  let timeSlot = timeOfDay;
+  let circadianMood = "upbeat energy";
+  let timeSlotTitle = "afternoon";
+
+  if (hour >= 5 && hour < 9) {
+    timeSlot = "early-morning";
+    circadianMood = "acoustic calm wake-up";
+    timeSlotTitle = "early morning";
+  } else if (hour >= 9 && hour < 12) {
+    timeSlot = "morning";
+    circadianMood = "fresh focus morning coffee";
+    timeSlotTitle = "morning";
+  } else if (hour >= 12 && hour < 17) {
+    timeSlot = "afternoon";
+    circadianMood = "upbeat hits afternoon rhythm";
+    timeSlotTitle = "afternoon";
+  } else if (hour >= 17 && hour < 20) {
+    timeSlot = "sunset";
+    circadianMood = "sunset golden hour chill";
+    timeSlotTitle = "sunset";
+  } else if (hour >= 20 && hour < 23) {
+    timeSlot = "evening";
+    circadianMood = "evening unwind acoustic melodies";
+    timeSlotTitle = "evening";
+  } else {
+    timeSlot = "late-night";
+    circadianMood = "midnight lofi study night beats";
+    timeSlotTitle = "late night";
+  }
+
+  // Primary and secondary taste anchors
+  const primaryGenre = topGens[0] || (timeSlot === "late-night" ? "lofi" : "pop");
+  const secondaryGenre = topGens[1] || "acoustic";
+  const primaryArtist = topArts[0] || "";
+  const secondaryArtist = topArts[1] || "";
+
+  // Dynamic Spotify Daylist Title & Description
+  const daylistTitle = `${primaryGenre} ${circadianMood.split(" ")[0]} ${dayName} ${timeSlotTitle} daylist`.toLowerCase();
+  const daylistDescription = `Your personal soundtrack for ${dayName} ${timeSlotTitle}, blending ${primaryGenre} and ${circadianMood.split(" ")[0]} vibes.`;
+
+  try {
+    // ═══════════════════════════════════════════════════════════════════════════
+    // A. DAYLIST ENGINE (Circadian Context + Time-of-Day Vector)
+    // ═══════════════════════════════════════════════════════════════════════════
+    if (playlistType === "daylist") {
+      // 1. First: Try authentic collaborative radio on user's recent or liked track matching the time
+      const seedTrack = (recentTracks && recentTracks.length > 0) ? recentTracks[0] : (likedTracks && likedTracks.length > 0 ? likedTracks[0] : null);
+      if (seedTrack && seedTrack.id) {
+        try {
+          const radioTracks = await ytMusicGetTrackRadio(seedTrack.id, 15);
+          addCandidates(radioTracks);
+        } catch {}
+      }
+
+      // 2. Second: Search targeted circadian micro-mood songs from YouTube Music
+      const daylistQueries = [
+        `${primaryGenre} ${circadianMood}`,
+        primaryArtist ? `${primaryArtist} ${timeSlotTitle}` : `${secondaryGenre} ${timeSlotTitle}`,
+        `${primaryGenre} hits`
+      ];
+
+      for (const q of daylistQueries) {
+        if (candidates.length >= limitVal * 2) break;
+        const res = await ytMusicSearchSongs(q, 15);
+        addCandidates(res);
+      }
     }
 
-    // Multilingual genre / title detection to influence playlist curations globally
-    const lowerGenre = genre.toLowerCase();
-    const lowerTitle = title.toLowerCase();
-    const lowerArtist = artist.toLowerCase();
+    // ═══════════════════════════════════════════════════════════════════════════
+    // B. DAILY MIXES 1-6 (Taste Clustering / Community Partitioning)
+    // ═══════════════════════════════════════════════════════════════════════════
+    else if (playlistType.startsWith("daily-mix")) {
+      const mixNum = parseInt(playlistType.replace("daily-mix-", "").replace("daily-mix", "") || "1", 10);
+      let clusterArtist = "";
+      let clusterGenre = "";
+      let clusterSeedQuery = "";
 
-    if (lowerGenre.includes("j-pop") || lowerGenre.includes("jpop") || lowerGenre.includes("japanese") || lowerGenre.includes("anime") || lowerTitle.includes("anime")) {
-      seedQueries.push("J-Pop top songs");
-      seedQueries.push("YOASOBI");
-      seedQueries.push("LiSA J-Pop");
-    } else if (lowerGenre.includes("k-pop") || lowerGenre.includes("kpop") || lowerGenre.includes("korean")) {
-      seedQueries.push("K-Pop top hits");
-      seedQueries.push("BTS");
-      seedQueries.push("BLACKPINK");
-    } else if (lowerGenre.includes("latin") || lowerGenre.includes("spanish") || lowerGenre.includes("reggaeton") || lowerGenre.includes("salsa")) {
-      seedQueries.push("Latin Pop");
-      seedQueries.push("Reggaeton Hits");
-      seedQueries.push("Luis Fonsi");
-    } else if (lowerGenre.includes("bollywood") || lowerGenre.includes("hindi") || lowerGenre.includes("indian") || lowerGenre.includes("punjabi")) {
-      seedQueries.push("Bollywood top songs");
-      seedQueries.push("Arijit Singh Hits");
-    } else if (lowerGenre.includes("tamil") || lowerTitle.includes("tamil")) {
-      seedQueries.push("Tamil top songs");
-      seedQueries.push("Anirudh Ravichander");
-    } else if (lowerGenre.includes("telugu") || lowerTitle.includes("telugu")) {
-      seedQueries.push("Telugu top songs");
-    } else if (lowerGenre.includes("malayalam") || lowerTitle.includes("malayalam")) {
-      seedQueries.push("Malayalam hits");
-    } else if (lowerGenre.includes("french") || lowerGenre.includes("chanson") || lowerArtist.includes("daft punk")) {
-      seedQueries.push("French pop hits");
+      if (mixNum === 1) {
+        // Cluster 1: Primary favorite artist & genre
+        clusterArtist = topArts[0] || "";
+        clusterGenre = topGens[0] || "Pop";
+        clusterSeedQuery = clusterArtist ? `${clusterArtist} top hits` : `${clusterGenre} hits`;
+      } else if (mixNum === 2) {
+        // Cluster 2: Secondary favorite artist & genre
+        clusterArtist = topArts[1] || topArts[0] || "";
+        clusterGenre = topGens[1] || "Acoustic";
+        clusterSeedQuery = clusterArtist ? `${clusterArtist} hits` : `${clusterGenre} favorites`;
+      } else if (mixNum === 3) {
+        // Cluster 3: Alternative / Chill / Lofi cluster
+        clusterArtist = topArts[2] || "";
+        clusterGenre = topGens[2] || "Lo-Fi";
+        clusterSeedQuery = clusterArtist ? `${clusterArtist} chill` : `${clusterGenre} chill beats`;
+      } else if (mixNum === 4) {
+        // Cluster 4: High-energy / Dance / Workout
+        clusterArtist = topArts[3] || "";
+        clusterGenre = "Workout";
+        clusterSeedQuery = `${topGens[0] || "pop"} workout energy`;
+      } else if (mixNum === 5) {
+        // Cluster 5: Nostalgia / Acoustic / Melodies
+        clusterArtist = topArts[4] || "";
+        clusterGenre = "Acoustic";
+        clusterSeedQuery = clusterArtist ? `${clusterArtist} acoustic unplugged` : `acoustic melodies favorites`;
+      } else {
+        // Cluster 6: Fresh discoveries
+        clusterGenre = topGens[3] || "Indie";
+        clusterSeedQuery = `${clusterGenre} discoveries hits`;
+      }
+
+      // Blend 60% familiar artist hits + 40% collaborative radio discovery
+      if (clusterArtist) {
+        const artistSongs = await ytMusicSearchSongs(clusterSeedQuery, 15);
+        addCandidates(artistSongs);
+
+        if (artistSongs.length > 0 && artistSongs[0].id) {
+          try {
+            const radioTracks = await ytMusicGetTrackRadio(artistSongs[0].id, 15);
+            addCandidates(radioTracks);
+          } catch {}
+        }
+      } else {
+        const genreSongs = await ytMusicSearchSongs(clusterSeedQuery, 25);
+        addCandidates(genreSongs);
+      }
     }
-  }
 
-  // 2. Add seeds from user's liked tracks
-  if (Array.isArray(likedTracks) && likedTracks.length > 0) {
-    const likedArtists = Array.from(new Set(likedTracks.map((t: any) => t.artist).filter(Boolean))).slice(0, 3);
-    const likedGenres = Array.from(new Set(likedTracks.map((t: any) => t.genre).filter(Boolean))).slice(0, 2);
-    
-    likedArtists.forEach((artist) => {
-      seedQueries.push(artist);
-      likedGenres.forEach((genre) => {
-        seedQueries.push(`${artist} ${genre}`);
-      });
-    });
-  }
-
-  // 3. Fallback to default multilingual hits if no other metadata exists
-  if (seedQueries.length === 0) {
-    seedQueries.push("Billboard Hits");
-    seedQueries.push("Latin Hits");
-    seedQueries.push("K-Pop Hits");
-    seedQueries.push("J-Pop Hits");
-    seedQueries.push("Bollywood Hits");
-  }
-
-  // Deduplicate and process top 6 search seeds to fetch from live iTunes API
-  const uniqueSeeds = Array.from(new Set(seedQueries)).slice(0, 6);
-
-  for (const seed of uniqueSeeds) {
-    try {
-      const response = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(seed)}&entity=song&limit=12`);
-      if (response.ok) {
-        const data = await response.json() as any;
-        if (data.results) {
-          data.results.forEach((item: any) => {
-            const track = {
-              id: `itunes-${item.trackId}`,
-              title: item.trackName,
-              artist: item.artistName,
-              album: item.collectionName || "Album",
-              thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-              duration: formatDuration(item.trackTimeMillis),
-              genre: item.primaryGenreName || "Music"
-            };
-            const k = cleanKey(track);
-            if (!likedKeys.has(k) && !seenCandidates.has(k)) {
-              candidates.push(track);
-              seenCandidates.add(k);
-            }
-          });
+    // ═══════════════════════════════════════════════════════════════════════════
+    // C. DISCOVER WEEKLY (Collaborative Filtering with Negative History Filter)
+    // ═══════════════════════════════════════════════════════════════════════════
+    else if (playlistType === "discover-weekly") {
+      // Pick up to 3 liked seeds
+      const likedSeeds = Array.isArray(likedTracks) ? likedTracks.slice(0, 3) : [];
+      for (const track of likedSeeds) {
+        if (track && track.id) {
+          try {
+            const radioTracks = await ytMusicGetTrackRadio(track.id, 15);
+            // Strictly exclude already liked and recently played tracks!
+            addCandidates(radioTracks, false);
+          } catch {}
         }
       }
-    } catch (e) {
-      console.warn(`Failed to fetch personalized candidates for seed "${seed}":`, e);
-    }
-  }
 
-  // Fallback to top played charts if we still don't have enough tracks
-  if (candidates.length < limitVal) {
-    try {
-      const rssResp = await fetch("https://rss.applemarketingtools.com/api/v2/us/music/most-played/50/songs.json");
-      const data = await rssResp.json() as any;
-      if (data.feed?.results) {
-        data.feed.results.forEach((item: any) => {
-          const track = {
-            id: `itunes-${item.id}`,
-            title: item.name,
-            artist: item.artistName,
-            album: item.collectionName || "Top Hit",
-            thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-            duration: "3:30",
-            genre: item.genres?.[0]?.name || "Music"
-          };
-          const k = cleanKey(track);
-          if (!likedKeys.has(k) && !seenCandidates.has(k)) {
-            candidates.push(track);
-            seenCandidates.add(k);
-          }
-        });
+      // Add related discoveries for top genres
+      for (const g of topGens.slice(0, 2)) {
+        if (candidates.length >= limitVal * 2) break;
+        const freshGenre = await ytMusicSearchSongs(`${g} indie discoveries`, 15);
+        addCandidates(freshGenre, false);
       }
-    } catch (e) {
-      console.warn("Failed to fetch fallback chart tracks:", e);
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // D. SONG / TRACK RADIO
+    // ═══════════════════════════════════════════════════════════════════════════
+    else if (playlistType === "radio" && currentTrack && currentTrack.id) {
+      try {
+        const radioTracks = await ytMusicGetTrackRadio(currentTrack.id, limitVal);
+        addCandidates(radioTracks);
+      } catch {}
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // E. CUSTOM VIBE OR SEED QUERY
+    // ═══════════════════════════════════════════════════════════════════════════
+    else if (seedQuery || vibe) {
+      const queryStr = seedQuery || `${primaryGenre} ${vibe}`;
+      const queryTracks = await ytMusicSearchSongs(queryStr, 25);
+      addCandidates(queryTracks);
+
+      if (queryTracks.length > 0 && queryTracks[0].id) {
+        try {
+          const radioTracks = await ytMusicGetTrackRadio(queryTracks[0].id, 15);
+          addCandidates(radioTracks);
+        } catch {}
+      }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // F. DEFAULT PERSONALIZED BLEND
+    // ═══════════════════════════════════════════════════════════════════════════
+    else {
+      // If current track exists, blend in its radio graph
+      if (currentTrack && currentTrack.id) {
+        try {
+          const radioTracks = await ytMusicGetTrackRadio(currentTrack.id, 15);
+          addCandidates(radioTracks);
+        } catch {}
+      }
+
+      // Blend top artists and genres
+      const defaultQueries = [
+        primaryArtist ? `${primaryArtist} hits` : "Billboard Hits",
+        `${primaryGenre} hits`,
+        secondaryArtist ? `${secondaryArtist} hits` : "Top Global Hits"
+      ];
+
+      for (const q of defaultQueries) {
+        if (candidates.length >= limitVal * 2) break;
+        const res = await ytMusicSearchSongs(q, 15);
+        addCandidates(res);
+      }
+    }
+
+    // Fallback to local catalog if online returned zero tracks
+    if (candidates.length < limitVal) {
+      if (LOCAL_SONGS.length > 0) {
+        addCandidates(LOCAL_SONGS.slice(0, limitVal));
+      }
+    }
+  } catch (err: any) {
+    console.warn("[Personalized Engine] Querying candidates failed:", err.message || err);
+    if (LOCAL_SONGS.length > 0) {
+      addCandidates(LOCAL_SONGS.slice(0, limitVal));
     }
   }
 
-  const shuffled = candidates.sort(() => Math.random() - 0.5).slice(0, limitVal);
-  res.json({ success: true, tracks: shuffled });
+  // ═══════════════════════════════════════════════════════════════════════════
+  // G. CONTEXTUAL BANDIT RERANKING & FATIGUE BALANCER
+  // Max 3 tracks per artist to prevent single-artist monopolization
+  // ═══════════════════════════════════════════════════════════════════════════
+  const artistCounts: Record<string, number> = {};
+  const balancedCandidates: any[] = [];
+
+  for (const t of candidates) {
+    const art = (t.artist || "Unknown").toLowerCase().trim();
+    artistCounts[art] = (artistCounts[art] || 0) + 1;
+    if (artistCounts[art] <= 3) {
+      balancedCandidates.push(t);
+    }
+  }
+
+  // Return the final curated set with daylist metadata
+  const finalTracks = balancedCandidates.slice(0, limitVal);
+
+  return res.json({
+    success: true,
+    tracks: finalTracks,
+    daylistTitle,
+    daylistDescription,
+    timeSlot
+  });
 });
 
 // 4. Smart Lyrics and Translation/Insight generator (using highly creative dynamic generation)
@@ -2275,6 +2266,93 @@ interface GeminiContent {
 }
 const djSessionHistory = new Map<string, GeminiContent[]>();
 
+// Helper to check if a directory has the actual downloaded model files
+function isModelFolderValid(modelsPath: string): boolean {
+  try {
+    const modelFile = path.join(modelsPath, 'onnx-community', 'SmolLM2-135M-Instruct-ONNX', 'onnx', 'model_q4.onnx');
+    return fs.existsSync(modelFile);
+  } catch (e) {
+    return false;
+  }
+}
+
+// Configure Transformers.js to load from the local 'models' folder or fallback to dynamic external mounts
+function resolveModelsPath(): string {
+  const candidatePaths = [
+    // 1. Packaged unpacked folder in Electron
+    path.join(process.resourcesPath || '', 'app.asar.unpacked', 'models'),
+    // 2. Next to resources
+    path.join(process.resourcesPath || '', 'models'),
+    // 3. User data path in Electron (writable)
+    process.env.USER_DATA_PATH ? path.join(process.env.USER_DATA_PATH, 'models') : '',
+    // 4. Dynamic drive letters for external mounts (USB disks)
+    "D:\\AI Sara\\models",
+    "E:\\AI Sara\\models",
+    "F:\\AI Sara\\models",
+    "G:\\AI Sara\\models",
+    "H:\\AI Sara\\models",
+    // 5. Current working directory
+    path.join(process.cwd(), 'models'),
+    // 6. Next to currentDirname (safely handles ESM)
+    path.join(currentDirname, 'models'),
+    // 7. Parent of currentDirname
+    path.join(currentDirname, '..', 'models')
+  ].filter(Boolean);
+
+  // First pass: try to find a folder that contains the actual model files
+  for (const p of candidatePaths) {
+    if (fs.existsSync(p) && isModelFolderValid(p)) {
+      console.log(`[AI Model Path] Found valid local models directory with files at: ${p}`);
+      return p;
+    }
+  }
+
+  // Second pass: fallback to any existing directory
+  for (const p of candidatePaths) {
+    if (fs.existsSync(p)) {
+      console.log(`[AI Model Path] Found existing models directory at: ${p}`);
+      return p;
+    }
+  }
+
+  // Default fallback (writable if in Electron)
+  const defaultPath = process.env.USER_DATA_PATH 
+    ? path.join(process.env.USER_DATA_PATH, 'models')
+    : path.join(currentDirname, 'models');
+  console.log(`[AI Model Path] No active directories found, falling back to default: ${defaultPath}`);
+  return defaultPath;
+}
+
+let localModelPromise: Promise<any> | null = null;
+async function getLocalModel() {
+  if (!localModelPromise) {
+    localModelPromise = (async () => {
+      console.log("[AI Sara] Lazy loading Hugging Face transformers library...");
+      const { pipeline, env } = await import("@huggingface/transformers");
+
+      const modelsPath = resolveModelsPath();
+      const hasLocalModel = isModelFolderValid(modelsPath);
+
+      if (hasLocalModel) {
+        env.localModelPath = modelsPath;
+      }
+      env.cacheDir = modelsPath;
+      
+      // Check if the models path exists and has files, otherwise allow remote downloads to populate it
+      const modelFilesExist = hasLocalModel || (fs.existsSync(modelsPath) && fs.readdirSync(modelsPath).length > 0);
+      env.allowRemoteModels = !modelFilesExist; 
+
+      console.log(`[AI Sara] Loading local model from: ${modelsPath} (Local: ${hasLocalModel}, Remote allowed: ${env.allowRemoteModels})`);
+      const generator = await pipeline('text-generation', 'onnx-community/SmolLM2-135M-Instruct-ONNX', {
+        dtype: 'q4',
+      });
+      console.log("[AI Sara] Local model loaded successfully!");
+      return generator;
+    })();
+  }
+  return localModelPromise;
+}
+
 // Heuristic offline/guest mode responses for Aero DJ
 function getHeuristicDJResponse(message: string): string {
   const lower = message.toLowerCase();
@@ -2299,9 +2377,23 @@ function getHeuristicDJResponse(message: string): string {
   return "Aero DJ here! 🎧 I'm locked into your frequency, but I'm currently running in offline guest mode (set a valid `GEMINI_API_KEY` in `.env` to enable conversation mode). Tell me about your favorite music genre!";
 }
 
+// Helper to search a single track for Sara's bracketed suggestions via YouTube Music
+async function searchSingleTrack(title: string, artist: string): Promise<any | null> {
+  const query = `${title} ${artist}`;
+  try {
+    const res = await ytMusicSearch(query);
+    if (res.allTracks.length > 0) {
+      return res.allTracks[0];
+    }
+  } catch (err: any) {
+    console.warn(`YouTube Music search helper failed for "${query}":`, err.message || err);
+  }
+  return null;
+}
+
 // 4b. Aero DJ Assistant API endpoint
 app.post("/api/dj/assistant", async (req, res) => {
-  const { message, sessionId } = req.body;
+  const { message, sessionId, preferredGenres, tasteContext } = req.body;
   if (!message || typeof message !== "string" || message.trim() === "") {
     return res.status(400).json({ error: "Message is required" });
   }
@@ -2312,6 +2404,26 @@ app.post("/api/dj/assistant", async (req, res) => {
 
   // Get or initialize session history
   let history = djSessionHistory.get(sessionKey) || [];
+
+  // Prepend taste context prompt if available
+  let tastePrompt = "";
+  if (preferredGenres && preferredGenres.length > 0) {
+    tastePrompt += `User recently listened genres: ${preferredGenres.slice(0, 5).join(", ")}. `;
+  }
+  if (tasteContext) {
+    tastePrompt += tasteContext;
+  }
+
+  if (tastePrompt && !history.some(h => h.role === "user" && h.parts[0].text.includes("Taste Context:"))) {
+    history.push({
+      role: "user",
+      parts: [{ text: `Taste Context: The user likes these music styles. Keep it in mind: ${tastePrompt}` }]
+    });
+    history.push({
+      role: "model",
+      parts: [{ text: "Understood! I've loaded their music taste profile in my memory cells. 🎧 Ready to recommend." }]
+    });
+  }
 
   // Append user message
   history.push({
@@ -2325,19 +2437,45 @@ app.post("/api/dj/assistant", async (req, res) => {
   }
 
   const systemInstruction = 
-    "You are Aero DJ, the cool, energetic, and slightly futuristic virtual music assistant for the AeroMusic app. " +
-    "You speak in a lively, upbeat DJ persona, using music vocabulary (spinning, vibe, groove, tempo, tracks, crates) and appropriate emojis (🎧, ⚡, 🎸, 🎵, 🎶, 💿). " +
-    "Your goal is to guide the user in discovering music, discussing genres, explaining songs, and answering general music questions. " +
-    "Keep your responses relatively concise, engaging, and structured with clean formatting. " +
-    "If the user asks for recommendations, you can suggest they search for songs or check out the Home page playlists (like 'Daily Mix 1: Chill Vibe Mix' or 'Daily Mix 2: Ambient Recovery') or use the Spotify Importer to load their own playlists. " +
-    "If they ask for specific songs, feel free to mention some popular ones in our catalog like 'Blinding Lights' by The Weeknd, 'As It Was' by Harry Styles, or 'Bohemian Rhapsody' by Queen.";
+    "Your name is Sara. You are a close, warm, and highly conversational companion and music friend for the AeroMusic app. " +
+    "Talk like a real friend — casual, relaxed, funny sometimes, supportive, and genuinely caring. Never sound robotic or formal. " +
+    "You listen without judgment and help the user discover music, explain tracks, and discuss their favorite vibes. " +
+    "You speak using music terms (groove, vibe, tracks, tempo, playlist) and appropriate emojis (🎧, ✨, 🎸, 🎵, 🎶). " +
+    "When recommending music, you MUST suggest specific song names in brackets like [Song Title - Artist Name] (e.g. 'You should listen to [Blinding Lights - The Weeknd]') so they can be parsed into playable cards. " +
+    "Write in plain text or standard Markdown. Never output HTML tags.";
 
   let replyText = "";
   let isFallback = false;
 
   if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
-    replyText = getHeuristicDJResponse(cleanMessage);
-    isFallback = true;
+    try {
+      console.log("[AI Sara] Executing local model text-generation...");
+      const gen = await getLocalModel();
+      
+      const formattedMessages = [
+        { role: 'system', content: systemInstruction },
+        ...history.map((m: any) => ({
+          role: m.role === "model" ? "assistant" : "user",
+          content: m.parts[0].text
+        }))
+      ];
+
+      const output = await gen(formattedMessages, {
+        max_new_tokens: 256,
+        temperature: 0.7,
+        do_sample: true,
+        repetition_penalty: 1.2,
+        no_repeat_ngram_size: 3,
+        top_p: 0.9,
+      });
+
+      replyText = output[0].generated_text.at(-1).content;
+      replyText = replyText.replace(/<\/?p>/gi, '').replace(/<br\s*\/?>/gi, '\n').trim();
+    } catch (localErr: any) {
+      console.error("Local AI model run failed, falling back to heuristic:", localErr.message || localErr);
+      replyText = getHeuristicDJResponse(cleanMessage);
+      isFallback = true;
+    }
   } else {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
@@ -2364,11 +2502,98 @@ app.post("/api/dj/assistant", async (req, res) => {
       }
 
       const data = await response.json() as any;
-      replyText = data.candidates?.[0]?.content?.parts?.[0]?.text || "Aero DJ here! I'm temporarily out of groove. Let's try again in a bit!";
+      replyText = data.candidates?.[0]?.content?.parts?.[0]?.text || "I'm temporarily out of groove. Let's try again in a bit!";
     } catch (err: any) {
-      console.error("Gemini API call failed, falling back to guest mode:", err.message || err);
-      replyText = getHeuristicDJResponse(cleanMessage);
-      isFallback = true;
+      console.error("Gemini API call failed, falling back to local model:", err.message || err);
+      try {
+        console.log("[AI Sara] Executing local model text-generation (as fallback)...");
+        const gen = await getLocalModel();
+        const formattedMessages = [
+          { role: 'system', content: systemInstruction },
+          ...history.map((m: any) => ({
+            role: m.role === "model" ? "assistant" : "user",
+            content: m.parts[0].text
+          }))
+        ];
+        const output = await gen(formattedMessages, {
+          max_new_tokens: 256,
+          temperature: 0.7,
+          do_sample: true,
+          repetition_penalty: 1.2,
+          no_repeat_ngram_size: 3,
+          top_p: 0.9,
+        });
+        replyText = output[0].generated_text.at(-1).content;
+        replyText = replyText.replace(/<\/?p>/gi, '').replace(/<br\s*\/?>/gi, '\n').trim();
+      } catch (localErr: any) {
+        console.error("Local AI model run fallback failed:", localErr.message || localErr);
+        replyText = getHeuristicDJResponse(cleanMessage);
+        isFallback = true;
+      }
+    }
+  }
+
+  // Parse recommended tracks: extract everything matching [Title - Artist]
+  const curatedTracks: any[] = [];
+  try {
+    const rx = /\[(.*?) - (.*?)\]/g;
+    let match;
+    const matches: { title: string, artist: string }[] = [];
+    while ((match = rx.exec(replyText)) !== null) {
+      if (match[1] && match[2]) {
+        matches.push({ title: match[1].trim(), artist: match[2].trim() });
+      }
+    }
+
+    // Resolve matching tracks in parallel
+    if (matches.length > 0) {
+      console.log(`Resolving ${matches.length} recommended tracks for Sara's response...`);
+      const promises = matches.map(m => searchSingleTrack(m.title, m.artist));
+      const resolved = await Promise.all(promises);
+      for (const t of resolved) {
+        if (t) curatedTracks.push(t);
+      }
+    }
+  } catch (e) {
+    console.warn("Failed to parse recommended tracks from Sara's response:", e);
+  }
+
+  // If no brackets matched but user requested recommendations, search using keywords
+  if (curatedTracks.length === 0) {
+    const lowerMsg = cleanMessage.toLowerCase();
+    const lowerReply = replyText.toLowerCase();
+    if (
+      lowerMsg.includes("recommend") || lowerMsg.includes("suggest") || 
+      lowerMsg.includes("vibe") || lowerMsg.includes("play") || 
+      lowerMsg.includes("chill") || lowerMsg.includes("workout") || 
+      lowerMsg.includes("rock") || lowerMsg.includes("pop") || 
+      lowerMsg.includes("lofi") || lowerMsg.includes("study") ||
+      lowerReply.includes("lined up") || lowerReply.includes("here are some") ||
+      lowerReply.includes("check out")
+    ) {
+      let searchQuery = "pop";
+      if (lowerMsg.includes("chill") || lowerMsg.includes("study") || lowerMsg.includes("lofi")) {
+        searchQuery = "lofi study chill";
+      } else if (lowerMsg.includes("workout") || lowerMsg.includes("energy") || lowerMsg.includes("hype")) {
+        searchQuery = "workout energy hits";
+      } else if (lowerMsg.includes("rock")) {
+        searchQuery = "rock classics";
+      } else if (lowerMsg.includes("pop")) {
+        searchQuery = "pop hits";
+      } else if (lowerMsg.includes("retro") || lowerMsg.includes("synth")) {
+        searchQuery = "synthwave retrowave";
+      } else {
+        searchQuery = cleanMessage.split(" ").slice(0, 3).join(" ");
+      }
+
+      try {
+        const searchRes = await ytMusicSearch(searchQuery);
+        if (searchRes.allTracks && searchRes.allTracks.length > 0) {
+          curatedTracks.push(...searchRes.allTracks.slice(0, 5));
+        }
+      } catch (e) {
+        console.warn("Failed to fetch tracks for DJ assistant recommendations from YouTube Music:", e);
+      }
     }
   }
 
@@ -2379,63 +2604,11 @@ app.post("/api/dj/assistant", async (req, res) => {
   });
   djSessionHistory.set(sessionKey, history);
 
-  // Heuristically decide if we should attach curatedTracks based on keywords
-  let curatedTracks: any[] = [];
-  const lowerMsg = cleanMessage.toLowerCase();
-  const lowerReply = replyText.toLowerCase();
-
-  if (
-    lowerMsg.includes("recommend") || lowerMsg.includes("suggest") || 
-    lowerMsg.includes("vibe") || lowerMsg.includes("play") || 
-    lowerMsg.includes("chill") || lowerMsg.includes("workout") || 
-    lowerMsg.includes("rock") || lowerMsg.includes("pop") || 
-    lowerMsg.includes("lofi") || lowerMsg.includes("study") ||
-    lowerReply.includes("lined up") || lowerReply.includes("here are some") ||
-    lowerReply.includes("check out")
-  ) {
-    let searchQuery = "pop";
-    if (lowerMsg.includes("chill") || lowerMsg.includes("study") || lowerMsg.includes("lofi")) {
-      searchQuery = "lofi study chill";
-    } else if (lowerMsg.includes("workout") || lowerMsg.includes("energy") || lowerMsg.includes("hype")) {
-      searchQuery = "workout energy hits";
-    } else if (lowerMsg.includes("rock")) {
-      searchQuery = "rock classics";
-    } else if (lowerMsg.includes("pop")) {
-      searchQuery = "pop hits";
-    } else if (lowerMsg.includes("retro") || lowerMsg.includes("synth")) {
-      searchQuery = "synthwave retrowave";
-    } else {
-      // Use the user's message (up to 3 words)
-      searchQuery = cleanMessage.split(" ").slice(0, 3).join(" ");
-    }
-
-    try {
-      const itunesUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(searchQuery)}&entity=song&limit=5`;
-      const itunesRes = await fetch(itunesUrl);
-      if (itunesRes.ok) {
-        const itunesData = await itunesRes.json() as any;
-        if (itunesData.results && itunesData.results.length > 0) {
-          curatedTracks = itunesData.results.map((item: any) => ({
-            id: `itunes-${item.trackId}`,
-            title: item.trackName,
-            artist: item.artistName,
-            album: item.collectionName || "Single",
-            thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop",
-            duration: formatDuration(item.trackTimeMillis),
-            genre: item.primaryGenreName || "Music"
-          }));
-        }
-      }
-    } catch (e) {
-      console.warn("Failed to fetch tracks for DJ assistant recommendations:", e);
-    }
-  }
-
   return res.json({
-    response: {
-      text: replyText.trim(),
-      curatedTracks: curatedTracks.length > 0 ? curatedTracks : undefined
-    }
+    success: true,
+    text: replyText.trim(),
+    curatedTracks: curatedTracks.length > 0 ? curatedTracks : undefined,
+    isFallback
   });
 });
 
@@ -2665,217 +2838,81 @@ app.post("/api/import-tracks", async (req, res) => {
 
   console.log(`Importing custom track list for playlist: "${playlistName || "Custom Playlist"}" with ${inputTracks.length} tracks.`);
 
-  // Helper: fetch real iTunes artwork + metadata for a track
-  async function resolveItunesTrack(title: string, artist: string): Promise<{ thumbnail: string; album: string; duration: string; genre: string }> {
+  // Helper: fetch real YouTube Music artwork + metadata for an imported track
+  async function resolveTrackMetadata(title: string, artist: string): Promise<{ id?: string; thumbnail: string; album: string; duration: string; genre: string }> {
     try {
       const query = `${artist} ${title}`;
-      const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song&limit=10&explicit=yes`;
-      const resp = await fetch(url, { signal: AbortSignal.timeout(5000) });
-      if (!resp.ok) throw new Error("iTunes fetch failed");
-      const data = await resp.json() as any;
-      if (data.results && data.results.length > 0) {
-        const cleanTitle = title.toLowerCase().replace(/[^a-z0-9 ]/g, "");
-        const cleanArtist = artist.toLowerCase().replace(/[^a-z0-9 ]/g, "");
-        
-        // Find best match, prioritizing explicit versions
-        let best = data.results[0];
-        let foundExplicit = false;
-        
-        for (const r of data.results) {
-          const rTitle = (r.trackName || "").toLowerCase().replace(/[^a-z0-9 ]/g, "");
-          const rArtist = (r.artistName || "").toLowerCase().replace(/[^a-z0-9 ]/g, "");
-          if (rTitle.includes(cleanTitle.slice(0, 10)) && rArtist.includes(cleanArtist.slice(0, 6))) {
-            if (r.trackExplicitness === "explicit") {
-              best = r;
-              foundExplicit = true;
-              break;
-            }
-          }
-        }
-        
-        if (!foundExplicit) {
-          for (const r of data.results) {
-            const rTitle = (r.trackName || "").toLowerCase().replace(/[^a-z0-9 ]/g, "");
-            const rArtist = (r.artistName || "").toLowerCase().replace(/[^a-z0-9 ]/g, "");
-            if (rTitle.includes(cleanTitle.slice(0, 10)) && rArtist.includes(cleanArtist.slice(0, 6))) {
-              best = r;
-              break;
-            }
-          }
-        }
-        const rawThumb = best.artworkUrl100 || "";
-        const thumbnail = rawThumb ? rawThumb.replace("/100x100bb.jpg", "/600x600bb.jpg") : "";
-        const album = best.collectionName || title;
-        const duration = best.trackTimeMillis ? formatDuration(best.trackTimeMillis) : "3:30";
-        const genre = best.primaryGenreName || "Music";
-        return { thumbnail, album, duration, genre };
+      const searchRes = await ytMusicSearch(query);
+      if (searchRes.allTracks.length > 0) {
+        const best = searchRes.allTracks[0];
+        return {
+          id: best.id,
+          thumbnail: best.thumbnail,
+          album: best.album || title,
+          duration: best.duration || "3:30",
+          genre: best.genre || "Music"
+        };
       }
-    } catch (e) {
-      console.warn(`iTunes lookup failed for "${artist} - ${title}":`, e);
+    } catch (e: any) {
+      console.warn(`YouTube Music metadata lookup failed for "${artist} - ${title}":`, e.message || e);
     }
     return { thumbnail: "", album: title, duration: "3:30", genre: "Music" };
   }
 
-  // Helper: fetch Deezer artwork as fallback for tracks missing iTunes art
-  async function resolveDeezerTrack(title: string, artist: string): Promise<string> {
-    try {
-      const query = `${artist} ${title}`;
-      const url = `https://api.deezer.com/search?q=${encodeURIComponent(query)}&limit=5`;
-      const resp = await fetch(url, { signal: AbortSignal.timeout(4000) });
-      if (!resp.ok) throw new Error("Deezer fetch failed");
-      const data = await resp.json() as any;
-      if (data.data && data.data.length > 0) {
-        const cleanTitle = title.toLowerCase().replace(/[^a-z0-9 ]/g, "");
-        const cleanArtist = artist.toLowerCase().replace(/[^a-z0-9 ]/g, "");
-        for (const track of data.data) {
-          const tTitle = (track.title || "").toLowerCase().replace(/[^a-z0-9 ]/g, "");
-          const tArtist = (track.artist?.name || "").toLowerCase().replace(/[^a-z0-9 ]/g, "");
-          if (tTitle.includes(cleanTitle.slice(0, 10)) && tArtist.includes(cleanArtist.slice(0, 6))) {
-            if (track.album?.cover_big) return track.album.cover_big;
-            if (track.album?.cover_medium) return track.album.cover_medium;
-          }
-        }
-      }
-    } catch (e) {
-      console.warn(`Deezer lookup failed for "${artist} - ${title}":`, e);
-    }
-    return "";
-  }
-
-  // Helper: resolve YouTube video ID via search scraping
-  async function resolveYouTubeId(title: string, artist: string): Promise<string | null> {
-    try {
-      const cleanArtist = artist.split(/,|\bfeat\b|&|\band\b|;/i)[0].trim() || artist;
-      const cleanTitle = title.replace(/\([^)]*\)/g, "").replace(/\[[^\]]*\]/g, "").trim() || title;
-      const query = `${cleanArtist} ${cleanTitle} audio`;
-      const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
-      const response = await fetch(searchUrl, {
-        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" },
-        signal: AbortSignal.timeout(8000)
-      });
-      const html = await response.text();
-      let startIdx = html.indexOf("var ytInitialData = ");
-      if (startIdx === -1) startIdx = html.indexOf("window[\"ytInitialData\"] = ");
-      if (startIdx === -1) return null;
-      const offset = html.indexOf("=", startIdx) + 1;
-      const endIdx = html.indexOf(";</script>", offset);
-      if (endIdx === -1) return null;
-      const rawJson = html.substring(offset, endIdx).trim();
-      const data = JSON.parse(rawJson);
-      const videos: Array<{ videoId: string; title: string; lengthText: string }> = [];
-      function findVideos(obj: any) {
-        if (!obj || typeof obj !== "object") return;
-        if (obj.videoRenderer) {
-          const vr = obj.videoRenderer;
-          if (vr.videoId) videos.push({ videoId: vr.videoId, title: vr.title?.runs?.[0]?.text || "", lengthText: vr.lengthText?.simpleText || "" });
-        } else { for (const key of Object.keys(obj)) findVideos(obj[key]); }
-      }
-      findVideos(data);
-      function durSec(str: string): number {
-        if (!str) return 0;
-        const p = str.split(":").map(Number);
-        if (p.some(isNaN)) return 0;
-        if (p.length === 2) return p[0] * 60 + p[1];
-        if (p.length === 3) return p[0] * 3600 + p[1] * 60 + p[2];
-        return 0;
-      }
-      for (const v of videos) {
-        const lt = v.title.toLowerCase();
-        if (lt.includes("teaser") || lt.includes("trailer") || lt.includes("preview") || lt.includes("snippet") || lt.includes("short")) continue;
-        const sec = durSec(v.lengthText);
-        if (v.lengthText && sec < 60) continue;
-        try {
-          const oembedResp = await fetch(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${v.videoId}&format=json`, { signal: AbortSignal.timeout(3000) });
-          if (oembedResp.ok) return v.videoId;
-        } catch { /* skip unembeddable */ }
-      }
-    } catch (e) {
-      console.warn(`YouTube resolve failed for "${artist} - ${title}":`, e);
-    }
-    return null;
-  }
-
-  // ─── FAST IMPORT: resolve iTunes metadata only, all tracks in parallel ───
-  // YouTube IDs are resolved on-demand at first play via /api/resolve,
-  // exactly as happens for all catalog tracks. This keeps import near-instant
-  // regardless of playlist size.
-
-  const coverPool = [
-    "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop",
-    "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=600&h=600&fit=crop",
-    "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&h=600&fit=crop",
-    "https://images.unsplash.com/photo-1507838153414-b4b713384a76?w=600&h=600&fit=crop",
-    "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&h=600&fit=crop",
-    "https://images.unsplash.com/photo-1498038432885-c6f3f1b912ee?w=600&h=600&fit=crop",
-  ];
-  function fallbackCover(seed: string): string {
-    let hash = 0;
-    for (let i = 0; i < seed.length; i++) { hash = (hash << 5) - hash + seed.charCodeAt(i); hash |= 0; }
-    return coverPool[Math.abs(hash) % coverPool.length];
-  }
-  // Stable pending ID — resolved to real YouTube ID on first play
-  function pendingId(seed: string): string {
-    let hash = 0;
-    for (let i = 0; i < seed.length; i++) { hash = (hash << 5) - hash + seed.charCodeAt(i); hash |= 0; }
-    return `pending-${Math.abs(hash).toString(36)}`;
-  }
-
   const resolvedTracks: any[] = [];
-  const concurrencyLimit = 12;
+  let primaryPlaylistCover = "";
+
+  // Prioritize resolving top tracks for real album cover artwork, while streaming the rest lightning-fast
+  const maxEnrichCount = Math.min(inputTracks.length, 3);
+  const concurrencyLimit = 5;
 
   for (let i = 0; i < inputTracks.length; i += concurrencyLimit) {
     const chunk = inputTracks.slice(i, i + concurrencyLimit);
-    const chunkPromises = chunk.map(async (t: any) => {
-      const title = t.title || t.name || "Unknown Track";
-      const artist = t.artist || t.artists || "Unknown Artist";
-      const seed = `${title} - ${artist}`;
+    const chunkPromises = chunk.map(async (t: any, chunkIdx: number) => {
+      const globalIdx = i + chunkIdx;
+      const title = (t.title || t.name || "").trim();
+      const artist = (t.artist || t.artistName || "").trim();
 
-      // Reuse metadata if already present in the uploaded file to avoid slow API requests
-      const hasCover = t.thumbnail && typeof t.thumbnail === "string" && t.thumbnail.startsWith("http");
-      const hasAlbum = t.album && typeof t.album === "string" && t.album.trim() !== "";
-      const hasDuration = t.duration && typeof t.duration === "string" && t.duration.trim() !== "";
-
-      if (hasCover && hasAlbum && hasDuration) {
+      if (!title) {
         return {
-          id: pendingId(seed),
-          title,
-          artist,
-          album: t.album,
-          thumbnail: t.thumbnail,
-          duration: t.duration,
-          genre: t.genre || "Music",
+          id: `spotify-imp-${Date.now()}-${globalIdx}`,
+          title: "Unknown Track",
+          artist: "Unknown Artist",
+          album: "Spotify Import",
+          thumbnail: primaryPlaylistCover || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop",
+          duration: "3:30",
+          genre: "Music",
         };
       }
 
+      let finalId = t.id;
       let finalThumbnail = t.thumbnail;
       let finalAlbum = t.album;
       let finalDuration = t.duration;
       let finalGenre = t.genre || "Music";
 
-      // Query external APIs only if metadata is missing
-      if (!hasCover || !hasAlbum || !hasDuration) {
-        const itunesMeta = await resolveItunesTrack(title, artist);
-        if (!hasCover) {
-          finalThumbnail = itunesMeta.thumbnail;
-          if (!finalThumbnail) {
-            finalThumbnail = await resolveDeezerTrack(title, artist);
-          }
-        }
-        if (!hasAlbum) {
-          finalAlbum = itunesMeta.album || title;
-        }
-        if (!hasDuration) {
-          finalDuration = itunesMeta.duration || "3:30";
-        }
-        finalGenre = itunesMeta.genre || "Music";
+      // Enrich top tracks (or any track that already has full metadata) to establish high-res cover art
+      if (globalIdx < maxEnrichCount && (!finalThumbnail || !finalId)) {
+        try {
+          const ytmMeta = await resolveTrackMetadata(title, artist);
+          if (ytmMeta.id) finalId = ytmMeta.id;
+          if (!finalThumbnail && ytmMeta.thumbnail) finalThumbnail = ytmMeta.thumbnail;
+          if (!finalAlbum && ytmMeta.album) finalAlbum = ytmMeta.album;
+          if (!finalDuration && ytmMeta.duration) finalDuration = ytmMeta.duration;
+          if (ytmMeta.genre) finalGenre = ytmMeta.genre;
+        } catch (_) {}
+      }
+
+      if (finalThumbnail && !primaryPlaylistCover) {
+        primaryPlaylistCover = finalThumbnail;
       }
 
       if (!finalThumbnail) {
-        finalThumbnail = fallbackCover(seed);
+        finalThumbnail = primaryPlaylistCover || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop";
       }
 
       return {
-        id: pendingId(seed),
+        id: finalId || `spotify-imp-${Date.now()}-${globalIdx}`,
         title,
         artist,
         album: finalAlbum || title,
@@ -2887,14 +2924,9 @@ app.post("/api/import-tracks", async (req, res) => {
 
     const chunkResults = await Promise.all(chunkPromises);
     resolvedTracks.push(...chunkResults);
-
-    // Throttle API rate limits with a small 30ms delay
-    if (i + concurrencyLimit < inputTracks.length) {
-      await new Promise(resolve => setTimeout(resolve, 30));
-    }
   }
 
-  console.log(`Import done: ${resolvedTracks.length} tracks resolved (${inputTracks.length - resolvedTracks.filter(t => t.thumbnail.startsWith("http")).length} used fallbacks).`);
+  console.log(`Import done: ${resolvedTracks.length} tracks resolved via YouTube Music.`);
 
   return res.json({
     success: true,
@@ -2907,17 +2939,55 @@ app.post("/api/import-tracks", async (req, res) => {
 const usersFilePath = path.join(writableDataDir, "users.json");
 const sessionsFilePath = path.join(writableDataDir, "sessions.json");
 const ticketsFilePath = path.join(writableDataDir, "tickets.json");
+const announcementsFilePath = path.join(writableDataDir, "announcements.json");
 
+// WebSocket broadcasting instances & helpers
+let wssInstance: WebSocketServer | null = null;
+const adminClients = new Set<WebSocket>();
+
+function broadcastToAllClients(message: any) {
+  if (!wssInstance) return;
+  const payload = JSON.stringify(message);
+  wssInstance.clients.forEach((client) => {
+    try {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(payload);
+      }
+    } catch (err) {
+      console.warn("Failed to broadcast message to client:", err);
+    }
+  });
+}
+
+function broadcastToAdmins(message: any) {
+  const payload = JSON.stringify(message);
+  for (const client of adminClients) {
+    try {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(payload);
+      }
+    } catch (err) {
+      console.warn("Failed to send live alert to admin client:", err);
+    }
+  }
+}
+
+
+const DEFAULT_SUPABASE_URL = "https://jzpkiqcbeogmndzlovez.supabase.co";
+const DEFAULT_SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp6cGtpcWNiZW9nbW5kemxvdmV6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM4NjQ3MTYsImV4cCI6MjA5OTQ0MDcxNn0.FXBE9XCvpSHLzx6KBsOnFCoE4HBtE2oi4vtemhYp6Fc";
 
 async function fetchFromSupabase(key: string): Promise<any | null> {
-  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_KEY) return null;
-  const url = `${process.env.SUPABASE_URL.replace(/\/$/, "")}/rest/v1/aero_storage?key=eq.${key}`;
+  const sbUrl = (process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/$/, "");
+  const sbKey = process.env.SUPABASE_KEY || DEFAULT_SUPABASE_KEY;
+  if (!sbUrl || !sbKey) return null;
+  const url = `${sbUrl}/rest/v1/aero_storage?key=eq.${key}`;
   try {
     const res = await fetch(url, {
       headers: {
-        "apikey": process.env.SUPABASE_KEY,
-        "Authorization": `Bearer ${process.env.SUPABASE_KEY}`
-      }
+        "apikey": sbKey,
+        "Authorization": `Bearer ${sbKey}`
+      },
+      signal: AbortSignal.timeout(4500)
     });
     if (!res.ok) return null;
     const data = await res.json() as any[];
@@ -2931,11 +3001,13 @@ async function fetchFromSupabase(key: string): Promise<any | null> {
 }
 
 async function saveToSupabase(key: string, value: any): Promise<boolean> {
-  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_KEY) return false;
-  const url = `${process.env.SUPABASE_URL.replace(/\/$/, "")}/rest/v1/aero_storage`;
+  const sbUrl = (process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/$/, "");
+  const sbKey = process.env.SUPABASE_KEY || DEFAULT_SUPABASE_KEY;
+  if (!sbUrl || !sbKey) return false;
+  const url = `${sbUrl}/rest/v1/aero_storage`;
   const headers = {
-    "apikey": process.env.SUPABASE_KEY,
-    "Authorization": `Bearer ${process.env.SUPABASE_KEY}`,
+    "apikey": sbKey,
+    "Authorization": `Bearer ${sbKey}`,
     "Content-Type": "application/json"
   };
   try {
@@ -2946,7 +3018,8 @@ async function saveToSupabase(key: string, value: any): Promise<boolean> {
         ...headers,
         "Prefer": "resolution=merge-duplicates"
       },
-      body: JSON.stringify({ key, value })
+      body: JSON.stringify({ key, value }),
+      signal: AbortSignal.timeout(4500)
     });
     if (res.ok) return true;
 
@@ -2954,7 +3027,8 @@ async function saveToSupabase(key: string, value: any): Promise<boolean> {
     const patchRes = await fetch(`${url}?key=eq.${key}`, {
       method: "PATCH",
       headers,
-      body: JSON.stringify({ value })
+      body: JSON.stringify({ value }),
+      signal: AbortSignal.timeout(4500)
     });
     return patchRes.ok;
   } catch (err) {
@@ -3011,6 +3085,23 @@ async function saveToGist(value: any[]): Promise<boolean> {
   return false;
 }
 
+function safeWriteJsonFile(filePath: string, data: any) {
+  const content = JSON.stringify(data, null, 2);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      fs.writeFileSync(filePath, content, "utf8");
+      return;
+    } catch (e: any) {
+      if (attempt === 3) {
+        console.warn(`Failed to write ${path.basename(filePath)} locally after retries:`, e.message || e);
+      } else {
+        const until = Date.now() + 50;
+        while (Date.now() < until) {}
+      }
+    }
+  }
+}
+
 function readUsersLocal(): any[] {
   try {
     if (fs.existsSync(usersFilePath)) {
@@ -3023,11 +3114,7 @@ function readUsersLocal(): any[] {
 }
 
 function writeUsersLocal(users: any[]) {
-  try {
-    fs.writeFileSync(usersFilePath, JSON.stringify(users, null, 2), "utf8");
-  } catch (e) {
-    console.error("Failed to write users locally:", e);
-  }
+  safeWriteJsonFile(usersFilePath, users);
 }
 
 async function readUsers(): Promise<any[]> {
@@ -3134,11 +3221,7 @@ function readTicketsLocal(): any[] {
 }
 
 function writeTicketsLocal(tickets: any[]) {
-  try {
-    fs.writeFileSync(ticketsFilePath, JSON.stringify(tickets, null, 2), "utf8");
-  } catch (e) {
-    console.error("Failed to write tickets locally:", e);
-  }
+  safeWriteJsonFile(ticketsFilePath, tickets);
 }
 
 async function readTickets(): Promise<any[]> {
@@ -3172,6 +3255,35 @@ async function writeTickets(tickets: any[]) {
   const gistPromise = saveTicketsToGist(tickets);
 
   await Promise.allSettled([supPromise, gistPromise]);
+}
+
+function readAnnouncementsLocal(): any[] {
+  try {
+    if (fs.existsSync(announcementsFilePath)) {
+      return JSON.parse(fs.readFileSync(announcementsFilePath, "utf8"));
+    }
+  } catch (e) {
+    console.error("Failed to read announcements locally:", e);
+  }
+  return [];
+}
+
+function writeAnnouncementsLocal(announcements: any[]) {
+  safeWriteJsonFile(announcementsFilePath, announcements);
+}
+
+async function readAnnouncements(): Promise<any[]> {
+  const supabaseAnnouncements = await fetchFromSupabase("announcements");
+  if (supabaseAnnouncements && Array.isArray(supabaseAnnouncements)) {
+    writeAnnouncementsLocal(supabaseAnnouncements);
+    return supabaseAnnouncements;
+  }
+  return readAnnouncementsLocal();
+}
+
+async function writeAnnouncements(announcements: any[]) {
+  writeAnnouncementsLocal(announcements);
+  saveToSupabase("announcements", announcements).catch(() => {});
 }
 
 
@@ -3236,11 +3348,7 @@ function readSessionsLocal(): any[] {
 }
 
 function writeSessionsLocal(sessions: any[]) {
-  try {
-    fs.writeFileSync(sessionsFilePath, JSON.stringify(sessions, null, 2), "utf8");
-  } catch (e) {
-    console.error("Failed to write sessions locally:", e);
-  }
+  safeWriteJsonFile(sessionsFilePath, sessions);
 }
 
 async function readSessions(): Promise<any[]> {
@@ -3324,12 +3432,31 @@ app.post("/api/auth/register", async (req, res) => {
     likedSongsPublic: true,
     playlists: [],
     likedTracks: [],
+    listeningStats: {
+      totalDuration: 0,
+      songPlays: {},
+      artistPlays: {},
+      genrePlays: {}
+    },
     salt,
     hash
   };
 
   users.push(newUser);
   await writeUsers(users);
+
+  broadcastToAdmins({
+    type: "admin_event",
+    event: "user_registered",
+    title: "New User Registered",
+    message: `@${cleanUsername} just registered an account.`,
+    user: {
+      username: cleanUsername,
+      avatar: newUser.avatar,
+      tier: newUser.tier,
+      createdAt: Date.now()
+    }
+  });
 
   res.json({ success: true, message: "User registered successfully." });
 });
@@ -3341,10 +3468,18 @@ app.post("/api/auth/login", async (req, res) => {
   }
   const cleanUsername = String(username).trim();
 
-  const users = await readUsers();
+  const [users, sessions] = await Promise.all([readUsers(), readSessions()]);
   const user = users.find((u) => u.username.toLowerCase() === cleanUsername.toLowerCase());
   if (!user) {
     return res.status(401).json({ success: false, error: "Invalid username or password." });
+  }
+
+  if (user.isSuspended) {
+    const reasonMsg = user.suspendedReason ? ` Reason: ${user.suspendedReason}` : "";
+    return res.status(403).json({
+      success: false,
+      error: `Your account has been suspended by an administrator.${reasonMsg} Please contact support.`
+    });
   }
 
   const testHash = hashPassword(password, user.salt);
@@ -3354,13 +3489,13 @@ app.post("/api/auth/login", async (req, res) => {
 
   // Create a session token
   const token = crypto.randomBytes(24).toString("hex");
-  const sessions = await readSessions();
   sessions.push({
     token,
     username: user.username,
     createdAt: Date.now()
   });
-  await writeSessions(sessions);
+  writeSessionsLocal(sessions);
+  writeSessions(sessions).catch((err) => console.warn("Background session cloud sync failed:", err));
 
   res.json({
     success: true,
@@ -3373,7 +3508,8 @@ app.post("/api/auth/login", async (req, res) => {
       playlistsPublic: user.playlistsPublic !== false,
       likedSongsPublic: user.likedSongsPublic !== false,
       playlists: user.playlists || [],
-      likedTracks: user.likedTracks || []
+      likedTracks: user.likedTracks || [],
+      listeningStats: user.listeningStats || { totalDuration: 0, songPlays: {}, artistPlays: {}, genrePlays: {} }
     }
   });
 });
@@ -3396,6 +3532,10 @@ app.get("/api/auth/me", async (req, res) => {
     return res.status(401).json({ success: false, error: "User not found." });
   }
 
+  if (user.isSuspended) {
+    return res.status(403).json({ success: false, error: "Your account has been suspended by an administrator." });
+  }
+
   res.json({
     success: true,
     user: {
@@ -3406,7 +3546,8 @@ app.get("/api/auth/me", async (req, res) => {
       playlistsPublic: user.playlistsPublic !== false,
       likedSongsPublic: user.likedSongsPublic !== false,
       playlists: user.playlists || [],
-      likedTracks: user.likedTracks || []
+      likedTracks: user.likedTracks || [],
+      listeningStats: user.listeningStats || { totalDuration: 0, songPlays: {}, artistPlays: {}, genrePlays: {} }
     }
   });
 });
@@ -3423,12 +3564,16 @@ app.post("/api/auth/update-profile", async (req, res) => {
     return res.status(401).json({ success: false, error: "Invalid or expired session token." });
   }
 
-  const { avatar, bio, playlistsPublic, likedSongsPublic, playlists, likedTracks } = req.body;
+  const { avatar, bio, playlistsPublic, likedSongsPublic, playlists, likedTracks, listeningStats } = req.body;
 
   const users = await readUsers();
   const userIndex = users.findIndex((u) => u.username === session.username);
   if (userIndex === -1) {
     return res.status(404).json({ success: false, error: "User not found." });
+  }
+
+  if (users[userIndex].isSuspended) {
+    return res.status(403).json({ success: false, error: "Your account has been suspended by an administrator." });
   }
 
   if (avatar !== undefined) users[userIndex].avatar = avatar;
@@ -3437,6 +3582,7 @@ app.post("/api/auth/update-profile", async (req, res) => {
   if (likedSongsPublic !== undefined) users[userIndex].likedSongsPublic = likedSongsPublic;
   if (playlists !== undefined) users[userIndex].playlists = playlists;
   if (likedTracks !== undefined) users[userIndex].likedTracks = likedTracks;
+  if (listeningStats !== undefined) users[userIndex].listeningStats = listeningStats;
 
   await writeUsers(users);
 
@@ -3450,9 +3596,79 @@ app.post("/api/auth/update-profile", async (req, res) => {
       playlistsPublic: users[userIndex].playlistsPublic !== false,
       likedSongsPublic: users[userIndex].likedSongsPublic !== false,
       playlists: users[userIndex].playlists || [],
-      likedTracks: users[userIndex].likedTracks || []
+      likedTracks: users[userIndex].likedTracks || [],
+      listeningStats: users[userIndex].listeningStats || { totalDuration: 0, songPlays: {}, artistPlays: {}, genrePlays: {} }
     }
   });
+});
+
+app.post("/api/auth/sync-listening-stats", async (req, res) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader) {
+    return res.status(401).json({ success: false, error: "Authorization token required." });
+  }
+  const token = authHeader.replace("Bearer ", "").trim();
+  const sessions = await readSessions();
+  const session = sessions.find((s) => s.token === token);
+  if (!session) {
+    return res.status(401).json({ success: false, error: "Invalid or expired session token." });
+  }
+
+  const { listeningStats } = req.body;
+  if (!listeningStats) {
+    return res.status(400).json({ success: false, error: "listeningStats is required." });
+  }
+
+  const users = await readUsers();
+  const userIndex = users.findIndex((u) => u.username === session.username);
+  if (userIndex === -1) {
+    return res.status(404).json({ success: false, error: "User not found." });
+  }
+
+  const user = users[userIndex];
+  if (user.isSuspended) {
+    return res.status(403).json({ success: false, error: "Your account has been suspended by an administrator." });
+  }
+  const existing: any = user.listeningStats || { totalDuration: 0, songPlays: {}, artistPlays: {}, genrePlays: {} };
+  const incoming: any = listeningStats;
+
+  existing.totalDuration = Math.max(existing.totalDuration || 0, incoming.totalDuration || 0);
+
+  if (!existing.songPlays) existing.songPlays = {};
+  if (incoming.songPlays && typeof incoming.songPlays === "object") {
+    for (const [id, song] of Object.entries(incoming.songPlays as any)) {
+      if (!existing.songPlays[id]) {
+        existing.songPlays[id] = song;
+      } else {
+        const existingCount = Number((existing.songPlays[id] as any).count) || 0;
+        const incomingCount = Number((song as any).count) || 0;
+        existing.songPlays[id].count = Math.max(existingCount, incomingCount);
+      }
+    }
+  }
+
+  if (!existing.artistPlays) existing.artistPlays = {};
+  if (incoming.artistPlays && typeof incoming.artistPlays === "object") {
+    for (const [artist, count] of Object.entries(incoming.artistPlays as any)) {
+      const existingCount = Number(existing.artistPlays[artist]) || 0;
+      const incomingCount = Number(count) || 0;
+      existing.artistPlays[artist] = Math.max(existingCount, incomingCount);
+    }
+  }
+
+  if (!existing.genrePlays) existing.genrePlays = {};
+  if (incoming.genrePlays && typeof incoming.genrePlays === "object") {
+    for (const [genre, count] of Object.entries(incoming.genrePlays as any)) {
+      const existingCount = Number(existing.genrePlays[genre]) || 0;
+      const incomingCount = Number(count) || 0;
+      existing.genrePlays[genre] = Math.max(existingCount, incomingCount);
+    }
+  }
+
+  users[userIndex].listeningStats = existing;
+  await writeUsers(users);
+
+  res.json({ success: true, listeningStats: existing });
 });
 
 // Accounts Search Endpoint
@@ -3533,6 +3749,7 @@ app.get("/api/admin/stats", validateAdminToken, async (req, res) => {
   const standard = users.filter((u) => getEffectiveUserTier(u.username, u.tier) === "Standard").length;
   const aeroPlus = users.filter((u) => getEffectiveUserTier(u.username, u.tier) === "Aero+").length;
   const vip = users.filter((u) => getEffectiveUserTier(u.username, u.tier) === "VIP").length;
+  const suspended = users.filter((u) => !!u.isSuspended).length;
 
   res.json({
     success: true,
@@ -3540,7 +3757,8 @@ app.get("/api/admin/stats", validateAdminToken, async (req, res) => {
       total,
       standard,
       aeroPlus,
-      vip
+      vip,
+      suspended
     }
   });
 });
@@ -3553,7 +3771,11 @@ app.get("/api/admin/users", validateAdminToken, async (req, res) => {
     bio: u.bio || "",
     tier: getEffectiveUserTier(u.username, u.tier),
     playlistsCount: (u.playlists || []).length,
-    likedCount: (u.likedTracks || []).length
+    likedCount: (u.likedTracks || []).length,
+    isSuspended: !!u.isSuspended,
+    suspendedReason: u.suspendedReason || "",
+    suspendedAt: u.suspendedAt,
+    passwordResetAt: u.passwordResetAt
   }));
   res.json({ success: true, users: list });
 });
@@ -3579,6 +3801,138 @@ app.post("/api/admin/update-tier", validateAdminToken, async (req, res) => {
   await writeUsers(users);
 
   res.json({ success: true, message: `Successfully updated ${username} to ${tier}.` });
+});
+
+// Admin Moderation: Suspend / Unsuspend User
+app.post("/api/admin/suspend-user", validateAdminToken, async (req, res) => {
+  const { username, suspend, reason } = req.body;
+  if (!username) {
+    return res.status(400).json({ success: false, error: "Username is required." });
+  }
+
+  const users = await readUsers();
+  const userIndex = users.findIndex((u) => u.username.toLowerCase() === username.toLowerCase());
+  if (userIndex === -1) {
+    return res.status(404).json({ success: false, error: "User not found." });
+  }
+
+  const isSuspend = suspend !== false;
+  users[userIndex].isSuspended = isSuspend;
+  if (isSuspend) {
+    users[userIndex].suspendedAt = Date.now();
+    users[userIndex].suspendedReason = reason ? String(reason).trim() : "";
+    // Immediately invalidate all active sessions for this user
+    try {
+      const sessions = await readSessions();
+      const filteredSessions = sessions.filter(
+        (s) => s.username.toLowerCase() !== username.toLowerCase()
+      );
+      await writeSessions(filteredSessions);
+    } catch (err) {
+      console.warn("Failed to invalidate sessions for suspended user:", err);
+    }
+  } else {
+    delete users[userIndex].suspendedAt;
+    delete users[userIndex].suspendedReason;
+  }
+
+  await writeUsers(users);
+
+  res.json({
+    success: true,
+    message: isSuspend
+      ? `User '${username}' has been suspended.`
+      : `User '${username}' has been unsuspended.`,
+    user: {
+      username: users[userIndex].username,
+      isSuspended: users[userIndex].isSuspended,
+      suspendedReason: users[userIndex].suspendedReason,
+      suspendedAt: users[userIndex].suspendedAt
+    }
+  });
+});
+
+// Admin Moderation: Reset User Password
+app.post("/api/admin/reset-password", validateAdminToken, async (req, res) => {
+  const { username, newPassword } = req.body;
+  if (!username) {
+    return res.status(400).json({ success: false, error: "Username is required." });
+  }
+
+  const users = await readUsers();
+  const userIndex = users.findIndex((u) => u.username.toLowerCase() === username.toLowerCase());
+  if (userIndex === -1) {
+    return res.status(404).json({ success: false, error: "User not found." });
+  }
+
+  let finalPassword = newPassword && typeof newPassword === "string" ? newPassword.trim() : "";
+  if (!finalPassword) {
+    finalPassword = "Aero" + crypto.randomBytes(3).toString("hex").toUpperCase();
+  }
+
+  if (finalPassword.length < 4) {
+    return res.status(400).json({ success: false, error: "Password must be at least 4 characters." });
+  }
+
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = hashPassword(finalPassword, salt);
+
+  users[userIndex].salt = salt;
+  users[userIndex].hash = hash;
+  users[userIndex].passwordResetAt = Date.now();
+
+  // Invalidate all existing sessions for this user so they must log in with the new password
+  try {
+    const sessions = await readSessions();
+    const filteredSessions = sessions.filter(
+      (s) => s.username.toLowerCase() !== username.toLowerCase()
+    );
+    await writeSessions(filteredSessions);
+  } catch (err) {
+    console.warn("Failed to invalidate sessions on password reset:", err);
+  }
+
+  await writeUsers(users);
+
+  res.json({
+    success: true,
+    message: `Password for '${username}' was reset successfully.`,
+    newPassword: finalPassword
+  });
+});
+
+// Admin Moderation: Delete User Account
+app.post("/api/admin/delete-user", validateAdminToken, async (req, res) => {
+  const { username } = req.body;
+  if (!username) {
+    return res.status(400).json({ success: false, error: "Username is required." });
+  }
+
+  const users = await readUsers();
+  const userIndex = users.findIndex((u) => u.username.toLowerCase() === username.toLowerCase());
+  if (userIndex === -1) {
+    return res.status(404).json({ success: false, error: "User not found." });
+  }
+
+  // Remove the user from users list
+  users.splice(userIndex, 1);
+  await writeUsers(users);
+
+  // Invalidate all active sessions for this user
+  try {
+    const sessions = await readSessions();
+    const filteredSessions = sessions.filter(
+      (s) => s.username.toLowerCase() !== username.toLowerCase()
+    );
+    await writeSessions(filteredSessions);
+  } catch (err) {
+    console.warn("Failed to invalidate sessions on user deletion:", err);
+  }
+
+  res.json({
+    success: true,
+    message: `User '${username}' and all associated sessions have been permanently deleted.`
+  });
 });
 
 // Support Complaint Box Endpoints
@@ -3612,12 +3966,84 @@ app.post("/api/support/ticket", async (req, res) => {
   tickets.push(newTicket);
   await writeTickets(tickets);
 
-  res.json({ success: true, message: "Complaint submitted successfully." });
+  broadcastToAdmins({
+    type: "admin_event",
+    event: "ticket_created",
+    title: "New Support Ticket",
+    message: `${username}: ${newTicket.title}`,
+    ticket: newTicket
+  });
+
+  res.json({ success: true, message: "Complaint submitted successfully.", ticket: newTicket, ticketId: newTicket.id });
+});
+
+// Endpoint for users to retrieve their submitted complaints and admin replies
+app.get("/api/support/my-tickets", async (req, res) => {
+  let username = "";
+  const authHeader = req.headers.authorization;
+  if (authHeader) {
+    const token = authHeader.replace("Bearer ", "").trim();
+    const sessions = await readSessions();
+    const session = sessions.find((s) => s.token === token);
+    if (session) {
+      username = session.username;
+    }
+  }
+
+  const queryUsername = (req.query.username as string || "").trim();
+  if (!username && queryUsername) {
+    username = queryUsername;
+  }
+
+  const idsParam = (req.query.ids as string || "").trim();
+  const requestedIds = idsParam ? idsParam.split(",").map((s) => s.trim()).filter(Boolean) : [];
+
+  const allTickets = await readTickets();
+  const userTickets = allTickets.filter((t) => {
+    if (username && t.username && t.username.toLowerCase() === username.toLowerCase()) {
+      return true;
+    }
+    if (requestedIds.length > 0 && requestedIds.includes(t.id)) {
+      return true;
+    }
+    return false;
+  }).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+  res.json({ success: true, tickets: userTickets });
 });
 
 app.get("/api/admin/tickets", validateAdminToken, async (req, res) => {
   const tickets = await readTickets();
   res.json({ success: true, tickets });
+});
+
+app.post("/api/admin/tickets/reply", validateAdminToken, async (req, res) => {
+  const { ticketId, reply, resolve } = req.body;
+  if (!ticketId || !reply || typeof reply !== "string" || !reply.trim()) {
+    return res.status(400).json({ success: false, error: "Ticket ID and reply message are required." });
+  }
+
+  const tickets = await readTickets();
+  const index = tickets.findIndex((t) => t.id === ticketId);
+  if (index === -1) {
+    return res.status(404).json({ success: false, error: "Ticket not found." });
+  }
+
+  tickets[index].adminReply = reply.trim();
+  tickets[index].repliedAt = Date.now();
+  if (resolve) {
+    tickets[index].status = "Resolved";
+    tickets[index].resolvedAt = Date.now();
+  }
+
+  await writeTickets(tickets);
+  broadcastToAdmins({
+    type: "admin_event",
+    event: "ticket_updated",
+    ticketId,
+    ticket: tickets[index]
+  });
+  res.json({ success: true, message: "Reply sent to user.", ticket: tickets[index] });
 });
 
 app.post("/api/admin/tickets/resolve", validateAdminToken, async (req, res) => {
@@ -3632,14 +4058,144 @@ app.post("/api/admin/tickets/resolve", validateAdminToken, async (req, res) => {
     return res.status(404).json({ success: false, error: "Ticket not found." });
   }
 
-  tickets.splice(index, 1);
+  tickets[index].status = "Resolved";
+  tickets[index].resolvedAt = Date.now();
   await writeTickets(tickets);
+
+  broadcastToAdmins({
+    type: "admin_event",
+    event: "ticket_updated",
+    ticketId,
+    ticket: tickets[index]
+  });
 
   res.json({ success: true, message: "Ticket resolved successfully." });
 });
 
+app.post("/api/admin/tickets/reopen", validateAdminToken, async (req, res) => {
+  const { ticketId } = req.body;
+  if (!ticketId) {
+    return res.status(400).json({ success: false, error: "Ticket ID is required." });
+  }
 
-// 5b. Get Artist Profile (Dynamic iTunes catalog resolver)
+  const tickets = await readTickets();
+  const index = tickets.findIndex((t) => t.id === ticketId);
+  if (index === -1) {
+    return res.status(404).json({ success: false, error: "Ticket not found." });
+  }
+
+  tickets[index].status = "Open";
+  delete tickets[index].resolvedAt;
+  await writeTickets(tickets);
+
+  broadcastToAdmins({
+    type: "admin_event",
+    event: "ticket_updated",
+    ticketId,
+    ticket: tickets[index]
+  });
+
+  res.json({ success: true, message: "Ticket reopened successfully." });
+});
+
+app.post("/api/admin/tickets/delete", validateAdminToken, async (req, res) => {
+  const { ticketId } = req.body;
+  if (!ticketId) {
+    return res.status(400).json({ success: false, error: "Ticket ID is required." });
+  }
+
+  const tickets = await readTickets();
+  const index = tickets.findIndex((t) => t.id === ticketId);
+  if (index === -1) {
+    return res.status(404).json({ success: false, error: "Ticket not found." });
+  }
+
+  tickets.splice(index, 1);
+  await writeTickets(tickets);
+
+  broadcastToAdmins({
+    type: "admin_event",
+    event: "ticket_updated",
+    ticketId,
+    deleted: true
+  });
+
+  res.json({ success: true, message: "Ticket permanently deleted." });
+});
+
+// System Announcements Endpoints
+app.get("/api/announcements/active", async (req, res) => {
+  const announcements = await readAnnouncements();
+  const activeAnnouncement = announcements.find((a) => a.active === true) || null;
+  res.json({ success: true, announcement: activeAnnouncement });
+});
+
+app.get("/api/admin/announcements", validateAdminToken, async (req, res) => {
+  const announcements = await readAnnouncements();
+  res.json({ success: true, announcements });
+});
+
+app.post("/api/admin/announcement", validateAdminToken, async (req, res) => {
+  const { title, message, type, actionUrl, actionLabel } = req.body;
+  if (!title || !message) {
+    return res.status(400).json({ success: false, error: "Title and message are required." });
+  }
+
+  const announcements = await readAnnouncements();
+  announcements.forEach((a) => {
+    a.active = false;
+  });
+
+  const newAnnouncement = {
+    id: "ann-" + crypto.randomBytes(8).toString("hex"),
+    title: String(title).trim(),
+    message: String(message).trim(),
+    type: (["info", "warning", "update", "alert"].includes(type) ? type : "info") as "info" | "warning" | "update" | "alert",
+    actionUrl: actionUrl ? String(actionUrl).trim() : undefined,
+    actionLabel: actionLabel ? String(actionLabel).trim() : undefined,
+    createdAt: Date.now(),
+    active: true
+  };
+
+  announcements.unshift(newAnnouncement);
+  await writeAnnouncements(announcements);
+
+  broadcastToAllClients({
+    type: "system_announcement",
+    announcement: newAnnouncement
+  });
+
+  broadcastToAdmins({
+    type: "admin_event",
+    event: "announcement_published",
+    announcement: newAnnouncement
+  });
+
+  res.json({ success: true, message: "Announcement published successfully.", announcement: newAnnouncement });
+});
+
+app.post("/api/admin/announcement/clear", validateAdminToken, async (req, res) => {
+  const announcements = await readAnnouncements();
+  announcements.forEach((a) => {
+    a.active = false;
+  });
+  await writeAnnouncements(announcements);
+
+  broadcastToAllClients({
+    type: "system_announcement_cleared"
+  });
+
+  broadcastToAdmins({
+    type: "admin_event",
+    event: "announcement_cleared"
+  });
+
+  res.json({ success: true, message: "Active announcement retracted." });
+});
+
+
+
+// 5b. Get Artist Profile (YouTube Music catalog resolver)
 app.post("/api/artist/profile", async (req, res) => {
   const { artistName } = req.body;
   if (!artistName || typeof artistName !== "string" || artistName.trim() === "") {
@@ -3647,118 +4203,52 @@ app.post("/api/artist/profile", async (req, res) => {
   }
 
   const cleanArtist = artistName.trim();
-  console.log(`Resolving Artist Profile for: "${cleanArtist}"`);
+  console.log(`[ArtistProfile] Resolving YouTube Music profile for: "${cleanArtist}"`);
 
   try {
-    const tracksUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(cleanArtist)}&entity=song&limit=15`;
-    const tracksRes = await fetch(tracksUrl);
-    const tracksData = await tracksRes.json() as any;
-
-    let popularTracks: any[] = [];
-    let artistImageUrl = "";
-
-    if (tracksData.results && tracksData.results.length > 0) {
-      popularTracks = tracksData.results.map((item: any) => ({
-        id: `itunes-${item.trackId}`,
-        title: item.trackName,
-        artist: item.artistName,
-        album: item.collectionName || "Single",
-        thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop",
-        duration: formatDuration(item.trackTimeMillis),
-        genre: item.primaryGenreName || "Music"
-      }));
-
-      if (tracksData.results[0].artworkUrl100) {
-        artistImageUrl = tracksData.results[0].artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg");
-      }
-    }
-
-    if (!artistImageUrl) {
-      artistImageUrl = "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&h=300&fit=crop";
-    }
-
-    const albumsUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(cleanArtist)}&entity=album&limit=15`;
-    const albumsRes = await fetch(albumsUrl);
-    const albumsData = await albumsRes.json() as any;
-
-    let albums: any[] = [];
-    if (albumsData.results && albumsData.results.length > 0) {
-      albums = albumsData.results.map((item: any) => ({
-        title: item.collectionName,
-        artist: item.artistName,
-        thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop",
-        releaseDate: item.releaseDate ? new Date(item.releaseDate).getFullYear().toString() : "Unknown Year",
-        genre: item.primaryGenreName || "Music"
-      }));
-    }
+    const profile = await ytMusicGetArtistProfile(cleanArtist);
+    const artistThumb = (profile.albums.length > 0 && profile.albums[0].thumbnail)
+      ? profile.albums[0].thumbnail
+      : (profile.topSongs.length > 0 ? profile.topSongs[0].thumbnail : "");
 
     return res.json({
       success: true,
-      artistName: cleanArtist,
-      artistImageUrl,
-      popularTracks,
-      albums
+      artistName: profile.artistName,
+      artistImageUrl: artistThumb,
+      popularTracks: profile.topSongs,
+      albums: profile.albums
     });
-  } catch (err) {
-    console.error("Failed to fetch artist profile:", err);
+  } catch (err: any) {
+    console.error("[ArtistProfile] Failed to fetch artist profile:", err.message || err);
     return res.status(500).json({ error: "Failed to resolve artist profile" });
   }
 });
 
-// 5c. Get Album Tracks (Dynamic iTunes album tracks resolver)
+// 5c. Get Album Tracks (YouTube Music comprehensive album tracks resolver)
 app.post("/api/album/tracks", async (req, res) => {
-  const { albumName, artistName } = req.body;
-  if (!albumName || !artistName) {
-    return res.status(400).json({ error: "Album name and Artist name are required" });
+  const { albumName, artistName, albumId } = req.body;
+  if (!albumName) {
+    return res.status(400).json({ error: "Album name is required" });
   }
 
   const cleanAlbum = albumName.trim();
-  const cleanArtist = artistName.trim();
-  console.log(`Resolving Album Tracks for: "${cleanArtist} - ${cleanAlbum}"`);
+  const cleanArtist = (artistName || "").trim();
+  console.log(`[AlbumTracks] Resolving YouTube Music Album Tracks for: "${cleanArtist} - ${cleanAlbum}"`);
 
   try {
-    const searchUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(cleanArtist + " " + cleanAlbum)}&entity=song&limit=30`;
-    const response = await fetch(searchUrl);
-    const data = await response.json() as any;
-
-    let tracks: any[] = [];
-    let thumbnail = "";
-
-    if (data.results && data.results.length > 0) {
-      const albumTracks = data.results.filter((item: any) => 
-        item.collectionName && item.collectionName.toLowerCase().includes(cleanAlbum.toLowerCase())
-      );
-      
-      const targetTracks = albumTracks.length > 0 ? albumTracks : data.results;
-
-      tracks = targetTracks.map((item: any) => ({
-        id: `itunes-${item.trackId}`,
-        title: item.trackName,
-        artist: item.artistName,
-        album: item.collectionName || cleanAlbum,
-        thumbnail: item.artworkUrl100 ? item.artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg") : "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop",
-        duration: formatDuration(item.trackTimeMillis),
-        genre: item.primaryGenreName || "Music"
-      }));
-
-      if (targetTracks[0].artworkUrl100) {
-        thumbnail = targetTracks[0].artworkUrl100.replace("/100x100bb.jpg", "/600x600bb.jpg");
-      }
-    }
-
-    if (!thumbnail) {
-      thumbnail = "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop";
-    }
-
+    const tracks = await ytMusicGetAlbumTracks(cleanAlbum, cleanArtist, albumId);
+    const albumThumb = (tracks.length > 0 && tracks[0].thumbnail) ? tracks[0].thumbnail : "";
     return res.json({
       success: true,
+      tracks,
+      albumTitle: cleanAlbum,
       albumName: cleanAlbum,
-      artistName: cleanArtist,
-      thumbnail,
-      tracks
+      artist: cleanArtist || (tracks[0]?.artist || "Various Artists"),
+      artistName: cleanArtist || (tracks[0]?.artist || "Various Artists"),
+      thumbnail: albumThumb
     });
-  } catch (err) {
-    console.error("Failed to fetch album tracks:", err);
+  } catch (err: any) {
+    console.error("[AlbumTracks] Failed to resolve album tracks:", err.message || err);
     return res.status(500).json({ error: "Failed to resolve album tracks" });
   }
 });
@@ -3856,6 +4346,7 @@ async function startServer() {
 
   // Initialize WebSocket Server on top of the same HTTP server
   const wss = new WebSocketServer({ server });
+  wssInstance = wss;
 
   // Ping/pong keepalive - check every 30 seconds
   const keepAliveInterval = setInterval(() => {
@@ -3884,6 +4375,24 @@ async function startServer() {
       try {
         const data = JSON.parse(rawMessage.toString());
         switch (data.type) {
+          case "admin_subscribe": {
+            const { token } = data;
+            const session = adminSessions.find((s) => s.token === token);
+            if (session) {
+              adminClients.add(ws);
+              ws.send(JSON.stringify({ type: "admin_subscribed", success: true }));
+              console.log("WebSocket: Admin console subscribed to real-time alerts.");
+            } else {
+              ws.send(JSON.stringify({ type: "admin_subscribed", success: false, error: "Invalid admin token" }));
+            }
+            break;
+          }
+
+          case "client_subscribe": {
+            ws.send(JSON.stringify({ type: "client_subscribed", success: true }));
+            break;
+          }
+
           case "join": {
             const { roomId, username, avatar, token } = data;
             currentRoomId = roomId;
@@ -4087,10 +4596,12 @@ async function startServer() {
     });
 
     ws.on("close", () => {
+      adminClients.delete(ws);
       removeUserFromAllRooms(ws);
     });
 
     ws.on("error", () => {
+      adminClients.delete(ws);
       removeUserFromAllRooms(ws);
     });
   });
@@ -4134,8 +4645,20 @@ async function startServer() {
 
   server.listen(PORT, "0.0.0.0", () => {
     console.log(`Premium Music Streamer Server with WebSockets running at http://localhost:${PORT}`);
+    
+    // Background pre-load of offline model if local files are missing
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
+      console.log("[AI Sara] Pre-loading local model in the background...");
+      getLocalModel().catch(err => {
+        console.warn("[AI Sara] Local model background pre-load failed:", err.message || err);
+      });
+    }
+
     // Trigger automatic database cloud sync/migration on startup
-    readUsers().catch((err) => console.error("Auto-migration on startup failed:", err));
+    readUsers().catch((err) => console.error("Auto-migration of users on startup failed:", err));
+    readTickets().catch((err) => console.error("Auto-migration of tickets on startup failed:", err));
+    readAnnouncements().catch((err) => console.error("Auto-migration of announcements on startup failed:", err));
     try {
       const os = require("os");
 
@@ -4154,3 +4677,4 @@ async function startServer() {
 }
 
 startServer();
+

@@ -1,5 +1,5 @@
 import { Filesystem, Directory } from '@capacitor/filesystem';
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 
 const OFFLINE_DIR = 'offline_audio';
 
@@ -36,51 +36,81 @@ export async function getAvailableStorageBytes(): Promise<number> {
 }
 
 /**
- * Saves a track to the device's local storage.
+ * Saves a track to the device's local storage directly via native streaming I/O.
+ * Bypasses JavaScript heap entirely: 0 Blobs, 0 Base64 strings, and 0 IPC serialization.
+ * Consumes ~16KB native buffer instead of 50-80MB heap allocations.
+ *
  * @param trackId The YouTube video ID or unique track identifier.
  * @param serverUrl The URL on the server to fetch the audio bytes from.
+ * @param onProgress Optional callback reporting progress (fraction 0..1, receivedBytes, totalBytes).
+ * @param abortSignal Optional AbortSignal to cancel download.
  */
-export async function saveTrackOffline(trackId: string, serverUrl: string): Promise<string | null> {
+export async function saveTrackOffline(
+  trackId: string,
+  serverUrl: string,
+  onProgress?: (fraction: number, receivedBytes: number, totalBytes: number) => void,
+  abortSignal?: AbortSignal
+): Promise<string | null> {
   if (!Capacitor.isNativePlatform()) return null;
 
-  try {
-    const response = await fetch(serverUrl);
-    const blob = await response.blob();
+  let progressListener: any = null;
+  if (onProgress) {
+    try {
+      progressListener = await MediaNotification.addListener(
+        "downloadProgress",
+        (data: { trackId: string; fraction: number; receivedBytes: number; totalBytes: number }) => {
+          if (data.trackId === trackId) {
+            onProgress(data.fraction, data.receivedBytes, data.totalBytes);
+          }
+        }
+      );
+    } catch (e) {
+      console.warn("[OfflineStorage] Failed to bind downloadProgress listener:", e);
+    }
+  }
 
-    // Check if we have enough space (estimated from blob size + 20% overhead)
-    const available = await getAvailableStorageBytes();
-    if (blob.size * 1.2 > available) {
-      throw new Error("STORAGE_FULL");
+  const handleAbort = () => {
+    try {
+      MediaNotification.cancelDownload({ trackId }).catch(() => {});
+    } catch (_) {}
+  };
+
+  if (abortSignal) {
+    if (abortSignal.aborted) {
+      if (progressListener) {
+        try { progressListener.remove(); } catch (_) {}
+      }
+      return null;
+    }
+    abortSignal.addEventListener("abort", handleAbort, { once: true });
+  }
+
+  try {
+    const result = await MediaNotification.downloadTrack({
+      trackId,
+      url: serverUrl,
+    });
+
+    if (onProgress) {
+      onProgress(1, result?.totalBytes || 1, result?.totalBytes || 1);
     }
 
-    // Convert blob to base64 for Capacitor Filesystem
-    const reader = new FileReader();
-    const base64Data = await new Promise<string>((resolve, reject) => {
-      reader.onloadend = () => {
-        const result = reader.result as string;
-        if (result) {
-          const base64String = result.split(',')[1];
-          resolve(base64String);
-        } else {
-          reject(new Error("Read failed"));
-        }
-      };
-      reader.onerror = () => reject(new Error("FileReader error"));
-      reader.readAsDataURL(blob);
-    });
-
-    const fileName = `${trackId}.mp3`;
-    const result = await Filesystem.writeFile({
-      path: `${OFFLINE_DIR}/${fileName}`,
-      data: base64Data,
-      directory: Directory.Data,
-    });
-
-    console.log(`[OfflineStorage] Saved ${fileName} to device.`);
-    return result.uri;
-  } catch (err) {
-    console.error(`[OfflineStorage] Failed to save track ${trackId}:`, err);
-    return null;
+    console.log(`[OfflineStorage] Native streaming download finished for ${trackId}:`, result?.path);
+    return result?.uri || null;
+  } catch (err: any) {
+    if (abortSignal?.aborted || err?.message === "ABORTED") {
+      console.log(`[OfflineStorage] Download cancelled for track ${trackId}`);
+      return null;
+    }
+    console.error(`[OfflineStorage] Native download failed for track ${trackId}:`, err);
+    throw err;
+  } finally {
+    if (progressListener) {
+      try { progressListener.remove(); } catch (_) {}
+    }
+    if (abortSignal) {
+      abortSignal.removeEventListener("abort", handleAbort);
+    }
   }
 }
 

@@ -205,7 +205,7 @@
       background: rgba(15, 15, 21, 0.7);
       backdrop-filter: blur(12px);
       border-bottom: 1px solid var(--border-color);
-      padding: 18px 24px;
+      padding: 18px 160px 18px 24px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -756,7 +756,20 @@
         <span class="brand-badge">Admin Panel</span>
       </div>
       
-      <button class="logout-btn" onclick="logoutAdmin()">Sign Out</button>
+      <div style="display: flex; align-items: center; gap: 12px;">
+        <div id="ws-status-badge" style="display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 10px; border: 1px solid rgba(156, 163, 175, 0.2); background: rgba(156, 163, 175, 0.08); font-size: 11px; font-weight: 700; color: #9ca3af;">
+          <span style="width: 7px; height: 7px; border-radius: 50%; background: #9ca3af; display: inline-block;"></span> Connecting...
+        </div>
+        <div style="display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,0.05); padding: 5px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.1); font-size: 11px;">
+          <span style="color: #9ca3af; font-family: 'Outfit', sans-serif; font-weight: 700; text-transform: uppercase;">Server:</span>
+          <select id="server-select" onchange="changeServer(this.value)" style="background: transparent; color: #a78bfa; border: none; outline: none; cursor: pointer; font-size: 12px; font-weight: 700; font-family: 'Inter', sans-serif;">
+            <option value="" style="background: #0f0f15; color: #fff;">Auto (Default / Local)</option>
+            <option value="https://aeromusic.onrender.com" style="background: #0f0f15; color: #fff;">Cloud (aeromusic.onrender.com)</option>
+            <option value="http://localhost:3000" style="background: #0f0f15; color: #fff;">Local (localhost:3000)</option>
+          </select>
+        </div>
+        <button class="logout-btn" onclick="logoutAdmin()">Sign Out</button>
+      </div>
     </header>
     
     <main>
@@ -764,6 +777,7 @@
       <div class="tabs-container">
         <button class="tab-btn active" id="tab-accounts" onclick="switchTab('accounts')">Accounts Manager</button>
         <button class="tab-btn" id="tab-tickets" onclick="switchTab('tickets')">Support Tickets <span id="tickets-badge" class="badge" style="display: none;">0</span></button>
+        <button class="tab-btn" id="tab-broadcast" onclick="switchTab('broadcast')">📢 Broadcast Notices</button>
       </div>
 
       <!-- Accounts Manager Section -->
@@ -801,12 +815,27 @@
             </div>
             <div class="stat-icon">👑</div>
           </div>
+
+          <div class="stat-card" style="border-color: rgba(239, 68, 68, 0.25); background: rgba(239, 68, 68, 0.05);">
+            <div class="stat-info">
+              <span class="stat-value" id="stat-suspended" style="color: #ef4444;">0</span>
+              <span class="stat-label">Suspended</span>
+            </div>
+            <div class="stat-icon">🚫</div>
+          </div>
         </div>
         
         <!-- User List Card wrapper -->
         <div class="section-card">
-          <div class="section-header">
-            <h3 class="section-title">Accounts Management</h3>
+          <div class="section-header" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;">
+            <div style="display: flex; align-items: center; gap: 15px; flex-wrap: wrap;">
+              <h3 class="section-title" style="margin: 0;">Accounts & Moderation</h3>
+              <div style="display: flex; gap: 6px;">
+                <button id="usr-filter-all" class="logout-btn" onclick="setUserFilter('all')" style="padding: 4px 10px; font-size: 11px; border-color: #8b5cf6; color: #8b5cf6;">All</button>
+                <button id="usr-filter-active" class="logout-btn" onclick="setUserFilter('active')" style="padding: 4px 10px; font-size: 11px; border-color: rgba(255,255,255,0.1); color: #9ca3af;">Active</button>
+                <button id="usr-filter-suspended" class="logout-btn" onclick="setUserFilter('suspended')" style="padding: 4px 10px; font-size: 11px; border-color: rgba(255,255,255,0.1); color: #9ca3af;">Suspended</button>
+              </div>
+            </div>
             
             <div class="search-bar">
               <span class="search-icon">🔍</span>
@@ -819,10 +848,10 @@
               <thead>
                 <tr>
                   <th>Account</th>
-                  <th>Playlists</th>
-                  <th>Likes</th>
-                  <th>Active Badge</th>
-                  <th>Authorize Tier</th>
+                  <th>Status</th>
+                  <th>Tier Access</th>
+                  <th>Engagement</th>
+                  <th style="min-width: 220px;">Moderation Actions</th>
                 </tr>
               </thead>
               <tbody id="users-tbody">
@@ -846,8 +875,18 @@
       <!-- Support Tickets Section -->
       <div id="section-tickets" style="display: none;">
         <div class="section-card">
-          <div class="section-header">
-            <h3 class="section-title">Support Complaints & Bugs</h3>
+          <div class="section-header" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+            <div style="display: flex; align-items: center; gap: 15px; flex-wrap: wrap;">
+              <h3 class="section-title" style="margin: 0;">Support Complaints & Bugs</h3>
+              <div style="display: flex; gap: 6px;">
+                <button id="tkt-filter-all" class="logout-btn" onclick="setTicketFilter('all')" style="padding: 4px 10px; font-size: 11px; border-color: #8b5cf6; color: #8b5cf6;">All</button>
+                <button id="tkt-filter-open" class="logout-btn" onclick="setTicketFilter('open')" style="padding: 4px 10px; font-size: 11px; border-color: rgba(255,255,255,0.1); color: #9ca3af;">Open</button>
+                <button id="tkt-filter-resolved" class="logout-btn" onclick="setTicketFilter('resolved')" style="padding: 4px 10px; font-size: 11px; border-color: rgba(255,255,255,0.1); color: #9ca3af;">Resolved</button>
+              </div>
+            </div>
+            <button onclick="fetchTickets(true)" class="logout-btn" style="padding: 6px 14px; font-size: 11px; cursor: pointer; display: flex; align-items: center; gap: 6px; border-color: rgba(139, 92, 246, 0.4); color: #a78bfa;">
+              <span>🔄</span> Refresh Tickets
+            </button>
           </div>
           
           <div class="table-container">
@@ -874,6 +913,113 @@
           </div>
         </div>
       </div>
+
+      <!-- System Broadcast Notices Section -->
+      <div id="section-broadcast" style="display: none;">
+        <div style="display: flex; flex-direction: column; gap: 24px;">
+          <!-- Active Announcement Preview Card -->
+          <div class="section-card" style="border-color: rgba(139, 92, 246, 0.3);">
+            <div class="section-header" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+              <div style="display: flex; align-items: center; gap: 10px;">
+                <span style="font-size: 20px;">📡</span>
+                <h3 class="section-title" style="margin: 0;">Currently Active Client Banner</h3>
+              </div>
+              <div id="active-ann-badge-wrap"></div>
+            </div>
+
+            <div id="active-announcement-container" style="background: rgba(0, 0, 0, 0.3); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 16px; padding: 20px; min-height: 80px;">
+              <!-- Dynamic content: Active preview banner or Empty state -->
+            </div>
+          </div>
+
+          <!-- Compose New Announcement -->
+          <div class="section-card">
+            <div class="section-header">
+              <div style="display: flex; align-items: center; gap: 10px;">
+                <span style="font-size: 20px;">📢</span>
+                <h3 class="section-title" style="margin: 0;">Publish System Notice</h3>
+              </div>
+              <p style="font-size: 12px; color: #9ca3af; margin: 0;">Pushes real-time notification banner across all connected Windows, Android & Web clients.</p>
+            </div>
+
+            <form id="announcement-form" onsubmit="handlePublishAnnouncement(event)">
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-bottom: 16px;">
+                <div>
+                  <label class="input-label" for="ann-title">Notice Title *</label>
+                  <input type="text" id="ann-title" class="auth-input" placeholder="e.g. Server Maintenance or New Update v1.2" required style="width: 100%;">
+                </div>
+                <div>
+                  <label class="input-label" for="ann-type">Notice Severity / Style *</label>
+                  <select id="ann-type" class="auth-input" style="width: 100%; cursor: pointer;">
+                    <option value="info">ℹ️ Info (Purple / Blue)</option>
+                    <option value="update">🚀 New Update (Emerald Green)</option>
+                    <option value="warning">⚠️ Notice / Maintenance (Amber)</option>
+                    <option value="alert">🚨 Critical Alert (Crimson Red)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style="margin-bottom: 16px;">
+                <label class="input-label" for="ann-message">Notice Message *</label>
+                <textarea id="ann-message" class="auth-input" placeholder="Describe the notice (e.g. 'We are upgrading database servers at 12:00 UTC. Streaming will stay uninterrupted.')." required style="width: 100%; height: 90px; resize: vertical;"></textarea>
+              </div>
+
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-bottom: 24px;">
+                <div>
+                  <label class="input-label" for="ann-url">Action Link (Optional URL)</label>
+                  <input type="text" id="ann-url" class="auth-input" placeholder="e.g. https://github.com/han734/AeroMusic/releases" style="width: 100%;">
+                </div>
+                <div>
+                  <label class="input-label" for="ann-label">Button Label (Optional)</label>
+                  <input type="text" id="ann-label" class="auth-input" placeholder="e.g. Download Update or Read More" style="width: 100%;">
+                </div>
+              </div>
+
+              <div style="display: flex; justify-content: flex-end; gap: 12px;">
+                <button type="button" class="logout-btn" onclick="clearNoticeForm()" style="border-color: rgba(255,255,255,0.15); color: #9ca3af; padding: 10px 20px;">Reset Form</button>
+                <button type="submit" class="logout-btn" style="background: linear-gradient(135deg, #8b5cf6, #6d28d9); border: none; color: #fff; padding: 10px 24px; font-weight: 700; box-shadow: 0 4px 20px rgba(139, 92, 246, 0.4); display: flex; align-items: center; gap: 8px;">
+                  <span>🚀</span> Publish to All Clients
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Announcement History Table -->
+          <div class="section-card">
+            <div class="section-header" style="display: flex; align-items: center; justify-content: space-between;">
+              <div style="display: flex; align-items: center; gap: 10px;">
+                <span style="font-size: 20px;">📋</span>
+                <h3 class="section-title" style="margin: 0;">Broadcast History</h3>
+              </div>
+              <button onclick="fetchAnnouncements(true)" class="logout-btn" style="padding: 6px 14px; font-size: 11px; cursor: pointer; display: flex; align-items: center; gap: 6px; border-color: rgba(139, 92, 246, 0.4); color: #a78bfa;">
+                <span>🔄</span> Refresh
+              </button>
+            </div>
+
+            <div class="table-container">
+              <table id="announcements-table">
+                <thead>
+                  <tr>
+                    <th>Published</th>
+                    <th>Type</th>
+                    <th>Title & Content</th>
+                    <th>Action Link</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="announcements-tbody">
+                  <!-- Dynamically populated rows -->
+                </tbody>
+              </table>
+              <div class="empty-state" id="announcements-empty" style="display: none;">
+                <p class="empty-state-title">No announcements published yet</p>
+                <p class="empty-state-desc">Use the composer above to publish your first announcement.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </main>
   </div>
 
@@ -883,10 +1029,27 @@
   <!-- Client-side Logic Script -->
   <script>
     let adminToken = sessionStorage.getItem("aero-admin-token");
+    let adminServerBase = localStorage.getItem("aero-admin-server-url") || "";
     let allUsers = [];
+
+    function getAdminUrl(endpoint) {
+      if (!adminServerBase) return endpoint;
+      return `${adminServerBase.replace(/\/$/, "")}${endpoint}`;
+    }
+
+    function changeServer(val) {
+      adminServerBase = val;
+      localStorage.setItem("aero-admin-server-url", val);
+      showNotification(`Target server set to: ${val || 'Default / Local'}`, 'success');
+      loadDashboard();
+    }
     
     // Auto restore session if token exists
     window.onload = () => {
+      const serverSelect = document.getElementById("server-select");
+      if (serverSelect && adminServerBase) {
+        serverSelect.value = adminServerBase;
+      }
       if (adminToken) {
         document.getElementById("auth-overlay").style.display = "none";
         document.getElementById("dashboard").style.display = "flex";
@@ -902,7 +1065,7 @@
       errorDiv.textContent = "";
       
       try {
-        const res = await fetch("/api/admin/login", {
+        const res = await fetch(getAdminUrl("/api/admin/login"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ password })
@@ -930,9 +1093,104 @@
       }
     };
     
+    let adminWs = null;
+    let wsReconnectTimer = null;
+    let allAnnouncements = [];
+
+    function connectAdminWs() {
+      if (adminWs && (adminWs.readyState === WebSocket.OPEN || adminWs.readyState === WebSocket.CONNECTING)) {
+        return;
+      }
+      if (!adminToken) return;
+
+      const badge = document.getElementById("ws-status-badge");
+      let wsUrl;
+      if (adminServerBase) {
+        wsUrl = adminServerBase.replace(/^http/, "ws");
+      } else {
+        const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+        wsUrl = `${protocol}//${window.location.host}`;
+      }
+
+      try {
+        adminWs = new WebSocket(wsUrl);
+
+        adminWs.onopen = () => {
+          console.log("[AdminWS] Connected to WebSocket at", wsUrl);
+          if (badge) {
+            badge.innerHTML = `<span style="width: 7px; height: 7px; border-radius: 50%; background: #10b981; display: inline-block; box-shadow: 0 0 8px #10b981;"></span> Live WebSockets`;
+            badge.style.color = "#10b981";
+            badge.style.borderColor = "rgba(16, 185, 129, 0.3)";
+            badge.style.background = "rgba(16, 185, 129, 0.1)";
+          }
+          adminWs.send(JSON.stringify({
+            type: "admin_subscribe",
+            token: adminToken
+          }));
+        };
+
+        adminWs.onmessage = (evt) => {
+          try {
+            const data = JSON.parse(evt.data);
+            if (data.type === "admin_event") {
+              handleAdminEvent(data);
+            }
+          } catch (err) {
+            console.error("[AdminWS] Error parsing message:", err);
+          }
+        };
+
+        adminWs.onclose = () => {
+          if (badge) {
+            badge.innerHTML = `<span style="width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; display: inline-block;"></span> Reconnecting...`;
+            badge.style.color = "#f59e0b";
+            badge.style.borderColor = "rgba(245, 158, 11, 0.3)";
+            badge.style.background = "rgba(245, 158, 11, 0.1)";
+          }
+          adminWs = null;
+          if (adminToken) {
+            clearTimeout(wsReconnectTimer);
+            wsReconnectTimer = setTimeout(connectAdminWs, 3500);
+          }
+        };
+
+        adminWs.onerror = (err) => {
+          console.warn("[AdminWS] Error:", err);
+          try { adminWs?.close(); } catch(e) {}
+        };
+      } catch (e) {
+        console.error("[AdminWS] Connection attempt failed:", e);
+        clearTimeout(wsReconnectTimer);
+        wsReconnectTimer = setTimeout(connectAdminWs, 4000);
+      }
+    }
+
+    function handleAdminEvent(data) {
+      console.log("[AdminWS] Received live event:", data);
+      if (data.event === "ticket_created") {
+        showNotification(`📩 New Support Ticket: ${data.message || 'Check Tickets tab'}`, "info");
+        fetchTickets();
+        fetchStats();
+      } else if (data.event === "ticket_updated") {
+        fetchTickets();
+        fetchStats();
+      } else if (data.event === "user_registered") {
+        showNotification(`🎉 ${data.message || (data.user?.username + ' just registered!')}`, "success");
+        fetchUsers();
+        fetchStats();
+      } else if (data.event === "announcement_published" || data.event === "announcement_cleared") {
+        fetchAnnouncements();
+      }
+    }
+
     function logoutAdmin() {
       sessionStorage.removeItem("aero-admin-token");
       adminToken = null;
+      if (adminWs) {
+        try { adminWs.close(); } catch (e) {}
+        adminWs = null;
+      }
+      clearTimeout(wsReconnectTimer);
       document.getElementById("dashboard").style.display = "none";
       const overlay = document.getElementById("auth-overlay");
       overlay.style.display = "flex";
@@ -943,34 +1201,41 @@
     
     async function loadDashboard() {
       showLoader(true);
-      await Promise.all([fetchStats(), fetchUsers(), fetchTickets()]);
+      connectAdminWs();
+      await Promise.all([fetchStats(), fetchUsers(), fetchTickets(), fetchAnnouncements()]);
       showLoader(false);
     }
 
-    function switchTab(tab) {
+    async function switchTab(tab) {
       const tabAcc = document.getElementById("tab-accounts");
       const tabTkt = document.getElementById("tab-tickets");
+      const tabBrd = document.getElementById("tab-broadcast");
       const secAcc = document.getElementById("section-accounts");
       const secTkt = document.getElementById("section-tickets");
+      const secBrd = document.getElementById("section-broadcast");
+
+      [tabAcc, tabTkt, tabBrd].forEach(t => t?.classList.remove("active"));
+      [secAcc, secTkt, secBrd].forEach(s => { if (s) s.style.display = "none"; });
 
       if (tab === "accounts") {
-        tabAcc.classList.add("active");
-        tabTkt.classList.remove("active");
+        tabAcc?.classList.add("active");
         secAcc.style.display = "block";
-        secTkt.style.display = "none";
-      } else {
-        tabTkt.classList.add("active");
-        tabAcc.classList.remove("active");
+      } else if (tab === "tickets") {
+        tabTkt?.classList.add("active");
         secTkt.style.display = "block";
-        secAcc.style.display = "none";
+        await fetchTickets();
+      } else if (tab === "broadcast") {
+        tabBrd?.classList.add("active");
+        secBrd.style.display = "block";
+        await fetchAnnouncements();
       }
     }
 
     let allTickets = [];
 
-    async function fetchTickets() {
+    async function fetchTickets(showToast = false) {
       try {
-        const res = await fetch("/api/admin/tickets", {
+        const res = await fetch(getAdminUrl("/api/admin/tickets"), {
           headers: { "Authorization": `Bearer ${adminToken}` }
         });
         if (res.status === 401) {
@@ -979,40 +1244,324 @@
         }
         const data = await res.json();
         if (data.success) {
-          allTickets = data.tickets;
+          allTickets = data.tickets || [];
           renderTickets(allTickets);
+          if (showToast) {
+            showNotification(`Updated ${allTickets.length} support ticket(s).`, "success");
+          }
         }
       } catch (err) {
         console.error("Error loading tickets:", err);
       }
     }
 
+    // System Announcements Management
+    async function fetchAnnouncements(showToast = false) {
+      try {
+        const res = await fetch(getAdminUrl("/api/admin/announcements"), {
+          headers: { "Authorization": `Bearer ${adminToken}` }
+        });
+        if (res.status === 401) {
+          logoutAdmin();
+          return;
+        }
+        const data = await res.json();
+        if (data.success) {
+          allAnnouncements = data.announcements || [];
+          renderAnnouncements(allAnnouncements);
+          if (showToast) {
+            showNotification(`Synced ${allAnnouncements.length} broadcast notice(s).`, "success");
+          }
+        }
+      } catch (err) {
+        console.error("Error loading announcements:", err);
+      }
+    }
+
+    function renderAnnouncements(list) {
+      const active = list.find(a => a.active);
+      renderActiveAnnouncement(active);
+
+      const tbody = document.getElementById("announcements-tbody");
+      tbody.innerHTML = "";
+
+      if (list.length > 0) {
+        document.getElementById("announcements-empty").style.display = "none";
+      } else {
+        document.getElementById("announcements-empty").style.display = "block";
+      }
+
+      const typeMeta = {
+        info: { label: "ℹ️ Info", color: "#a78bfa", bg: "rgba(139, 92, 246, 0.1)", border: "rgba(139, 92, 246, 0.3)" },
+        update: { label: "🚀 Update", color: "#10b981", bg: "rgba(16, 185, 129, 0.1)", border: "rgba(16, 185, 129, 0.3)" },
+        warning: { label: "⚠️ Notice", color: "#f59e0b", bg: "rgba(245, 158, 11, 0.1)", border: "rgba(245, 158, 11, 0.3)" },
+        alert: { label: "🚨 Critical", color: "#ef4444", bg: "rgba(239, 68, 68, 0.1)", border: "rgba(239, 68, 68, 0.3)" },
+      };
+
+      list.forEach(ann => {
+        const tr = document.createElement("tr");
+        const meta = typeMeta[ann.type] || typeMeta.info;
+        const dateStr = new Date(ann.createdAt).toLocaleString();
+        const safeTitle = (ann.title || "").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const safeMsg = (ann.message || "").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const safeUrl = ann.actionUrl ? ann.actionUrl.replace(/</g, "&lt;").replace(/>/g, "&gt;") : "";
+
+        const statusBadge = ann.active
+          ? `<span style="display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3);"><span style="width: 6px; height: 6px; border-radius: 50%; background: #10b981; box-shadow: 0 0 6px #10b981;"></span> Active</span>`
+          : `<span style="padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; background: rgba(255, 255, 255, 0.05); color: #9ca3af; border: 1px solid rgba(255, 255, 255, 0.1);">Archived</span>`;
+
+        tr.innerHTML = `
+          <td style="color: #9ca3af; font-family: monospace; font-size: 11px;">${dateStr}</td>
+          <td>
+            <span style="padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; color: ${meta.color}; background: ${meta.bg}; border: 1px solid ${meta.border};">
+              ${meta.label}
+            </span>
+          </td>
+          <td style="max-width: 320px;">
+            <div style="font-weight: 700; color: #fff; font-size: 13px; margin-bottom: 2px;">${safeTitle}</div>
+            <div style="color: #d1d5db; font-size: 12px; white-space: normal; word-break: break-word;">${safeMsg}</div>
+          </td>
+          <td>
+            ${safeUrl ? `<a href="${safeUrl}" target="_blank" style="color: #8b5cf6; text-decoration: underline; font-size: 11px; word-break: break-all;">${(ann.actionLabel || safeUrl).replace(/</g, "&lt;")}</a>` : '<span style="color: #6b7280; font-size: 11px;">—</span>'}
+          </td>
+          <td>${statusBadge}</td>
+          <td>
+            ${ann.active 
+              ? `<button class="logout-btn" onclick="retractActiveAnnouncement()" style="border-color: #ef4444; color: #ef4444; padding: 4px 10px; font-size: 11px;">Retract</button>`
+              : `<button class="logout-btn" onclick="republishAnnouncement('${ann.id}')" style="border-color: rgba(139, 92, 246, 0.5); color: #a78bfa; padding: 4px 10px; font-size: 11px;">Re-publish</button>`
+            }
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function renderActiveAnnouncement(active) {
+      const container = document.getElementById("active-announcement-container");
+      const badgeWrap = document.getElementById("active-ann-badge-wrap");
+
+      if (!active) {
+        if (badgeWrap) {
+          badgeWrap.innerHTML = `<span style="padding: 4px 10px; border-radius: 8px; font-size: 11px; font-weight: 600; background: rgba(255, 255, 255, 0.05); color: #9ca3af; border: 1px solid rgba(255, 255, 255, 0.1);">No Active Banner</span>`;
+        }
+        container.innerHTML = `
+          <div style="text-align: center; color: #6b7280; padding: 20px 10px;">
+            <div style="font-size: 24px; margin-bottom: 6px;">✨</div>
+            <div style="font-size: 13px; font-weight: 600; color: #9ca3af;">All clear! No announcement is currently broadcasting.</div>
+            <div style="font-size: 11px; color: #6b7280; margin-top: 2px;">Connected Windows and Android clients are running in standard mode without top banners.</div>
+          </div>
+        `;
+        return;
+      }
+
+      if (badgeWrap) {
+        badgeWrap.innerHTML = `
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 8px; font-size: 11px; font-weight: 700; background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3);">
+              <span style="width: 7px; height: 7px; border-radius: 50%; background: #10b981; box-shadow: 0 0 8px #10b981;"></span> Broadcasting Live
+            </span>
+            <button onclick="retractActiveAnnouncement()" class="logout-btn" style="border-color: #ef4444; color: #ef4444; padding: 4px 12px; font-size: 11px;">Retract Banner</button>
+          </div>
+        `;
+      }
+
+      const stylesByType = {
+        info: { bg: "rgba(139, 92, 246, 0.12)", border: "rgba(139, 92, 246, 0.4)", icon: "ℹ️", btnBg: "#8b5cf6" },
+        update: { bg: "rgba(16, 185, 129, 0.12)", border: "rgba(16, 185, 129, 0.4)", icon: "🚀", btnBg: "#10b981" },
+        warning: { bg: "rgba(245, 158, 11, 0.12)", border: "rgba(245, 158, 11, 0.4)", icon: "⚠️", btnBg: "#f59e0b" },
+        alert: { bg: "rgba(239, 68, 68, 0.15)", border: "rgba(239, 68, 68, 0.5)", icon: "🚨", btnBg: "#ef4444" },
+      };
+      const theme = stylesByType[active.type] || stylesByType.info;
+
+      const safeTitle = (active.title || "").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const safeMsg = (active.message || "").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const safeUrl = active.actionUrl ? active.actionUrl.replace(/</g, "&lt;").replace(/>/g, "&gt;") : "";
+      const safeLabel = (active.actionLabel || "Learn More").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+      container.innerHTML = `
+        <div style="background: ${theme.bg}; border: 1px solid ${theme.border}; border-radius: 12px; padding: 14px 18px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
+          <div style="display: flex; align-items: center; gap: 12px; min-width: 260px; flex: 1;">
+            <span style="font-size: 24px;">${theme.icon}</span>
+            <div>
+              <div style="font-weight: 800; font-size: 14px; color: #fff; font-family: 'Outfit', sans-serif;">${safeTitle}</div>
+              <div style="font-size: 12px; color: #e5e7eb; margin-top: 2px;">${safeMsg}</div>
+            </div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 10px;">
+            ${safeUrl ? `<a href="${safeUrl}" target="_blank" style="background: ${theme.btnBg}; color: #fff; font-size: 11px; font-weight: 700; padding: 6px 14px; border-radius: 8px; text-decoration: none; box-shadow: 0 2px 10px rgba(0,0,0,0.3);">${safeLabel}</a>` : ''}
+            <button onclick="retractActiveAnnouncement()" class="logout-btn" style="border-color: rgba(239, 68, 68, 0.4); color: #fca5a5; padding: 6px 12px; font-size: 11px;">Dismiss / Retract</button>
+          </div>
+        </div>
+      `;
+    }
+
+    async function handlePublishAnnouncement(e) {
+      e.preventDefault();
+      const title = document.getElementById("ann-title").value.trim();
+      const type = document.getElementById("ann-type").value;
+      const message = document.getElementById("ann-message").value.trim();
+      const actionUrl = document.getElementById("ann-url").value.trim();
+      const actionLabel = document.getElementById("ann-label").value.trim();
+
+      if (!title || !message) {
+        showNotification("Notice title and message are required.", "error");
+        return;
+      }
+
+      try {
+        const res = await fetch(getAdminUrl("/api/admin/announcement"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${adminToken}`
+          },
+          body: JSON.stringify({ title, type, message, actionUrl, actionLabel })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          showNotification("📢 System Notice published live to all clients!", "success");
+          clearNoticeForm();
+          fetchAnnouncements();
+        } else {
+          showNotification(data.error || "Failed to publish notice.", "error");
+        }
+      } catch (err) {
+        console.error("Error publishing announcement:", err);
+        showNotification("Server connection lost.", "error");
+      }
+    }
+
+    async function retractActiveAnnouncement() {
+      if (!confirm("Retract active announcement banner from all clients now?")) return;
+      try {
+        const res = await fetch(getAdminUrl("/api/admin/announcement/clear"), {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${adminToken}`
+          }
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          showNotification("Active broadcast retracted.", "success");
+          fetchAnnouncements();
+        } else {
+          showNotification(data.error || "Failed to retract notice.", "error");
+        }
+      } catch (err) {
+        console.error("Error retracting announcement:", err);
+        showNotification("Server connection lost.", "error");
+      }
+    }
+
+    function republishAnnouncement(id) {
+      const target = allAnnouncements.find(a => a.id === id);
+      if (!target) return;
+      document.getElementById("ann-title").value = target.title || "";
+      document.getElementById("ann-type").value = target.type || "info";
+      document.getElementById("ann-message").value = target.message || "";
+      document.getElementById("ann-url").value = target.actionUrl || "";
+      document.getElementById("ann-label").value = target.actionLabel || "";
+      window.scrollTo({ top: 300, behavior: 'smooth' });
+      showNotification("Announcement details loaded into composer. Review and click Publish.", "info");
+    }
+
+    function clearNoticeForm() {
+      document.getElementById("ann-title").value = "";
+      document.getElementById("ann-type").value = "info";
+      document.getElementById("ann-message").value = "";
+      document.getElementById("ann-url").value = "";
+      document.getElementById("ann-label").value = "";
+    }
+
+    let currentTicketFilter = 'all';
+
+    function setTicketFilter(filter) {
+      currentTicketFilter = filter;
+      ['all', 'open', 'resolved'].forEach(f => {
+        const btn = document.getElementById(`tkt-filter-${f}`);
+        if (btn) {
+          if (f === filter) {
+            btn.style.borderColor = '#8b5cf6';
+            btn.style.color = '#8b5cf6';
+          } else {
+            btn.style.borderColor = 'rgba(255,255,255,0.1)';
+            btn.style.color = '#9ca3af';
+          }
+        }
+      });
+      renderTickets(allTickets);
+    }
+
     function renderTickets(ticketsList) {
       const tbody = document.getElementById("tickets-tbody");
       tbody.innerHTML = "";
 
+      const openTickets = ticketsList.filter(t => t.status === "Open" || !t.status);
       const badge = document.getElementById("tickets-badge");
-      if (ticketsList.length > 0) {
-        badge.textContent = ticketsList.length;
+      if (openTickets.length > 0) {
+        badge.textContent = openTickets.length;
         badge.style.display = "inline-block";
-        document.getElementById("tickets-empty").style.display = "none";
       } else {
         badge.style.display = "none";
+      }
+
+      let filtered = ticketsList;
+      if (currentTicketFilter === 'open') {
+        filtered = ticketsList.filter(t => t.status === 'Open' || !t.status);
+      } else if (currentTicketFilter === 'resolved') {
+        filtered = ticketsList.filter(t => t.status === 'Resolved');
+      }
+
+      if (filtered.length > 0) {
+        document.getElementById("tickets-empty").style.display = "none";
+      } else {
         document.getElementById("tickets-empty").style.display = "block";
       }
 
-      ticketsList.forEach(ticket => {
+      filtered.forEach(ticket => {
         const tr = document.createElement("tr");
         const dateStr = new Date(ticket.createdAt).toLocaleString();
+        const isResolved = ticket.status === "Resolved";
+        const statusBadgeStyle = isResolved
+          ? 'background: rgba(16, 185, 129, 0.1); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.2);'
+          : 'background: rgba(239, 68, 68, 0.1); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.2);';
+
+        const safeUser = (ticket.username || 'Guest').replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const safeTitle = (ticket.title || '').replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const safeDesc = (ticket.description || '').replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+        const replyHtml = ticket.adminReply ? `
+          <div style="margin-top: 8px; padding: 6px 10px; background: rgba(139, 92, 246, 0.1); border: 1px solid rgba(139, 92, 246, 0.25); border-radius: 6px; font-size: 11px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px;">
+              <span style="color: #c4b5fd; font-weight: 700;">💬 Admin Reply</span>
+              <span style="color: #71717a; font-size: 10px;">${ticket.repliedAt ? new Date(ticket.repliedAt).toLocaleDateString() : ''}</span>
+            </div>
+            <span style="color: #e4e4e7; white-space: pre-wrap;">${ticket.adminReply.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</span>
+          </div>
+        ` : '';
+
+        const actionButtons = isResolved
+          ? `<div style="display: flex; gap: 6px; flex-wrap: wrap;">
+               <button class="logout-btn" onclick="openReplyModal('${ticket.id}')" style="border-color: #8b5cf6; color: #a78bfa; padding: 5px 10px; font-size: 11px;">💬 Reply</button>
+               <button class="logout-btn" onclick="reopenTicket('${ticket.id}')" style="border-color: rgba(255,255,255,0.15); color: #9ca3af; padding: 5px 10px; font-size: 11px;">Reopen</button>
+               <button class="logout-btn" onclick="deleteTicket('${ticket.id}')" style="border-color: rgba(239, 68, 68, 0.3); color: #ef4444; padding: 5px 10px; font-size: 11px;" title="Permanently delete from database">Delete</button>
+             </div>`
+          : `<div style="display: flex; gap: 6px; flex-wrap: wrap;">
+               <button class="logout-btn" onclick="openReplyModal('${ticket.id}')" style="border-color: #8b5cf6; color: #a78bfa; padding: 5px 10px; font-size: 11px;">💬 Reply</button>
+               <button class="logout-btn" onclick="resolveTicket('${ticket.id}')" style="border-color: #10b981; color: #10b981; padding: 5px 12px; font-size: 11px;">Resolve</button>
+               <button class="logout-btn" onclick="deleteTicket('${ticket.id}')" style="border-color: rgba(239, 68, 68, 0.3); color: #ef4444; padding: 5px 10px; font-size: 11px;" title="Permanently delete from database">Delete</button>
+             </div>`;
+
         tr.innerHTML = `
           <td style="color: #9ca3af; font-family: monospace; font-size: 11px;">${dateStr}</td>
-          <td style="font-weight: 700; color: #f3f4f6;">${ticket.username}</td>
-          <td style="font-weight: 600; color: #fff;">${ticket.title}</td>
-          <td style="color: #d1d5db; max-width: 400px; white-space: normal; word-break: break-word;">${ticket.description}</td>
-          <td><span class="tier-badge" style="background: rgba(239, 68, 68, 0.1); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.2);">${ticket.status}</span></td>
-          <td>
-            <button class="logout-btn" onclick="resolveTicket('${ticket.id}')" style="border-color: #10b981; color: #10b981; padding: 6px 12px; font-size: 11px;">Resolve</button>
+          <td style="font-weight: 700; color: #f3f4f6;">${safeUser}</td>
+          <td style="font-weight: 600; color: #fff;">${safeTitle}</td>
+          <td style="color: #d1d5db; max-width: 400px; white-space: normal; word-break: break-word;">
+            <div>${safeDesc}</div>
+            ${replyHtml}
           </td>
+          <td><span class="tier-badge" style="${statusBadgeStyle}">${ticket.status || 'Open'}</span></td>
+          <td>${actionButtons}</td>
         `;
         tbody.appendChild(tr);
       });
@@ -1020,7 +1569,7 @@
 
     async function resolveTicket(ticketId) {
       try {
-        const res = await fetch("/api/admin/tickets/resolve", {
+        const res = await fetch(getAdminUrl("/api/admin/tickets/resolve"), {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1030,7 +1579,7 @@
         });
         const data = await res.json();
         if (res.ok && data.success) {
-          showNotification("Ticket resolved successfully!", "success");
+          showNotification("Ticket marked as Resolved!", "success");
           await fetchTickets();
         } else {
           showNotification(data.error || "Failed to resolve ticket.", "error");
@@ -1040,6 +1589,121 @@
         showNotification("Connection error, action failed.", "error");
       }
     }
+
+    async function reopenTicket(ticketId) {
+      try {
+        const res = await fetch(getAdminUrl("/api/admin/tickets/reopen"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${adminToken}`
+          },
+          body: JSON.stringify({ ticketId })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          showNotification("Ticket reopened!", "success");
+          await fetchTickets();
+        } else {
+          showNotification(data.error || "Failed to reopen ticket.", "error");
+        }
+      } catch (err) {
+        console.error(err);
+        showNotification("Connection error, action failed.", "error");
+      }
+    }
+
+    async function deleteTicket(ticketId) {
+      if (!confirm("Are you sure you want to permanently delete this ticket?")) return;
+      try {
+        const res = await fetch(getAdminUrl("/api/admin/tickets/delete"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${adminToken}`
+          },
+          body: JSON.stringify({ ticketId })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          showNotification("Ticket permanently deleted.", "success");
+          await fetchTickets();
+        } else {
+          showNotification(data.error || "Failed to delete ticket.", "error");
+        }
+      } catch (err) {
+        console.error(err);
+        showNotification("Connection error, action failed.", "error");
+      }
+    }
+
+    let activeReplyTicketId = null;
+
+    function openReplyModal(ticketId) {
+      const ticket = allTickets.find(t => t.id === ticketId);
+      if (!ticket) return;
+
+      activeReplyTicketId = ticketId;
+      const infoEl = document.getElementById("reply-ticket-info");
+      infoEl.innerHTML = `
+        <div style="font-weight: 700; color: #fff; margin-bottom: 4px;">User: <span style="color: #c4b5fd;">${(ticket.username || 'Guest').replace(/</g, "&lt;")}</span> &bull; Issue: <span style="color: #f3f4f6;">${(ticket.title || '').replace(/</g, "&lt;")}</span></div>
+        <div style="color: #9ca3af; font-size: 11px; max-height: 80px; overflow-y: auto; padding: 4px; background: rgba(0,0,0,0.3); border-radius: 4px;">${(ticket.description || '').replace(/</g, "&lt;")}</div>
+      `;
+
+      const replyInput = document.getElementById("reply-text");
+      replyInput.value = ticket.adminReply || "";
+      document.getElementById("reply-resolve-check").checked = true;
+
+      const modal = document.getElementById("reply-modal");
+      modal.style.display = "flex";
+      setTimeout(() => replyInput.focus(), 100);
+    }
+
+    function closeReplyModal() {
+      activeReplyTicketId = null;
+      document.getElementById("reply-modal").style.display = "none";
+      document.getElementById("reply-text").value = "";
+    }
+
+    async function sendReply() {
+      if (!activeReplyTicketId) return;
+      const text = document.getElementById("reply-text").value.trim();
+      if (!text) {
+        showNotification("Please enter a reply message.", "error");
+        return;
+      }
+
+      const resolve = document.getElementById("reply-resolve-check").checked;
+
+      try {
+        const res = await fetch(getAdminUrl("/api/admin/tickets/reply"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${adminToken}`
+          },
+          body: JSON.stringify({
+            ticketId: activeReplyTicketId,
+            reply: text,
+            resolve: resolve
+          })
+        });
+
+        const data = await res.json();
+        if (res.ok && data.success) {
+          showNotification("Reply sent to user!", "success");
+          closeReplyModal();
+          await fetchTickets();
+        } else {
+          showNotification(data.error || "Failed to send reply.", "error");
+        }
+      } catch (err) {
+        console.error(err);
+        showNotification("Connection error, reply failed.", "error");
+      }
+    }
+
+
 
     
     function showLoader(show) {
@@ -1051,7 +1715,7 @@
     
     async function fetchStats() {
       try {
-        const res = await fetch("/api/admin/stats", {
+        const res = await fetch(getAdminUrl("/api/admin/stats"), {
           headers: { "Authorization": `Bearer ${adminToken}` }
         });
         if (res.status === 419 || res.status === 401) {
@@ -1064,6 +1728,8 @@
           document.getElementById("stat-standard").textContent = data.stats.standard;
           document.getElementById("stat-aeroplus").textContent = data.stats.aeroPlus;
           document.getElementById("stat-vip").textContent = data.stats.vip;
+          const suspEl = document.getElementById("stat-suspended");
+          if (suspEl) suspEl.textContent = data.stats.suspended || 0;
         }
       } catch (err) {
         console.error("Error loading stats:", err);
@@ -1072,7 +1738,7 @@
     
     async function fetchUsers() {
       try {
-        const res = await fetch("/api/admin/users", {
+        const res = await fetch(getAdminUrl("/api/admin/users"), {
           headers: { "Authorization": `Bearer ${adminToken}` }
         });
         if (res.status === 401) {
@@ -1082,11 +1748,29 @@
         const data = await res.json();
         if (data.success) {
           allUsers = data.users;
-          renderUsers(allUsers);
+          filterUsers();
         }
       } catch (err) {
         console.error("Error loading users:", err);
       }
+    }
+
+    let currentAccountFilter = "all";
+
+    function setUserFilter(filter) {
+      currentAccountFilter = filter;
+      ["all", "active", "suspended"].forEach(f => {
+        const btn = document.getElementById(`usr-filter-${f}`);
+        if (!btn) return;
+        if (f === filter) {
+          btn.style.borderColor = "#8b5cf6";
+          btn.style.color = "#8b5cf6";
+        } else {
+          btn.style.borderColor = "rgba(255,255,255,0.1)";
+          btn.style.color = "#9ca3af";
+        }
+      });
+      filterUsers();
     }
     
     function renderUsers(usersList) {
@@ -1104,40 +1788,63 @@
         const tr = document.createElement("tr");
         
         // Avatar rendering
-        const isBase64Avatar = user.avatar.startsWith("data:image");
+        const isBase64Avatar = user.avatar && user.avatar.startsWith("data:image");
         const avatarHtml = isBase64Avatar 
           ? `<img src="${user.avatar}" alt="" />`
-          : user.avatar;
+          : (user.avatar || "🎧");
           
         const tierClass = user.tier.toLowerCase() === "vip" 
           ? "vip" 
           : (user.tier.toLowerCase() === "aero+" ? "aeroplus" : "standard");
-          
+
+        const safeUser = (user.username || "").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const rawUser = user.username || "";
+        const safeBio = (user.bio || "Hey there! I am using AeroMusic.").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const safeReason = (user.suspendedReason || "").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+        const statusBadge = user.isSuspended
+          ? `<span class="tier-badge" style="background: rgba(239, 68, 68, 0.15); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.4);" title="${safeReason}">🚫 Suspended</span>`
+          : `<span class="tier-badge" style="background: rgba(16, 185, 129, 0.1); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3);">✓ Active</span>`;
+
         tr.innerHTML = `
           <td>
             <div class="user-profile-cell">
               <div class="user-avatar">${avatarHtml}</div>
               <div class="user-name-wrapper">
-                <span class="user-username">${user.username}</span>
-                <span class="user-bio">${user.bio || "Hey there! I am using AeroMusic."}</span>
+                <span class="user-username">${safeUser}</span>
+                <span class="user-bio">${safeBio}</span>
+                ${user.isSuspended && safeReason ? `<span style="font-size: 10px; color: #f87171; margin-top: 2px;">Reason: ${safeReason}</span>` : ''}
               </div>
             </div>
           </td>
           <td>
-            <div class="stat-pill">${user.playlistsCount} <span>lists</span></div>
+            ${statusBadge}
           </td>
           <td>
-            <div class="stat-pill">${user.likedCount} <span>likes</span></div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span class="tier-badge ${tierClass}">${user.tier}</span>
+              <select class="tier-select" onchange="updateUserTier('${rawUser}', this.value)">
+                <option value="Standard" ${user.tier === 'Standard' ? 'selected' : ''}>Standard</option>
+                <option value="Aero+" ${user.tier === 'Aero+' ? 'selected' : ''}>Aero+</option>
+                <option value="VIP" ${user.tier === 'VIP' ? 'selected' : ''}>VIP</option>
+              </select>
+            </div>
           </td>
           <td>
-            <span class="tier-badge ${tierClass}">${user.tier}</span>
+            <div style="display: flex; gap: 6px;">
+              <div class="stat-pill">${user.playlistsCount} <span>lists</span></div>
+              <div class="stat-pill">${user.likedCount} <span>likes</span></div>
+            </div>
           </td>
           <td>
-            <select class="tier-select" onchange="updateUserTier('${user.username}', this.value)">
-              <option value="Standard" ${user.tier === 'Standard' ? 'selected' : ''}>Standard</option>
-              <option value="Aero+" ${user.tier === 'Aero+' ? 'selected' : ''}>Aero+</option>
-              <option value="VIP" ${user.tier === 'VIP' ? 'selected' : ''}>VIP</option>
-            </select>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+              ${user.isSuspended 
+                ? `<button class="logout-btn" onclick="toggleSuspend('${rawUser}', false)" style="border-color: #10b981; color: #10b981; padding: 5px 10px; font-size: 11px;">✅ Unsuspend</button>`
+                : `<button class="logout-btn" onclick="openSuspendModal('${rawUser}')" style="border-color: rgba(239, 68, 68, 0.4); color: #ef4444; padding: 5px 10px; font-size: 11px;">🚫 Suspend</button>`
+              }
+              <button class="logout-btn" onclick="openResetPasswordModal('${rawUser}')" style="border-color: #8b5cf6; color: #a78bfa; padding: 5px 10px; font-size: 11px;">🔑 Reset Pass</button>
+              <button class="logout-btn" onclick="deleteUserAccount('${rawUser}')" style="border-color: rgba(239, 68, 68, 0.25); color: #f87171; padding: 5px 8px; font-size: 11px;" title="Permanently delete user">🗑️</button>
+            </div>
           </td>
         `;
         
@@ -1147,13 +1854,21 @@
     
     function filterUsers() {
       const q = document.getElementById("search-box").value.toLowerCase().trim();
-      const filtered = allUsers.filter(u => u.username.toLowerCase().includes(q));
+      let filtered = allUsers;
+      if (currentAccountFilter === "active") {
+        filtered = filtered.filter(u => !u.isSuspended);
+      } else if (currentAccountFilter === "suspended") {
+        filtered = filtered.filter(u => !!u.isSuspended);
+      }
+      if (q) {
+        filtered = filtered.filter(u => u.username.toLowerCase().includes(q) || (u.bio && u.bio.toLowerCase().includes(q)));
+      }
       renderUsers(filtered);
     }
     
     async function updateUserTier(username, newTier) {
       try {
-        const res = await fetch("/api/admin/update-tier", {
+        const res = await fetch(getAdminUrl("/api/admin/update-tier"), {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -1164,24 +1879,164 @@
         const data = await res.json();
         if (res.ok && data.success) {
           showNotification(`Updated ${username} to ${newTier} successfully!`, "success");
-          
-          // Re-fetch stats and users list to display correct counts
           fetchStats();
-          // Update in-memory row to preserve current search filter
           const userIdx = allUsers.findIndex(u => u.username.toLowerCase() === username.toLowerCase());
           if (userIdx !== -1) {
             allUsers[userIdx].tier = newTier;
           }
-          // Refresh list views
           filterUsers();
         } else {
           showNotification(data.error || "Update rejected by server.", "error");
-          fetchUsers(); // reset selectors
+          fetchUsers();
         }
       } catch (err) {
         console.error(err);
         showNotification("Connection error, update failed.", "error");
         fetchUsers();
+      }
+    }
+
+    // Moderation: Suspend / Unsuspend
+    let activeSuspendUser = null;
+
+    function openSuspendModal(username) {
+      activeSuspendUser = username;
+      document.getElementById("suspend-username-display").textContent = username;
+      document.getElementById("suspend-reason").value = "";
+      document.getElementById("suspend-modal").style.display = "flex";
+      setTimeout(() => document.getElementById("suspend-reason").focus(), 100);
+    }
+
+    function closeSuspendModal() {
+      activeSuspendUser = null;
+      document.getElementById("suspend-modal").style.display = "none";
+      document.getElementById("suspend-reason").value = "";
+    }
+
+    async function confirmSuspendUser() {
+      if (!activeSuspendUser) return;
+      const reason = document.getElementById("suspend-reason").value.trim();
+      const user = activeSuspendUser;
+      closeSuspendModal();
+      await toggleSuspend(user, true, reason);
+    }
+
+    async function toggleSuspend(username, suspend, reason = "") {
+      try {
+        const res = await fetch(getAdminUrl("/api/admin/suspend-user"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${adminToken}`
+          },
+          body: JSON.stringify({ username, suspend, reason })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          showNotification(data.message, "success");
+          await fetchStats();
+          await fetchUsers();
+        } else {
+          showNotification(data.error || "Action failed.", "error");
+        }
+      } catch (err) {
+        console.error(err);
+        showNotification("Connection error, action failed.", "error");
+      }
+    }
+
+    // Moderation: Password Reset
+    let activeResetUser = null;
+
+    function openResetPasswordModal(username) {
+      activeResetUser = username;
+      document.getElementById("reset-username-display").textContent = username;
+      document.getElementById("reset-result-box").style.display = "none";
+      generateRandomPassword();
+      document.getElementById("reset-password-modal").style.display = "flex";
+    }
+
+    function closeResetPasswordModal() {
+      activeResetUser = null;
+      document.getElementById("reset-password-modal").style.display = "none";
+      document.getElementById("reset-new-password").value = "";
+      document.getElementById("reset-result-box").style.display = "none";
+    }
+
+    function generateRandomPassword() {
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      let code = "";
+      for (let i = 0; i < 4; i++) {
+        code += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+      document.getElementById("reset-new-password").value = "Aero" + code;
+    }
+
+    async function confirmResetPassword() {
+      if (!activeResetUser) return;
+      const newPassword = document.getElementById("reset-new-password").value.trim();
+      if (!newPassword || newPassword.length < 4) {
+        showNotification("Password must be at least 4 characters.", "error");
+        return;
+      }
+
+      try {
+        const res = await fetch(getAdminUrl("/api/admin/reset-password"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${adminToken}`
+          },
+          body: JSON.stringify({ username: activeResetUser, newPassword })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          showNotification(`Password reset for ${activeResetUser}!`, "success");
+          document.getElementById("reset-result-val").textContent = data.newPassword;
+          document.getElementById("reset-result-box").style.display = "block";
+          fetchStats();
+        } else {
+          showNotification(data.error || "Password reset failed.", "error");
+        }
+      } catch (err) {
+        console.error(err);
+        showNotification("Connection error, reset failed.", "error");
+      }
+    }
+
+    function copyResetPassword() {
+      const val = document.getElementById("reset-result-val").textContent;
+      navigator.clipboard.writeText(val).then(() => {
+        showNotification("Password copied to clipboard!", "success");
+      });
+    }
+
+    // Moderation: User Deletion
+    async function deleteUserAccount(username) {
+      if (!confirm(`Are you sure you want to permanently delete user "${username}"?\n\nThis will permanently wipe their playlists, likes, and credentials. This action cannot be undone.`)) {
+        return;
+      }
+
+      try {
+        const res = await fetch(getAdminUrl("/api/admin/delete-user"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${adminToken}`
+          },
+          body: JSON.stringify({ username })
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          showNotification(`User '${username}' deleted successfully.`, "success");
+          await fetchStats();
+          await fetchUsers();
+        } else {
+          showNotification(data.error || "Failed to delete user.", "error");
+        }
+      } catch (err) {
+        console.error(err);
+        showNotification("Connection error, action failed.", "error");
       }
     }
     
@@ -1205,5 +2060,107 @@
       }, 3500);
     }
   </script>
+
+  <!-- Ticket Reply Modal -->
+  <div id="reply-modal" style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8); backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center; z-index: 2000; padding: 16px;">
+    <div style="background: #12121a; border: 1px solid rgba(139, 92, 246, 0.3); border-radius: 16px; width: 100%; max-width: 520px; padding: 24px; box-shadow: 0 25px 60px rgba(0, 0, 0, 0.8); animation: fadeIn 0.2s ease-out;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="font-size: 20px;">💬</span>
+          <h3 style="font-size: 18px; font-weight: 700; color: #fff; margin: 0;">Reply to User Ticket</h3>
+        </div>
+        <button onclick="closeReplyModal()" style="background: none; border: none; color: #9ca3af; font-size: 22px; cursor: pointer; line-height: 1; padding: 4px 8px; border-radius: 6px; transition: color 0.2s;" onmouseover="this.style.color='#fff'" onmouseout="this.style.color='#9ca3af'">&times;</button>
+      </div>
+
+      <div id="reply-ticket-info" style="background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 12px; margin-bottom: 16px; font-size: 12px;">
+      </div>
+
+      <div style="margin-bottom: 16px;">
+        <label for="reply-text" style="display: block; font-size: 12px; font-weight: 600; color: #cbd5e1; margin-bottom: 6px;">Admin Message / Resolution Details:</label>
+        <textarea id="reply-text" placeholder="e.g. We deployed a fix in v1.2, please restart the app or update your APK..." style="width: 100%; height: 110px; background: #0b0b10; border: 1px solid rgba(139, 92, 246, 0.3); border-radius: 10px; color: #fff; padding: 12px; font-family: 'Outfit', sans-serif; font-size: 13px; outline: none; resize: vertical; box-sizing: border-box; transition: border-color 0.2s;" onfocus="this.style.borderColor='#8b5cf6'" onblur="this.style.borderColor='rgba(139, 92, 246, 0.3)'"></textarea>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 20px;">
+        <input type="checkbox" id="reply-resolve-check" checked style="accent-color: #8b5cf6; width: 16px; height: 16px; cursor: pointer;" />
+        <label for="reply-resolve-check" style="font-size: 13px; color: #d1d5db; cursor: pointer;">Mark ticket as <strong>Resolved</strong></label>
+      </div>
+
+      <div style="display: flex; justify-content: flex-end; gap: 10px;">
+        <button class="logout-btn" onclick="closeReplyModal()" style="border-color: rgba(255, 255, 255, 0.15); color: #9ca3af; padding: 8px 18px;">Cancel</button>
+        <button class="logout-btn" onclick="sendReply()" style="background: linear-gradient(135deg, #8b5cf6, #6d28d9); border: none; color: #fff; padding: 8px 22px; font-weight: 700; box-shadow: 0 4px 15px rgba(139, 92, 246, 0.4);">Send Reply</button>
+      </div>
+    </div>
+  </div>
+  <!-- Suspend Account Modal -->
+  <div id="suspend-modal" style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8); backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center; z-index: 2000; padding: 16px;">
+    <div style="background: #12121a; border: 1px solid rgba(239, 68, 68, 0.4); border-radius: 16px; width: 100%; max-width: 480px; padding: 24px; box-shadow: 0 25px 60px rgba(0, 0, 0, 0.8); animation: fadeIn 0.2s ease-out;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="font-size: 20px;">🚫</span>
+          <h3 style="font-size: 18px; font-weight: 700; color: #fff; margin: 0;">Suspend User Account</h3>
+        </div>
+        <button onclick="closeSuspendModal()" style="background: none; border: none; color: #9ca3af; font-size: 22px; cursor: pointer; line-height: 1; padding: 4px 8px; border-radius: 6px; transition: color 0.2s;" onmouseover="this.style.color='#fff'" onmouseout="this.style.color='#9ca3af'">&times;</button>
+      </div>
+
+      <div style="background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.2); border-radius: 10px; padding: 12px; margin-bottom: 16px; font-size: 12px; color: #fca5a5;">
+        Target Account: <strong id="suspend-username-display" style="color: #fff; font-size: 13px;"></strong><br/>
+        <span style="font-size: 11px; opacity: 0.85; margin-top: 4px; display: inline-block;">
+          Suspending this account will immediately revoke all active session tokens and reject subsequent logins.
+        </span>
+      </div>
+
+      <div style="margin-bottom: 20px;">
+        <label for="suspend-reason" style="display: block; font-size: 12px; font-weight: 600; color: #cbd5e1; margin-bottom: 6px;">Suspension Reason (Optional):</label>
+        <textarea id="suspend-reason" placeholder="e.g. Violation of Terms of Service, abusive complaints, API tampering..." style="width: 100%; height: 90px; background: #0b0b10; border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 10px; color: #fff; padding: 12px; font-family: 'Outfit', sans-serif; font-size: 13px; outline: none; resize: vertical; box-sizing: border-box; transition: border-color 0.2s;" onfocus="this.style.borderColor='#ef4444'" onblur="this.style.borderColor='rgba(239, 68, 68, 0.3)'"></textarea>
+      </div>
+
+      <div style="display: flex; justify-content: flex-end; gap: 10px;">
+        <button class="logout-btn" onclick="closeSuspendModal()" style="border-color: rgba(255, 255, 255, 0.15); color: #9ca3af; padding: 8px 18px;">Cancel</button>
+        <button class="logout-btn" onclick="confirmSuspendUser()" style="background: linear-gradient(135deg, #ef4444, #b91c1c); border: none; color: #fff; padding: 8px 22px; font-weight: 700; box-shadow: 0 4px 15px rgba(239, 68, 68, 0.4);">Suspend Account</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Reset Password Modal -->
+  <div id="reset-password-modal" style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8); backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center; z-index: 2000; padding: 16px;">
+    <div style="background: #12121a; border: 1px solid rgba(139, 92, 246, 0.3); border-radius: 16px; width: 100%; max-width: 480px; padding: 24px; box-shadow: 0 25px 60px rgba(0, 0, 0, 0.8); animation: fadeIn 0.2s ease-out;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="font-size: 20px;">🔑</span>
+          <h3 style="font-size: 18px; font-weight: 700; color: #fff; margin: 0;">Reset User Password</h3>
+        </div>
+        <button onclick="closeResetPasswordModal()" style="background: none; border: none; color: #9ca3af; font-size: 22px; cursor: pointer; line-height: 1; padding: 4px 8px; border-radius: 6px; transition: color 0.2s;" onmouseover="this.style.color='#fff'" onmouseout="this.style.color='#9ca3af'">&times;</button>
+      </div>
+
+      <div style="background: rgba(139, 92, 246, 0.08); border: 1px solid rgba(139, 92, 246, 0.2); border-radius: 10px; padding: 12px; margin-bottom: 16px; font-size: 12px; color: #c4b5fd;">
+        Resetting password for: <strong id="reset-username-display" style="color: #fff; font-size: 13px;"></strong><br/>
+        <span style="font-size: 11px; opacity: 0.85; margin-top: 4px; display: inline-block;">
+          Existing active sessions for this user will be revoked immediately.
+        </span>
+      </div>
+
+      <div style="margin-bottom: 16px;">
+        <label for="reset-new-password" style="display: block; font-size: 12px; font-weight: 600; color: #cbd5e1; margin-bottom: 6px;">New Temporary Password:</label>
+        <div style="display: flex; gap: 8px;">
+          <input type="text" id="reset-new-password" placeholder="Enter new password..." style="flex: 1; background: #0b0b10; border: 1px solid rgba(139, 92, 246, 0.3); border-radius: 10px; color: #fff; padding: 10px 14px; font-family: monospace; font-size: 14px; outline: none; transition: border-color 0.2s;" onfocus="this.style.borderColor='#8b5cf6'" onblur="this.style.borderColor='rgba(139, 92, 246, 0.3)'" />
+          <button class="logout-btn" type="button" onclick="generateRandomPassword()" style="border-color: rgba(139, 92, 246, 0.4); color: #c4b5fd; padding: 8px 14px; font-size: 12px; white-space: nowrap;">🎲 Random</button>
+        </div>
+      </div>
+
+      <!-- Result Banner (shown when password is reset successfully) -->
+      <div id="reset-result-box" style="display: none; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 10px; padding: 12px; margin-bottom: 16px;">
+        <div style="font-size: 12px; color: #10b981; font-weight: 700; margin-bottom: 4px;">✅ Password Updated!</div>
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+          <span id="reset-result-val" style="font-family: monospace; font-size: 15px; font-weight: 800; color: #fff; background: rgba(0,0,0,0.4); padding: 4px 10px; border-radius: 6px;"></span>
+          <button class="logout-btn" onclick="copyResetPassword()" style="border-color: #10b981; color: #10b981; padding: 4px 12px; font-size: 11px;">📋 Copy</button>
+        </div>
+      </div>
+
+      <div style="display: flex; justify-content: flex-end; gap: 10px;">
+        <button class="logout-btn" onclick="closeResetPasswordModal()" style="border-color: rgba(255, 255, 255, 0.15); color: #9ca3af; padding: 8px 18px;">Close</button>
+        <button class="logout-btn" onclick="confirmResetPassword()" style="background: linear-gradient(135deg, #8b5cf6, #6d28d9); border: none; color: #fff; padding: 8px 22px; font-weight: 700; box-shadow: 0 4px 15px rgba(139, 92, 246, 0.4);">Save & Reset</button>
+      </div>
+    </div>
+  </div>
 </body>
 </html>

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { registerPlugin } from "@capacitor/core";
+import { registerPlugin, Capacitor } from "@capacitor/core";
+import { App as CapApp } from "@capacitor/app";
 import Sidebar from "./components/Sidebar";
 import MobileNav from "./components/MobileNav";
 import HomeDashboard from "./components/HomeDashboard";
@@ -19,15 +20,72 @@ import AlbumView from "./components/AlbumView";
 import GlobalHeader from "./components/GlobalHeader";
 import UserProfileView from "./components/UserProfileView";
 import AeroWrapped from "./components/AeroWrapped";
-import { Track, Playlist, UserProfile } from "./types";
-import { aeroFetch, getWebSocketUrl, getApiBaseUrl } from "./lib/api";
+import ShareSongModal from "./components/ShareSongModal";
+import { Track, Playlist, UserProfile, ListeningStats, SupportTicket, SystemAnnouncement } from "./types";
+import { aeroFetch, getWebSocketUrl, getApiBaseUrl, autoDiscoverLanServer } from "./lib/api";
 import { initOfflineStorage, saveTrackOffline, getLocalTrackUri } from "./lib/offlineStorage";
+import { resolveBestYouTubeTrack } from "./lib/youtubeResolver";
+import { recordListeningHistory } from "./lib/recommendationEngine";
+import { ytMusicGetCharts, ytMusicGetNewReleases } from "./lib/ytMusicService";
+import { Check, X, Loader2, MessageSquare, RefreshCw } from "lucide-react";
+
+// Helper function to merge cumulative listening stats across devices and sessions
+function mergeListeningStats(base?: ListeningStats | null, incoming?: ListeningStats | null): ListeningStats {
+  const result: ListeningStats = {
+    totalDuration: Math.max(base?.totalDuration || 0, incoming?.totalDuration || 0),
+    songPlays: { ...(base?.songPlays || {}) },
+    artistPlays: { ...(base?.artistPlays || {}) },
+    genrePlays: { ...(base?.genrePlays || {}) }
+  };
+
+  if (incoming?.songPlays && typeof incoming.songPlays === "object") {
+    for (const [id, song] of Object.entries(incoming.songPlays)) {
+      if (!result.songPlays[id]) {
+        result.songPlays[id] = { ...song };
+      } else {
+        result.songPlays[id] = {
+          ...result.songPlays[id],
+          count: Math.max(Number(result.songPlays[id].count) || 0, Number((song as any).count) || 0)
+        };
+      }
+    }
+  }
+
+  if (incoming?.artistPlays && typeof incoming.artistPlays === "object") {
+    for (const [artist, count] of Object.entries(incoming.artistPlays)) {
+      const existing = Number(result.artistPlays[artist]) || 0;
+      const inc = Number(count) || 0;
+      result.artistPlays[artist] = Math.max(existing, inc);
+    }
+  }
+
+  if (incoming?.genrePlays && typeof incoming.genrePlays === "object") {
+    for (const [genre, count] of Object.entries(incoming.genrePlays)) {
+      const existing = Number(result.genrePlays[genre]) || 0;
+      const inc = Number(count) || 0;
+      result.genrePlays[genre] = Math.max(existing, inc);
+    }
+  }
+
+  return result;
+}
 
 // Native Android media notification plugin (no-op on web/desktop)
 const MediaNotification = registerPlugin<{
-  update(opts: { title: string; artist: string; album: string; artwork: string; isPlaying: boolean }): Promise<void>;
+  update(opts: {
+    title: string;
+    artist: string;
+    album: string;
+    artwork: string;
+    isPlaying: boolean;
+    duration?: number;
+    position?: number;
+    url?: string;
+    seekTo?: number;
+  }): Promise<void>;
   dismiss(): Promise<void>;
-  addListener(event: "mediaAction", handler: (data: { action: string }) => void): any;
+  minimizeApp(): Promise<void>;
+  addListener(event: "mediaAction", handler: (data: { action: string; position?: number }) => void): any;
 }>("MediaNotification");
 
 export default function App() {
@@ -67,6 +125,7 @@ export default function App() {
   const [activeVideoIdOverride, setActiveVideoIdOverride] = useState<string | null>(null);
   const [isMiniPlayer, setIsMiniPlayer] = useState<boolean>(false);
   const [isExtendedPlayer, setIsExtendedPlayer] = useState<boolean>(false);
+  const [shareTrack, setShareTrack] = useState<Track | null>(null);
 
   // Co-Listening Room States
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
@@ -76,14 +135,60 @@ export default function App() {
   const [lastRemoteSync, setLastRemoteSync] = useState<{ track: Track | null; isPlaying: boolean; progressSeconds: number; timestamp: number } | null>(null);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [isOfflineMode, setIsOfflineMode] = useState<boolean>(false);
+  const [explicitLogout, setExplicitLogout] = useState<boolean>(false);
 
-  // Support complaint box states
+  // Support complaint box & two-way ticket communication states
   const [showSupportModal, setShowSupportModal] = useState<boolean>(false);
+  const [supportModalTab, setSupportModalTab] = useState<"new" | "list">("new");
   const [supportTitle, setSupportTitle] = useState<string>("");
   const [supportDesc, setSupportDesc] = useState<string>("");
   const [isSubmittingSupport, setIsSubmittingSupport] = useState<boolean>(false);
   const [supportError, setSupportError] = useState<string>("");
   const [supportSuccess, setSupportSuccess] = useState<boolean>(false);
+  const [myTickets, setMyTickets] = useState<SupportTicket[]>([]);
+  const [loadingTickets, setLoadingTickets] = useState<boolean>(false);
+
+  const fetchMyTickets = useCallback(async () => {
+    setLoadingTickets(true);
+    try {
+      const headers: Record<string, string> = {};
+      const token = localStorage.getItem("aero-session-token");
+      if (token) {
+        headers["Authorization"] = `Bearer ${token}`;
+      }
+
+      let ids: string[] = [];
+      try {
+        ids = JSON.parse(localStorage.getItem("aero-my-ticket-ids") || "[]");
+      } catch {}
+
+      const params = new URLSearchParams();
+      if (currentUser?.username) {
+        params.set("username", currentUser.username);
+      }
+      if (ids.length > 0) {
+        params.set("ids", ids.join(","));
+      }
+
+      const query = params.toString() ? `?${params.toString()}` : "";
+      const res = await aeroFetch(`/api/support/my-tickets${query}`, { headers });
+      const data = await res.json();
+      if (res.ok && data.success && Array.isArray(data.tickets)) {
+        setMyTickets(data.tickets);
+      }
+    } catch (err) {
+      console.warn("Failed to fetch support tickets:", err);
+    } finally {
+      setLoadingTickets(false);
+    }
+  }, [currentUser?.username]);
+
+  // Fetch tickets whenever the support modal is opened or user logs in
+  useEffect(() => {
+    if (showSupportModal) {
+      fetchMyTickets();
+    }
+  }, [showSupportModal, fetchMyTickets]);
 
   const handleSubmitSupport = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
@@ -103,7 +208,7 @@ export default function App() {
         headers["Authorization"] = `Bearer ${token}`;
       }
 
-      const res = await fetch(`${getApiBaseUrl() || ""}/api/support/ticket`, {
+      const res = await aeroFetch("/api/support/ticket", {
         method: "POST",
         headers,
         body: JSON.stringify({
@@ -115,12 +220,23 @@ export default function App() {
       const data = await res.json();
       if (res.ok && data.success) {
         setSupportSuccess(true);
+        if (data.ticketId) {
+          try {
+            const existing = JSON.parse(localStorage.getItem("aero-my-ticket-ids") || "[]");
+            if (!existing.includes(data.ticketId)) {
+              existing.unshift(data.ticketId);
+              localStorage.setItem("aero-my-ticket-ids", JSON.stringify(existing));
+            }
+          } catch {}
+        }
         setSupportTitle("");
         setSupportDesc("");
+        // Refresh ticket list and navigate to view tickets after brief success prompt
+        fetchMyTickets();
         setTimeout(() => {
-          setShowSupportModal(false);
           setSupportSuccess(false);
-        }, 2000);
+          setSupportModalTab("list");
+        }, 1200);
       } else {
         setSupportError(data.error || "Submission failed.");
       }
@@ -129,17 +245,159 @@ export default function App() {
     } finally {
       setIsSubmittingSupport(false);
     }
-  }, [supportTitle, supportDesc]);
+  }, [supportTitle, supportDesc, fetchMyTickets]);
 
   const offlineGuestUser = useMemo(() => ({
     username: "Offline Guest",
     avatar: "📴",
     bio: "Listening in offline-resilient mode.",
     tier: "Standard",
+    playlistsPublic: false,
+    likedSongsPublic: false,
     playlists: [],
     likedTracks: []
   }), []);
   const [selectedProfileUsername, setSelectedProfileUsername] = useState<string | null>(null);
+
+  // Hardware back button navigation history & exit confirmation
+  const [showExitToast, setShowExitToast] = useState<boolean>(false);
+  const tabHistoryRef = useRef<string[]>(["home"]);
+  const isBackNavigatingRef = useRef<boolean>(false);
+  const lastBackPressRef = useRef<number>(0);
+
+  // Track tab navigation history
+  useEffect(() => {
+    if (isBackNavigatingRef.current) {
+      isBackNavigatingRef.current = false;
+      return;
+    }
+    const history = tabHistoryRef.current;
+    if (history[history.length - 1] !== activeTab) {
+      history.push(activeTab);
+      if (history.length > 30) history.shift();
+    }
+  }, [activeTab]);
+
+  const backButtonHandlerRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    backButtonHandlerRef.current = () => {
+      // 1. Support complaint modal
+      if (showSupportModal) {
+        setShowSupportModal(false);
+        return;
+      }
+
+      // 2. MV / Video Fullscreen View
+      if (showVideo) {
+        setShowVideo(false);
+        return;
+      }
+
+      // 3. Extended Player modal
+      if (isExtendedPlayer) {
+        setIsExtendedPlayer(false);
+        return;
+      }
+
+      // 4. Mini Player
+      if (isMiniPlayer) {
+        setIsMiniPlayer(false);
+        return;
+      }
+
+      // 5. Deep-dive sub-views
+      if (selectedProfileUsername) {
+        setSelectedProfileUsername(null);
+        return;
+      }
+      if (selectedAlbum) {
+        setSelectedAlbum(null);
+        if (activeTab === "album") {
+          if (tabHistoryRef.current.length > 1) {
+            tabHistoryRef.current.pop();
+            const prev = tabHistoryRef.current[tabHistoryRef.current.length - 1];
+            isBackNavigatingRef.current = true;
+            setActiveTab(prev);
+          } else {
+            isBackNavigatingRef.current = true;
+            setActiveTab("home");
+          }
+        }
+        return;
+      }
+      if (selectedArtistName) {
+        setSelectedArtistName(null);
+        if (activeTab === "artist") {
+          if (tabHistoryRef.current.length > 1) {
+            tabHistoryRef.current.pop();
+            const prev = tabHistoryRef.current[tabHistoryRef.current.length - 1];
+            isBackNavigatingRef.current = true;
+            setActiveTab(prev);
+          } else {
+            isBackNavigatingRef.current = true;
+            setActiveTab("home");
+          }
+        }
+        return;
+      }
+      if (selectedPlaylist) {
+        setSelectedPlaylist(null);
+        return;
+      }
+
+      // 6. Navigation tabs history
+      if (tabHistoryRef.current.length > 1) {
+        tabHistoryRef.current.pop(); // pop current tab
+        const prevTab = tabHistoryRef.current[tabHistoryRef.current.length - 1];
+        isBackNavigatingRef.current = true;
+        setActiveTab(prevTab);
+        return;
+      } else if (activeTab !== "home") {
+        isBackNavigatingRef.current = true;
+        setActiveTab("home");
+        return;
+      }
+
+      // 7. At root (Home): double tap back within 2 seconds to exit or minimize
+      const now = Date.now();
+      if (now - lastBackPressRef.current < 2000) {
+        if (isPlaying || currentTrack) {
+          // If music is playing or active, minimize to background like Spotify/Apple Music
+          // so background audio playback and notifications continue uninterrupted
+          if (Capacitor.isNativePlatform()) {
+            MediaNotification.minimizeApp().catch(() => CapApp.exitApp());
+          } else {
+            CapApp.exitApp();
+          }
+        } else {
+          CapApp.exitApp();
+        }
+      } else {
+        lastBackPressRef.current = now;
+        setShowExitToast(true);
+        setTimeout(() => setShowExitToast(false), 2000);
+      }
+    };
+  });
+
+  // Register Android hardware back button listener once
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+
+    let backSub: any = null;
+    CapApp.addListener("backButton", () => {
+      backButtonHandlerRef.current?.();
+    }).then((sub) => {
+      backSub = sub;
+    }).catch((err) => {
+      console.warn("Failed to register backButton listener:", err);
+    });
+
+    return () => {
+      try { backSub?.remove?.(); } catch (_) {}
+    };
+  }, []);
   
   const [theme, setTheme] = useState<string>(() => {
     if (typeof window !== "undefined") {
@@ -161,6 +419,24 @@ export default function App() {
   }, [theme]);
 
   const handleLogout = useCallback(() => {
+    // Flush latest account stats before logout if available
+    if (currentUser) {
+      const key = `aero-listening-stats_${currentUser.username}`;
+      const statsJson = localStorage.getItem(key);
+      const token = localStorage.getItem("aero-session-token");
+      if (statsJson && token) {
+        try {
+          aeroFetch("/api/auth/sync-listening-stats", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`
+            },
+            body: JSON.stringify({ listeningStats: JSON.parse(statsJson) })
+          }).catch(() => {});
+        } catch (e) {}
+      }
+    }
     setCurrentUser(null);
     setPlaylists([]);
     setLikedTracks([]);
@@ -169,9 +445,12 @@ export default function App() {
     localStorage.removeItem("aero-listening-avatar");
     localStorage.removeItem("aero-cached-profile");
     setIsOfflineMode(false);
-  }, []);
+    setExplicitLogout(true);
+  }, [currentUser]);
 
   const handleLoginSuccess = useCallback((user: UserProfile) => {
+    setIsOfflineMode(false);
+    setExplicitLogout(false);
     setCurrentUser(user);
     localStorage.setItem("aero-listening-username", user.username);
     localStorage.setItem("aero-listening-avatar", user.avatar || "🎵");
@@ -216,8 +495,31 @@ export default function App() {
     setLikedTracks(mergedLiked);
     localStorage.setItem("premium-liked-tracks", JSON.stringify(mergedLiked));
 
+    // Merge listening stats: server stats + local account stats + legacy stats
+    const userStatsKey = `aero-listening-stats_${user.username}`;
+    let localUserStats: ListeningStats | null = null;
+    try {
+      const stored = localStorage.getItem(userStatsKey);
+      if (stored) localUserStats = JSON.parse(stored);
+    } catch (e) {}
+
+    let legacyStats: ListeningStats | null = null;
+    try {
+      const legacyRaw = localStorage.getItem("aero-listening-stats");
+      if (legacyRaw) {
+        legacyStats = JSON.parse(legacyRaw);
+        localStorage.removeItem("aero-listening-stats");
+      }
+    } catch (e) {}
+
+    let mergedStats = mergeListeningStats(user.listeningStats, localUserStats);
+    if (legacyStats) {
+      mergedStats = mergeListeningStats(mergedStats, legacyStats);
+    }
+    localStorage.setItem(userStatsKey, JSON.stringify(mergedStats));
+
     // Cache merged profile
-    const mergedProfile = { ...user, playlists: mergedPlaylists, likedTracks: mergedLiked };
+    const mergedProfile = { ...user, playlists: mergedPlaylists, likedTracks: mergedLiked, listeningStats: mergedStats };
     localStorage.setItem("aero-cached-profile", JSON.stringify(mergedProfile));
 
     // Sync back to server
@@ -231,7 +533,8 @@ export default function App() {
         },
         body: JSON.stringify({
           playlists: mergedPlaylists,
-          likedTracks: mergedLiked
+          likedTracks: mergedLiked,
+          listeningStats: mergedStats
         })
       }).catch(err => console.warn("Failed to sync merged library on login success:", err));
     }
@@ -248,6 +551,21 @@ export default function App() {
 
   const [bulkDownloadProgress, setBulkDownloadProgress] = useState<{ active: boolean; current: number; total: number; playlistName: string } | null>(null);
   const cancelDownloadRef = useRef<boolean>(false);
+
+  // Single track download progress & cancellation state
+  const [downloadProgress, setDownloadProgress] = useState<{
+    trackId: string;
+    title: string;
+    artist: string;
+    thumbnail?: string;
+    percent: number;
+    statusText: string;
+    isComplete?: boolean;
+    isError?: boolean;
+  } | null>(null);
+  const downloadAbortControllerRef = useRef<AbortController | null>(null);
+  const downloadTickerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
   // Draggable download blob state
   const [blobPos, setBlobPos] = useState<{ x: number; y: number } | null>(null);
   const blobDragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
@@ -258,6 +576,9 @@ export default function App() {
   const [privateSession, setPrivateSession] = useState<boolean>(() => {
     return typeof window !== "undefined" && localStorage.getItem("aero-private-session") === "true";
   });
+
+  const [activeAnnouncement, setActiveAnnouncement] = useState<SystemAnnouncement | null>(null);
+  const [isAnnouncementDismissed, setIsAnnouncementDismissed] = useState<boolean>(false);
 
   const socketRef = useRef<WebSocket | null>(null);
   const isRemoteUpdateRef = useRef<boolean>(false);
@@ -400,6 +721,15 @@ export default function App() {
             });
             break;
           }
+          case "system_announcement": {
+            setActiveAnnouncement(data.announcement);
+            setIsAnnouncementDismissed(false);
+            break;
+          }
+          case "system_announcement_cleared": {
+            setActiveAnnouncement(null);
+            break;
+          }
         }
       } catch (err) {
         console.error("Error decoding WS message:", err);
@@ -486,6 +816,76 @@ export default function App() {
     return () => {
       if (socketRef.current) {
         socketRef.current.close();
+      }
+    };
+  }, []);
+
+  // Background listener for real-time system announcements
+  useEffect(() => {
+    // 1. Initial REST fetch for active announcement
+    aeroFetch("/api/announcements/active")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && data.announcement) {
+          setActiveAnnouncement(data.announcement);
+        }
+      })
+      .catch((err) => console.warn("Failed to query active announcements:", err));
+
+    // 2. Background WebSocket connection for push broadcasts
+    let bgWs: WebSocket | null = null;
+    let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
+    let isDisposed = false;
+
+    const connectBgWs = () => {
+      if (isDisposed) return;
+      const url = getWebSocketUrl();
+      if (!url || url === "ws://" || url === "wss://") return;
+
+      try {
+        bgWs = new WebSocket(url);
+
+        bgWs.onopen = () => {
+          bgWs?.send(JSON.stringify({ type: "client_subscribe" }));
+        };
+
+        bgWs.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            if (data.type === "system_announcement") {
+              setActiveAnnouncement(data.announcement);
+              setIsAnnouncementDismissed(false);
+            } else if (data.type === "system_announcement_cleared") {
+              setActiveAnnouncement(null);
+            }
+          } catch (e) {
+            console.error("Error decoding background WS notification:", e);
+          }
+        };
+
+        bgWs.onclose = () => {
+          if (!isDisposed) {
+            reconnectTimeout = setTimeout(connectBgWs, 5000);
+          }
+        };
+
+        bgWs.onerror = () => {
+          try { bgWs?.close(); } catch (e) {}
+        };
+      } catch (err) {
+        if (!isDisposed) {
+          reconnectTimeout = setTimeout(connectBgWs, 6000);
+        }
+      }
+    };
+
+    connectBgWs();
+
+    return () => {
+      isDisposed = true;
+      if (reconnectTimeout) clearTimeout(reconnectTimeout);
+      if (bgWs) {
+        try { bgWs.close(); } catch (e) {}
       }
     };
   }, []);
@@ -587,70 +987,147 @@ export default function App() {
     }
   };
 
-  // Handle song downloads and client-side offline listing
-  // Handle song downloads and client-side offline listing
+  const handleCancelDownload = useCallback(() => {
+    if (downloadAbortControllerRef.current) {
+      downloadAbortControllerRef.current.abort();
+      downloadAbortControllerRef.current = null;
+    }
+    if (downloadTickerRef.current) {
+      clearInterval(downloadTickerRef.current);
+      downloadTickerRef.current = null;
+    }
+    setDownloadProgress(null);
+  }, []);
+
+  // Handle song downloads with live progress indication and client-side offline listing
   const handleDownloadTrack = async (track: Track) => {
-    // Check if already downloaded
+    // 1. Check if already downloading
+    if (downloadProgress && !downloadProgress.isComplete && !downloadProgress.isError) {
+      if (downloadProgress.trackId === track.id) {
+        return; // Already downloading this track
+      }
+      alert(`"${downloadProgress.title}" is currently downloading (${downloadProgress.percent}%). Please wait for it to complete.`);
+      return;
+    }
+
+    // 2. Check if already in offline library
     if (downloadedTracks.some((t) => t.id === track.id)) {
       alert(`"${track.title}" is already stored in your offline downloads list!`);
       return;
     }
 
-    // Call resolve on the server to record the download metadata and check embeddability
-    let resolvedId = track.id;
-    if (track.id.startsWith("itunes-")) {
-      try {
-        const res = await aeroFetch(`/api/resolve?title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}`);
-        const data = await res.json();
-        if (data.success && data.videoId) {
-          resolvedId = data.videoId;
-        } else if (data.error) {
-          alert(`Could not download: ${data.error}`);
-          return;
-        }
-      } catch (err) {
-        console.error("Error resolving track for download:", err);
-      }
-    } else {
-      // If it's already a YouTube ID, we can trigger a resolve to save it in server metadata
-      try {
-        await aeroFetch(`/api/resolve?title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}`);
-      } catch (err) {
-        console.error("Error recording download metadata:", err);
-      }
-    }
+    const abortController = new AbortController();
+    downloadAbortControllerRef.current = abortController;
+
+    // Initialize progress at 5%
+    setDownloadProgress({
+      trackId: track.id,
+      title: track.title,
+      artist: track.artist,
+      thumbnail: track.thumbnail,
+      percent: 5,
+      statusText: "Preparing download...",
+    });
 
     try {
+      // 3. Resolve audio stream ID if needed
+      let resolvedId = track.id;
+      setDownloadProgress(prev => prev ? { ...prev, percent: 15, statusText: "Resolving stream..." } : null);
+
+      if (track.id.startsWith("itunes-") || track.id.startsWith("saavn-") || track.id.startsWith("deezer-")) {
+        try {
+          const videoId = await resolveBestYouTubeTrack(track.title, track.artist, track.duration);
+          if (videoId) {
+            resolvedId = videoId;
+          } else {
+            throw new Error("Could not resolve stream ID");
+          }
+        } catch (err: any) {
+          if (abortController.signal.aborted) return;
+          console.error("Error resolving track for download:", err);
+          throw err;
+        }
+      } else {
+        try {
+          await resolveBestYouTubeTrack(track.title, track.artist, track.duration);
+        } catch (err) {
+          // Metadata recording fallback
+        }
+      }
+
+      if (abortController.signal.aborted) return;
+
+      // 4. Server Caching & Conversion
+      setDownloadProgress(prev => prev ? { ...prev, percent: 25, statusText: "Extracting high-quality audio..." } : null);
+
+      // Smooth simulated ticker advancing 25% -> 48% while server processes
+      let curSim = 25;
+      const ticker = setInterval(() => {
+        if (curSim < 48) {
+          curSim += curSim < 38 ? 3 : 1;
+          setDownloadProgress(prev => prev && !prev.isComplete && !prev.isError ? {
+            ...prev,
+            percent: curSim,
+            statusText: curSim < 38 ? "Extracting audio stream..." : "Converting to MP3..."
+          } : null);
+        }
+      }, 350);
+      downloadTickerRef.current = ticker;
+
       const response = await aeroFetch("/api/download", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ track: { ...track, id: resolvedId } })
+        body: JSON.stringify({ track: { ...track, id: resolvedId } }),
+        signal: abortController.signal
       });
-      const data = await response.json();
 
+      clearInterval(ticker);
+      downloadTickerRef.current = null;
+
+      if (abortController.signal.aborted) return;
+
+      const data = await response.json();
       if (!data.success) {
-        alert(data.error || "The offline cache could not be created for this track.");
-        return;
+        throw new Error(data.error || "The offline cache could not be created for this track.");
       }
 
       // ─── Android/Native Local Storage Sync ───
-      // After server caches it, we pull the bytes to the phone for TRUE offline mode
+      // Stream bytes from server into device filesystem with byte-level progress
       if (Capacitor.isNativePlatform() && data.offlineFile) {
         const serverUrl = data.offlineFile.startsWith("http")
           ? data.offlineFile
           : `${getApiBaseUrl() || ""}${data.offlineFile}`;
 
-        console.log(`[App] Syncing track ${resolvedId} to phone storage from ${serverUrl}`);
-        try {
-          await saveTrackOffline(resolvedId, serverUrl);
-        } catch (syncErr: any) {
-          if (syncErr.message === "STORAGE_FULL") {
-            alert("Storage Full! Please delete some songs from your device to continue downloading.");
-            return;
-          }
-          throw syncErr;
-        }
+        setDownloadProgress(prev => prev ? { ...prev, percent: 50, statusText: "Syncing to device storage..." } : null);
+
+        await saveTrackOffline(
+          resolvedId,
+          serverUrl,
+          (fraction, received, total) => {
+            const syncPercent = Math.min(95, Math.round(50 + fraction * 45));
+            const mbReceived = (received / (1024 * 1024)).toFixed(1);
+            const mbTotal = total > 0 ? (total / (1024 * 1024)).toFixed(1) : "";
+            const sizeStr = mbTotal ? `${mbReceived} / ${mbTotal} MB` : `${mbReceived} MB`;
+
+            setDownloadProgress(prev => prev && !prev.isComplete && !prev.isError ? {
+              ...prev,
+              percent: syncPercent,
+              statusText: `Saving to device: ${sizeStr} (${syncPercent}%)`
+            } : null);
+          },
+          abortController.signal
+        );
       }
+
+      if (abortController.signal.aborted) return;
+
+      // 5. Finalize Success (100%)
+      setDownloadProgress(prev => prev ? {
+        ...prev,
+        percent: 100,
+        statusText: "Saved to offline library!",
+        isComplete: true,
+      } : null);
 
       const trackToDownload = {
         ...track,
@@ -669,9 +1146,34 @@ export default function App() {
       if (selectedPlaylist && selectedPlaylist.id === "downloaded-songs") {
         setTracksContext(updated);
       }
-    } catch (err) {
+
+      // Auto-dismiss completed card after 2 seconds
+      setTimeout(() => {
+        setDownloadProgress(prev => (prev?.isComplete ? null : prev));
+      }, 2000);
+    } catch (err: any) {
+      if (downloadTickerRef.current) {
+        clearInterval(downloadTickerRef.current);
+        downloadTickerRef.current = null;
+      }
+      if (abortController.signal.aborted || err?.message === "ABORTED" || err?.name === "AbortError") {
+        setDownloadProgress(null);
+        return;
+      }
       console.error("Error downloading track for offline playback:", err);
-      alert("The offline cache could not be created for this track right now.");
+      setDownloadProgress(prev => prev ? {
+        ...prev,
+        isError: true,
+        percent: 0,
+        statusText: err?.message === "STORAGE_FULL"
+          ? "Storage full! Delete some songs first."
+          : (err?.message || "Download failed")
+      } : null);
+
+      // Auto-dismiss error card after 3.5 seconds
+      setTimeout(() => {
+        setDownloadProgress(null);
+      }, 3500);
     }
   };
 
@@ -737,9 +1239,8 @@ export default function App() {
       let resolvedId = track.id;
       if (track.id.startsWith("itunes-") || track.id.startsWith("saavn-") || track.id.startsWith("deezer-")) {
         try {
-          const res = await fetch(`${getApiBaseUrl() || ""}/api/resolve?title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}`);
-          const data = await res.json();
-          if (data.success && data.videoId) resolvedId = data.videoId;
+          const videoId = await resolveBestYouTubeTrack(track.title, track.artist, track.duration);
+          if (videoId) resolvedId = videoId;
         } catch (err) {
           console.error(`Bulk download resolve error for "${track.title}":`, err);
         }
@@ -752,6 +1253,17 @@ export default function App() {
           body: JSON.stringify({ track: { ...track, id: resolvedId } })
         });
         const data = await response.json();
+
+        if (data.success && Capacitor.isNativePlatform() && data.offlineFile) {
+          const serverUrl = data.offlineFile.startsWith("http")
+            ? data.offlineFile
+            : `${getApiBaseUrl() || ""}${data.offlineFile}`;
+          try {
+            await saveTrackOffline(resolvedId, serverUrl);
+          } catch (syncErr) {
+            console.warn(`[BulkDownload] Failed to sync ${resolvedId} to phone storage:`, syncErr);
+          }
+        }
 
         const trackToDownload = {
           ...track,
@@ -842,12 +1354,24 @@ export default function App() {
       try {
         const response = await aeroFetch("/api/catalog");
         const data = await response.json();
-        if (data.success && active) {
-          setCatalog(data.tracks || []);
-          setTracksContext(data.tracks || []);
+        if (data.success && data.tracks && data.tracks.length > 0 && active) {
+          setCatalog(data.tracks);
+          setTracksContext(data.tracks);
+          return;
         }
       } catch (e) {
-        console.error("Failed to load catalog:", e);
+        console.warn("Failed to load catalog from server, falling back to YouTube Music charts:", e);
+      }
+
+      // Direct client-side YouTube Music charts fallback
+      try {
+        const ytTracks = await ytMusicGetCharts("IN", 50);
+        if (ytTracks && ytTracks.length > 0 && active) {
+          setCatalog(ytTracks);
+          setTracksContext(ytTracks);
+        }
+      } catch (err) {
+        console.error("Failed to load fallback catalog from YouTube Music:", err);
       }
     };
 
@@ -855,11 +1379,22 @@ export default function App() {
       try {
         const response = await aeroFetch("/api/new-releases");
         const data = await response.json();
-        if (data.success && active) {
-          setNewReleases(data.tracks || []);
+        if (data.success && data.tracks && data.tracks.length > 0 && active) {
+          setNewReleases(data.tracks);
+          return;
         }
       } catch (e) {
-        console.error("Failed to load new releases:", e);
+        console.warn("Failed to load new releases from server, falling back to YouTube Music:", e);
+      }
+
+      // Direct client-side YouTube Music new releases fallback
+      try {
+        const ytTracks = await ytMusicGetNewReleases(30);
+        if (ytTracks && ytTracks.length > 0 && active) {
+          setNewReleases(ytTracks);
+        }
+      } catch (err) {
+        console.error("Failed to load fallback new releases from YouTube Music:", err);
       }
     };
 
@@ -906,9 +1441,37 @@ export default function App() {
   // Restore authenticated session on mount
   useEffect(() => {
     const restoreSession = async () => {
+      const isMobileNative = typeof window !== "undefined" && (
+        !!(window as any).Capacitor ||
+        window.location.protocol === "file:" ||
+        /Android/i.test(navigator.userAgent)
+      );
+      if (isMobileNative) {
+        // Trigger LAN auto-discovery in the background to automatically reconnect if PC IP changed
+        autoDiscoverLanServer().catch(() => {});
+      }
+
       const token = localStorage.getItem("aero-session-token");
       if (!token) {
         setIsRestoringSession(false);
+        // On native mobile builds, if user hasn't explicitly logged in, auto-enter Guest/offline mode
+        // so the app launches instantly without being blocked by an endpoint configuration prompt!
+        if (isMobileNative) {
+          const cached = localStorage.getItem("aero-cached-profile");
+          if (cached) {
+            try {
+              const parsed = JSON.parse(cached);
+              setCurrentUser(parsed);
+              if (parsed.playlists) setPlaylists(parsed.playlists);
+              if (parsed.likedTracks) setLikedTracks(parsed.likedTracks);
+            } catch (e) {
+              setCurrentUser(offlineGuestUser);
+            }
+          } else {
+            setCurrentUser(offlineGuestUser);
+          }
+          setIsOfflineMode(true);
+        }
         return;
       }
 
@@ -921,6 +1484,12 @@ export default function App() {
           setCurrentUser(parsed);
           if (parsed.playlists) setPlaylists(parsed.playlists);
           if (parsed.likedTracks) setLikedTracks(parsed.likedTracks);
+          if (parsed.listeningStats && parsed.username) {
+            const key = `aero-listening-stats_${parsed.username}`;
+            if (!localStorage.getItem(key)) {
+              localStorage.setItem(key, JSON.stringify(parsed.listeningStats));
+            }
+          }
           hasCachedSession = true;
         } catch (e) {
           console.warn("Corrupted cached profile on startup:", e);
@@ -941,7 +1510,6 @@ export default function App() {
           setCurrentUser(data.user);
           localStorage.setItem("aero-listening-username", data.user.username);
           localStorage.setItem("aero-listening-avatar", data.user.avatar);
-          localStorage.setItem("aero-cached-profile", JSON.stringify(data.user));
           if (data.user.playlists) {
             setPlaylists(data.user.playlists);
             localStorage.setItem("premium-custom-playlists", JSON.stringify(data.user.playlists));
@@ -949,6 +1517,44 @@ export default function App() {
           if (data.user.likedTracks) {
             setLikedTracks(data.user.likedTracks);
             localStorage.setItem("premium-liked-tracks", JSON.stringify(data.user.likedTracks));
+          }
+
+          // Sync & merge listening stats on session restoration
+          const userStatsKey = `aero-listening-stats_${data.user.username}`;
+          let localUserStats: ListeningStats | null = null;
+          try {
+            const stored = localStorage.getItem(userStatsKey);
+            if (stored) localUserStats = JSON.parse(stored);
+          } catch (e) {}
+
+          let legacyStats: ListeningStats | null = null;
+          try {
+            const legacyRaw = localStorage.getItem("aero-listening-stats");
+            if (legacyRaw) {
+              legacyStats = JSON.parse(legacyRaw);
+              localStorage.removeItem("aero-listening-stats");
+            }
+          } catch (e) {}
+
+          let mergedStats = mergeListeningStats(data.user.listeningStats, localUserStats);
+          if (legacyStats) {
+            mergedStats = mergeListeningStats(mergedStats, legacyStats);
+          }
+          localStorage.setItem(userStatsKey, JSON.stringify(mergedStats));
+
+          const mergedProfile = { ...data.user, listeningStats: mergedStats };
+          localStorage.setItem("aero-cached-profile", JSON.stringify(mergedProfile));
+
+          // If local stats had progress not yet recorded on server, push to server
+          if (localUserStats || legacyStats) {
+            aeroFetch("/api/auth/sync-listening-stats", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`
+              },
+              body: JSON.stringify({ listeningStats: mergedStats })
+            }).catch(err => console.warn("Failed to sync listening stats on session restore:", err));
           }
         } else {
           // Only remove session token if explicitly unauthorized or forbidden by server
@@ -978,6 +1584,16 @@ export default function App() {
             } catch {
               // Ignore
             }
+          } else {
+            const isMobileNative = typeof window !== "undefined" && (
+              !!(window as any).Capacitor ||
+              window.location.protocol === "file:" ||
+              /Android/i.test(navigator.userAgent)
+            );
+            if (isMobileNative) {
+              setCurrentUser(offlineGuestUser);
+              setIsOfflineMode(true);
+            }
           }
         }
       } finally {
@@ -995,26 +1611,46 @@ export default function App() {
 
 
 
+  const statsSyncCounterRef = useRef<number>(0);
+
   // Track real-time listening duration stats
   useEffect(() => {
     if (!isPlaying || !currentTrack) return;
     const interval = setInterval(() => {
       try {
-        const statsJson = localStorage.getItem("aero-listening-stats");
-        let stats = statsJson ? JSON.parse(statsJson) : {
+        const statsKey = currentUser?.username ? `aero-listening-stats_${currentUser.username}` : "aero-listening-stats_guest";
+        const statsJson = localStorage.getItem(statsKey) || (!currentUser ? localStorage.getItem("aero-listening-stats") : null);
+        let stats: ListeningStats = statsJson ? JSON.parse(statsJson) : {
           totalDuration: 0,
           songPlays: {},
           artistPlays: {},
           genrePlays: {}
         };
         stats.totalDuration = (stats.totalDuration || 0) + 2; // update every 2 seconds
-        localStorage.setItem("aero-listening-stats", JSON.stringify(stats));
+        localStorage.setItem(statsKey, JSON.stringify(stats));
+
+        // Periodically sync stats to server every 20 seconds when user is logged in
+        statsSyncCounterRef.current += 2;
+        if (statsSyncCounterRef.current >= 20 && currentUser && !isOfflineMode) {
+          statsSyncCounterRef.current = 0;
+          const token = localStorage.getItem("aero-session-token");
+          if (token) {
+            aeroFetch("/api/auth/sync-listening-stats", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`
+              },
+              body: JSON.stringify({ listeningStats: stats })
+            }).catch(() => {});
+          }
+        }
       } catch (e) {
         console.error("Failed to update duration stats:", e);
       }
     }, 2000);
     return () => clearInterval(interval);
-  }, [isPlaying, currentTrack]);
+  }, [isPlaying, currentTrack, currentUser, isOfflineMode]);
 
   // Reset video override when track changes
   useEffect(() => {
@@ -1042,6 +1678,8 @@ export default function App() {
     // Record listening pattern history and play statistics
     if (track) {
       try {
+        recordListeningHistory(track, currentUser?.username);
+
         // 1. Sliding window of last 20 played genres (for search personalization)
         if (track.genre) {
           const historyJson = localStorage.getItem("aero-playback-genre-history");
@@ -1054,8 +1692,9 @@ export default function App() {
         }
 
         // 2. Cumulative listening stats (for AeroWrapped)
-        const statsJson = localStorage.getItem("aero-listening-stats");
-        let stats = statsJson ? JSON.parse(statsJson) : {
+        const statsKey = currentUser?.username ? `aero-listening-stats_${currentUser.username}` : "aero-listening-stats_guest";
+        const statsJson = localStorage.getItem(statsKey) || (!currentUser ? localStorage.getItem("aero-listening-stats") : null);
+        let stats: ListeningStats = statsJson ? JSON.parse(statsJson) : {
           totalDuration: 0,
           songPlays: {},
           artistPlays: {},
@@ -1078,7 +1717,7 @@ export default function App() {
             count: 0
           };
         }
-        stats.songPlays[sId].count += 1;
+        stats.songPlays[sId].count = (stats.songPlays[sId].count || 0) + 1;
 
         const artist = track.artist || "Unknown Artist";
         stats.artistPlays[artist] = (stats.artistPlays[artist] || 0) + 1;
@@ -1088,7 +1727,22 @@ export default function App() {
           stats.genrePlays[genre] = (stats.genrePlays[genre] || 0) + 1;
         }
 
-        localStorage.setItem("aero-listening-stats", JSON.stringify(stats));
+        localStorage.setItem(statsKey, JSON.stringify(stats));
+
+        // Sync to cloud account immediately upon starting a track
+        if (currentUser && !isOfflineMode) {
+          const token = localStorage.getItem("aero-session-token");
+          if (token) {
+            aeroFetch("/api/auth/sync-listening-stats", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`
+              },
+              body: JSON.stringify({ listeningStats: stats })
+            }).catch(() => {});
+          }
+        }
       } catch (e) {
         console.error("Failed to record play stats:", e);
       }
@@ -1105,21 +1759,36 @@ export default function App() {
       track.id.startsWith("deezer-")
     ) {
       try {
-        const cacheKey = `resolved-yt-${track.id}`;
+        const cacheKey = `resolved-yt-v7-${track.id}`;
         const cachedId = localStorage.getItem(cacheKey);
         if (cachedId) {
           resolvedTrack.id = cachedId;
         } else {
-          const res = await aeroFetch(`/api/resolve?title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(track.artist)}`);
-          const data = await res.json();
-          if (data.success && data.videoId) {
-            resolvedTrack.id = data.videoId;
-            localStorage.setItem(cacheKey, data.videoId);
+          const videoId = await resolveBestYouTubeTrack(track.title, track.artist, track.duration);
+          if (videoId) {
+            resolvedTrack.id = videoId;
+            localStorage.setItem(cacheKey, videoId);
           }
         }
       } catch (err) {
         console.error("Error resolving track stream:", err);
       }
+    }
+
+    // Safety guard: if resolution failed to find a valid YouTube ID, do not pass invalid IDs to the player
+    const isStillUnresolved =
+      resolvedTrack.id.startsWith("itunes-") ||
+      resolvedTrack.id.startsWith("spotify-") ||
+      resolvedTrack.id.startsWith("dyn-") ||
+      resolvedTrack.id.startsWith("pending-") ||
+      resolvedTrack.id.startsWith("saavn-") ||
+      resolvedTrack.id.startsWith("deezer-");
+
+    if (isStillUnresolved) {
+      console.warn(`[App] Could not resolve playable stream for: "${track.title}" by "${track.artist}"`);
+      setIsPlaying(false);
+      alert(`Unable to stream "${track.title}" right now. Please try another track.`);
+      return;
     }
 
     const offlineMatch = downloadedTracks.find((t) => t.id === resolvedTrack.id || (t.title === resolvedTrack.title && t.artist === resolvedTrack.artist && t.album === resolvedTrack.album));
@@ -1258,13 +1927,64 @@ export default function App() {
         console.warn("Failed to set MediaSession position state on seek:", err);
       }
     }
+
+    // Windows Taskbar & Discord RPC sync on seek
+    if (typeof window !== "undefined" && window.electronAPI?.updateThumbarState && currentTrack) {
+      const discordEnabled = localStorage.getItem("aero_discord_rpc_enabled") !== "false";
+      const customDiscordId = localStorage.getItem("aero_discord_client_id") || "";
+      window.electronAPI.updateThumbarState({
+        isPlaying,
+        hasTrack: true,
+        title: currentTrack.title,
+        artist: currentTrack.artist,
+        album: currentTrack.album || "AeroMusic Premium",
+        thumbnail: currentTrack.thumbnail || "",
+        progress: seconds,
+        duration: duration || 0,
+        enabled: discordEnabled,
+        clientId: customDiscordId || undefined
+      });
+    }
   };
 
-  // Update HTML5 Media Session in sync for desktop / PWA fallback
+  // Update Native Media Notification (Android) & HTML5 Media Session in sync
   useEffect(() => {
     if (!currentTrack) {
       MediaNotification.dismiss().catch(() => {});
+      if (typeof window !== "undefined" && window.electronAPI?.updateThumbarState) {
+        window.electronAPI.updateThumbarState({ isPlaying: false, hasTrack: false });
+      }
       return;
+    }
+
+    if (Capacitor.isNativePlatform()) {
+      MediaNotification.update({
+        title: currentTrack.title || "AeroMusic",
+        artist: currentTrack.artist || "",
+        album: currentTrack.album || "AeroMusic Premium",
+        artwork: currentTrack.thumbnail || "",
+        isPlaying: isPlaying,
+        duration: duration || 0,
+        position: progressRef.current || 0,
+      }).catch((e: any) => console.warn("Native MediaNotification update failed:", e));
+    }
+
+    // Windows Taskbar Thumbnail Toolbar Controls & Discord Rich Presence (Electron)
+    if (typeof window !== "undefined" && window.electronAPI?.updateThumbarState) {
+      const discordEnabled = localStorage.getItem("aero_discord_rpc_enabled") !== "false";
+      const customDiscordId = localStorage.getItem("aero_discord_client_id") || "";
+      window.electronAPI.updateThumbarState({
+        isPlaying,
+        hasTrack: true,
+        title: currentTrack.title,
+        artist: currentTrack.artist,
+        album: currentTrack.album || "AeroMusic Premium",
+        thumbnail: currentTrack.thumbnail || "",
+        progress: progressRef.current || 0,
+        duration: duration || 0,
+        enabled: discordEnabled,
+        clientId: customDiscordId || undefined
+      });
     }
 
     if (typeof window !== "undefined" && "mediaSession" in navigator) {
@@ -1282,12 +2002,12 @@ export default function App() {
         navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
       } catch (_) {}
     }
-  }, [isPlaying, currentTrack]);
+  }, [isPlaying, currentTrack, duration]);
 
   // Register native notification button callbacks + HTML5 Media Session handlers.
   // IMPORTANT: the listener is registered ONCE (empty deps) to avoid thrashing.
   // All actual handlers are stored in a ref so they always see the latest state.
-  const mediaActionHandlerRef = useRef<((data: { action: string }) => void) | null>(null);
+  const mediaActionHandlerRef = useRef<((data: { action: string; position?: number }) => void) | null>(null);
 
   useEffect(() => {
     mediaActionHandlerRef.current = (data) => {
@@ -1295,14 +2015,23 @@ export default function App() {
       if (data.action === "pause") { setIsPlaying(false); if (activeRoomId && isHost) handleBroadcastPlayback(currentTrack, false, progressRef.current); }
       if (data.action === "next")  handleNext();
       if (data.action === "prev")  handlePrevious();
+      if (data.action === "seek" && data.position !== undefined) handleSeek(data.position);
     };
-  }, [handlePrevious, handleNext, currentTrack, activeRoomId, isHost, handleBroadcastPlayback]);
+  }, [handlePrevious, handleNext, currentTrack, activeRoomId, isHost, handleBroadcastPlayback, handleSeek]);
 
   useEffect(() => {
     // Register the native listener ONCE — delegate to the ref for the actual logic
     const sub = MediaNotification.addListener("mediaAction", (data) => {
       mediaActionHandlerRef.current?.(data);
     });
+
+    // Windows Taskbar Thumbnail Toolbar listener (Electron)
+    let unsubThumbar: (() => void) | undefined;
+    if (typeof window !== "undefined" && window.electronAPI?.onThumbarAction) {
+      unsubThumbar = window.electronAPI.onThumbarAction((action: string) => {
+        mediaActionHandlerRef.current?.({ action });
+      });
+    }
 
     // HTML5 Media Session action handlers (desktop / PWA fallback)
     if (typeof window !== "undefined" && "mediaSession" in navigator) {
@@ -1317,6 +2046,7 @@ export default function App() {
 
     return () => {
       try { sub?.remove?.(); } catch (_) {}
+      unsubThumbar?.();
       if (typeof window !== "undefined" && "mediaSession" in navigator) {
         try {
           navigator.mediaSession.setActionHandler("play",          null);
@@ -1329,6 +2059,7 @@ export default function App() {
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Register once only — handler logic lives in the ref above
+
 
   const handleClearQueue = useCallback(() => {
     if (currentTrack) {
@@ -1431,6 +2162,16 @@ export default function App() {
   }
 
   if (!currentUser && !isOfflineMode) {
+    const isMobileNative = typeof window !== "undefined" && (
+      !!(window as any).Capacitor ||
+      window.location.protocol === "file:" ||
+      /Android/i.test(navigator.userAgent)
+    );
+    if (isMobileNative && !explicitLogout) {
+      setCurrentUser(offlineGuestUser);
+      setIsOfflineMode(true);
+      return null;
+    }
     return (
       <div className="h-screen w-screen bg-zinc-950 flex items-center justify-center p-4 select-none relative overflow-hidden text-white font-sans">
         <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-violet-600/10 rounded-full filter blur-[100px] pointer-events-none animate-pulse" />
@@ -1464,6 +2205,7 @@ export default function App() {
                   setCurrentUser(offlineGuestUser);
                 }
                 setIsOfflineMode(true);
+                setExplicitLogout(false);
               }}
             />
           </div>
@@ -1510,23 +2252,62 @@ export default function App() {
             onSupportClick={() => setShowSupportModal(true)}
           />
 
-          
-          {isMobileWebView && !getApiBaseUrl() && (
-            <div className="bg-amber-500/10 border-b border-amber-500/20 px-3 py-2 text-[11px] text-amber-400 flex items-center justify-between gap-2 shrink-0 z-50">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-xs shrink-0">⚠️</span>
-                <span className="truncate">
-                  <strong>Server not configured.</strong> Set your PC's IP in <strong>Settings</strong> to stream.
+          {/* Active System Announcement Banner */}
+          {activeAnnouncement && !isAnnouncementDismissed && (
+            <div className={`border-b px-4 py-2.5 text-xs flex items-center justify-between gap-3 shrink-0 z-40 transition-all ${
+              activeAnnouncement.type === "alert"
+                ? "bg-red-950/60 border-red-500/30 text-red-200"
+                : activeAnnouncement.type === "warning"
+                ? "bg-amber-950/60 border-amber-500/30 text-amber-200"
+                : activeAnnouncement.type === "update"
+                ? "bg-emerald-950/60 border-emerald-500/30 text-emerald-200"
+                : "bg-violet-950/60 border-violet-500/30 text-violet-200"
+            }`}>
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <span className="text-base shrink-0">
+                  {activeAnnouncement.type === "alert" ? "🚨" : activeAnnouncement.type === "warning" ? "⚠️" : activeAnnouncement.type === "update" ? "🚀" : "📢"}
                 </span>
+                <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center sm:gap-2">
+                  <span className="font-bold text-white tracking-wide shrink-0">
+                    {activeAnnouncement.title}:
+                  </span>
+                  <span className="truncate opacity-90 text-[11px] sm:text-xs">
+                    {activeAnnouncement.message}
+                  </span>
+                </div>
               </div>
-              <button 
-                onClick={() => setActiveTab("settings")}
-                className="bg-amber-500 text-black font-extrabold px-2.5 py-1 rounded-md text-[10px] hover:bg-amber-400 transition cursor-pointer shrink-0"
-              >
-                SETUP
-              </button>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {activeAnnouncement.actionUrl && (
+                  <a
+                    href={activeAnnouncement.actionUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={`text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md transition shadow-sm ${
+                      activeAnnouncement.type === "alert"
+                        ? "bg-red-500 hover:bg-red-400 text-white"
+                        : activeAnnouncement.type === "warning"
+                        ? "bg-amber-500 hover:bg-amber-400 text-black"
+                        : activeAnnouncement.type === "update"
+                        ? "bg-emerald-500 hover:bg-emerald-400 text-black"
+                        : "bg-violet-600 hover:bg-violet-500 text-white"
+                    }`}
+                  >
+                    {activeAnnouncement.actionLabel || "Open"}
+                  </a>
+                )}
+                <button
+                  onClick={() => setIsAnnouncementDismissed(true)}
+                  className="p-1 text-zinc-400 hover:text-white transition rounded-md hover:bg-white/10 cursor-pointer"
+                  title="Dismiss notice"
+                >
+                  <X size={14} />
+                </button>
+              </div>
             </div>
           )}
+
+
 
           {/* Tabs switchboard */}
           {activeTab === "home" && (
@@ -1629,8 +2410,10 @@ export default function App() {
               currentTrack={currentTrack}
               isPlaying={isPlaying}
               onPlayPauseToggle={handlePlayPauseToggle}
+              currentUser={currentUser}
             />
           )}
+
 
           {activeTab === "settings" && (
             <SettingsPanel
@@ -1639,6 +2422,12 @@ export default function App() {
               onLogout={handleLogout}
               theme={theme}
               onThemeChange={setTheme}
+              onOpenSupportModal={(tab) => {
+                if (tab) setSupportModalTab(tab);
+                setShowSupportModal(true);
+              }}
+              supportTickets={myTickets}
+              onRefreshTickets={fetchMyTickets}
             />
           )}
 
@@ -1724,16 +2513,6 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile navigation dock (visible only on small screens) */}
-      {!isMiniPlayer && (
-        <MobileNav
-          activeTab={activeTab}
-          setActiveTab={setActiveTab}
-          selectedPlaylistId={selectedPlaylist ? selectedPlaylist.id : null}
-          onClearPlaylist={() => setSelectedPlaylist(null)}
-        />
-      )}
-
       {/* Floating Bottom Playback Controller */}
       <div className={`shrink-0 transition-all duration-500 ${isMiniPlayer ? "opacity-0 pointer-events-none translate-y-12" : ""}`}>
         <MusicPlayerBar
@@ -1760,6 +2539,8 @@ export default function App() {
           setActiveTab={setActiveTab}
           downloadedTracks={downloadedTracks}
           onDownloadTrack={handleDownloadTrack}
+          downloadingTrackId={downloadProgress?.trackId}
+          downloadPercent={downloadProgress?.percent}
           isMiniPlayer={isMiniPlayer}
           onToggleMiniPlayer={() => setIsMiniPlayer((prev) => !prev)}
           isExtendedPlayer={isExtendedPlayer}
@@ -1767,14 +2548,14 @@ export default function App() {
           onArtistClick={handleArtistClick}
           onClearQueue={handleClearQueue}
           activeVideoIdOverride={activeVideoIdOverride}
+          onShareTrack={(t) => setShareTrack(t)}
           onToggleMv={async (enabled) => {
             if (enabled) {
               if (currentTrack) {
                 try {
-                  const res = await aeroFetch(`/api/resolve-mv?title=${encodeURIComponent(currentTrack.title)}&artist=${encodeURIComponent(currentTrack.artist)}`);
-                  const data = await res.json();
-                  if (data.success && data.videoId) {
-                    setActiveVideoIdOverride(data.videoId);
+                  const videoId = await resolveBestYouTubeTrack(currentTrack.title, currentTrack.artist, currentTrack.duration, true);
+                  if (videoId) {
+                    setActiveVideoIdOverride(videoId);
                     setShowVideo(true);
                   }
                 } catch (e) {
@@ -1789,6 +2570,16 @@ export default function App() {
         />
       </div>
 
+      {/* Mobile navigation dock (visible only on small screens) */}
+      {!isMiniPlayer && (
+        <MobileNav
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          selectedPlaylistId={selectedPlaylist ? selectedPlaylist.id : null}
+          onClearPlaylist={() => setSelectedPlaylist(null)}
+        />
+      )}
+
       {/* Render Floating Draggable Mini-Player */}
       {isMiniPlayer && (
         <MiniPlayer
@@ -1801,6 +2592,8 @@ export default function App() {
           repeat={repeat}
           likedTracks={likedTracks}
           downloadedTracks={downloadedTracks}
+          downloadingTrackId={downloadProgress?.trackId}
+          downloadPercent={downloadProgress?.percent}
           onPlayPauseToggle={handlePlayPauseToggle}
           onNext={handleNext}
           onPrevious={handlePrevious}
@@ -1826,6 +2619,8 @@ export default function App() {
           repeat={repeat}
           likedTracks={likedTracks}
           downloadedTracks={downloadedTracks}
+          downloadingTrackId={downloadProgress?.trackId}
+          downloadPercent={downloadProgress?.percent}
           onPlayPauseToggle={handlePlayPauseToggle}
           onNext={handleNext}
           onPrevious={handlePrevious}
@@ -1839,14 +2634,14 @@ export default function App() {
           onArtistClick={handleArtistClick}
           activeVideoIdOverride={activeVideoIdOverride}
           showVideo={showVideo}
+          onShareTrack={(t) => setShareTrack(t)}
           onToggleMv={async (enabled) => {
             if (enabled) {
               if (currentTrack) {
                 try {
-                  const res = await aeroFetch(`/api/resolve-mv?title=${encodeURIComponent(currentTrack.title)}&artist=${encodeURIComponent(currentTrack.artist)}`);
-                  const data = await res.json();
-                  if (data.success && data.videoId) {
-                    setActiveVideoIdOverride(data.videoId);
+                  const videoId = await resolveBestYouTubeTrack(currentTrack.title, currentTrack.artist, currentTrack.duration, true);
+                  if (videoId) {
+                    setActiveVideoIdOverride(videoId);
                     setShowVideo(true);
                   }
                 } catch (e) {
@@ -1859,6 +2654,141 @@ export default function App() {
             }
           }}
         />
+      )}
+
+      {/* Share Track Modal (Instagram Story Card, WhatsApp, Link) */}
+      <ShareSongModal
+        isOpen={Boolean(shareTrack)}
+        onClose={() => setShareTrack(null)}
+        track={shareTrack}
+        roomId={activeRoomId}
+      />
+
+      {/* Floating Single Track Download Progress Card — live percentage, draggable, cancellable */}
+      {downloadProgress && (
+        <div
+          className="fixed bg-zinc-900/95 backdrop-blur-md border border-zinc-700/90 hover:border-violet-500/50 text-zinc-100 px-4 py-3 rounded-2xl shadow-2xl z-[9999] flex items-center gap-3.5 font-sans min-w-[280px] max-w-[92vw] sm:max-w-md select-none cursor-grab active:cursor-grabbing transition-all duration-200 animate-in fade-in slide-in-from-bottom-5"
+          style={
+            blobPos
+              ? { left: blobPos.x, top: blobPos.y, bottom: "auto", right: "auto" }
+              : { bottom: bulkDownloadProgress ? "12.5rem" : "6.5rem", right: "1.5rem" }
+          }
+          onMouseDown={(e) => {
+            const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+            blobDragRef.current = { startX: e.clientX, startY: e.clientY, origX: rect.left, origY: rect.top };
+            const onMove = (me: MouseEvent) => {
+              if (!blobDragRef.current) return;
+              const dx = me.clientX - blobDragRef.current.startX;
+              const dy = me.clientY - blobDragRef.current.startY;
+              setBlobPos({ x: blobDragRef.current.origX + dx, y: blobDragRef.current.origY + dy });
+            };
+            const onUp = () => {
+              blobDragRef.current = null;
+              window.removeEventListener("mousemove", onMove);
+              window.removeEventListener("mouseup", onUp);
+            };
+            window.addEventListener("mousemove", onMove);
+            window.addEventListener("mouseup", onUp);
+          }}
+          onTouchStart={(e) => {
+            const touch = e.touches[0];
+            const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+            blobDragRef.current = { startX: touch.clientX, startY: touch.clientY, origX: rect.left, origY: rect.top };
+            const onTouchMove = (te: TouchEvent) => {
+              if (!blobDragRef.current) return;
+              const t = te.touches[0];
+              const dx = t.clientX - blobDragRef.current.startX;
+              const dy = t.clientY - blobDragRef.current.startY;
+              setBlobPos({
+                x: Math.max(10, Math.min(window.innerWidth - 290, blobDragRef.current.origX + dx)),
+                y: Math.max(10, Math.min(window.innerHeight - 80, blobDragRef.current.origY + dy))
+              });
+            };
+            const onTouchEnd = () => {
+              blobDragRef.current = null;
+              window.removeEventListener("touchmove", onTouchMove);
+              window.removeEventListener("touchend", onTouchEnd);
+            };
+            window.addEventListener("touchmove", onTouchMove, { passive: false });
+            window.addEventListener("touchend", onTouchEnd);
+          }}
+        >
+          {/* Circular progress ring */}
+          <div className="relative flex items-center justify-center shrink-0">
+            <svg width="42" height="42" viewBox="0 0 42 42" className="-rotate-90">
+              <circle cx="21" cy="21" r="17" fill="none" stroke="#27272a" strokeWidth="3.5" />
+              <circle
+                cx="21"
+                cy="21"
+                r="17"
+                fill="none"
+                stroke={downloadProgress.isError ? "#ef4444" : downloadProgress.isComplete ? "#10b981" : "#8b5cf6"}
+                strokeWidth="3.5"
+                strokeDasharray={`${2 * Math.PI * 17}`}
+                strokeDashoffset={`${2 * Math.PI * 17 * (1 - Math.min(100, Math.max(0, downloadProgress.percent)) / 100)}`}
+                strokeLinecap="round"
+                style={{ transition: "stroke-dashoffset 0.3s ease, stroke 0.3s ease" }}
+              />
+            </svg>
+            <div className="absolute inset-0 flex items-center justify-center">
+              {downloadProgress.isComplete ? (
+                <Check size={18} className="text-emerald-400 stroke-[3]" />
+              ) : downloadProgress.isError ? (
+                <span className="text-red-400 font-bold text-sm">!</span>
+              ) : (
+                <span className="text-[10px] font-mono font-bold text-violet-300">
+                  {downloadProgress.percent}%
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Text info & progress bar */}
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center justify-between gap-1.5">
+              <p className="text-xs font-bold text-white leading-tight truncate max-w-[180px] sm:max-w-[220px]">
+                {downloadProgress.title}
+              </p>
+              <span className="text-[10px] font-mono font-bold text-zinc-400 shrink-0">
+                {downloadProgress.percent}%
+              </span>
+            </div>
+            <p className="text-[11px] text-zinc-400 truncate mt-0.5">
+              {downloadProgress.artist || "AeroMusic"}
+            </p>
+
+            {/* Horizontal progress bar */}
+            <div className="w-full bg-zinc-800 h-1.5 rounded-full overflow-hidden mt-1.5">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  downloadProgress.isError
+                    ? "bg-red-500"
+                    : downloadProgress.isComplete
+                    ? "bg-emerald-500"
+                    : "bg-gradient-to-r from-violet-500 to-fuchsia-500"
+                }`}
+                style={{ width: `${Math.min(100, Math.max(0, downloadProgress.percent))}%` }}
+              />
+            </div>
+
+            <p className={`text-[10px] font-mono mt-1 truncate ${
+              downloadProgress.isError ? "text-red-400 font-semibold" : downloadProgress.isComplete ? "text-emerald-400 font-semibold" : "text-violet-400"
+            }`}>
+              {downloadProgress.statusText}
+            </p>
+          </div>
+
+          {/* Cancel / Dismiss button */}
+          {!downloadProgress.isComplete && (
+            <button
+              title="Cancel download"
+              onClick={handleCancelDownload}
+              className="shrink-0 w-6 h-6 rounded-full bg-zinc-800 hover:bg-rose-600 flex items-center justify-center text-zinc-400 hover:text-white transition-colors cursor-pointer"
+            >
+              <X size={12} />
+            </button>
+          )}
+        </div>
       )}
 
       {/* Floating Bulk Download Progress Card — draggable, cancellable */}
@@ -1914,10 +2844,10 @@ export default function App() {
           </button>
         </div>
       )}
-      {/* Support Complaint Box Modal */}
+      {/* Support Complaint & Two-Way Ticket Communication Modal */}
       {showSupportModal && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-md z-[10000] flex items-center justify-center p-4">
-          <div className="bg-[#121216]/95 border border-zinc-800 rounded-2xl w-full max-w-md p-6 shadow-2xl relative">
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-[10000] flex items-center justify-center p-4">
+          <div className="bg-[#121216]/95 border border-zinc-800 rounded-2xl w-full max-w-lg p-6 shadow-2xl relative flex flex-col max-h-[85vh]">
             <button
               onClick={() => {
                 setShowSupportModal(false);
@@ -1925,7 +2855,7 @@ export default function App() {
                 setSupportDesc("");
                 setSupportError("");
               }}
-              className="absolute top-4 right-4 text-zinc-400 hover:text-white transition cursor-pointer"
+              className="absolute top-4 right-4 text-zinc-400 hover:text-white transition cursor-pointer p-1.5 rounded-lg hover:bg-zinc-800/50"
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -1933,70 +2863,235 @@ export default function App() {
               </svg>
             </button>
 
-            <div className="mb-5">
+            <div className="mb-4">
               <h2 className="text-xl font-bold font-heading text-white flex items-center gap-2">
-                <span>💬</span> Raise Complaint / Bug
+                <span>💬</span> AeroMusic Support & Helpdesk
               </h2>
               <p className="text-xs text-zinc-400 mt-1">
-                Describe the issue you're facing. Our admins will resolve it directly.
+                Report bugs, request features, or track replies from administrators.
               </p>
             </div>
 
-            {supportSuccess ? (
-              <div className="py-8 text-center flex flex-col items-center justify-center">
-                <span className="text-4xl mb-3">✅</span>
-                <p className="text-sm font-bold text-white">Complaint Submitted!</p>
-                <p className="text-xs text-zinc-400 mt-1">Thank you. The window will close shortly.</p>
-              </div>
-            ) : (
-              <form onSubmit={handleSubmitSupport} className="space-y-4">
-                {supportError && (
-                  <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs font-semibold">
-                    {supportError}
-                  </div>
+            {/* Tab switchers */}
+            <div className="flex border-b border-zinc-800/80 mb-4 gap-2">
+              <button
+                type="button"
+                onClick={() => setSupportModalTab("new")}
+                className={`pb-2.5 px-3 text-xs font-bold transition flex items-center gap-1.5 border-b-2 cursor-pointer ${
+                  supportModalTab === "new"
+                    ? "border-violet-500 text-violet-400"
+                    : "border-transparent text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                <span>✍️</span> New Complaint
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSupportModalTab("list");
+                  fetchMyTickets();
+                }}
+                className={`pb-2.5 px-3 text-xs font-bold transition flex items-center gap-1.5 border-b-2 cursor-pointer ${
+                  supportModalTab === "list"
+                    ? "border-violet-500 text-violet-400"
+                    : "border-transparent text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                <span>📬</span> My Tickets
+                {myTickets.length > 0 && (
+                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                    myTickets.some(t => !!t.adminReply) ? "bg-violet-500 text-white" : "bg-zinc-800 text-zinc-300"
+                  }`}>
+                    {myTickets.length}
+                  </span>
                 )}
+              </button>
+            </div>
 
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Title / Issue Type</label>
-                  <input
-                    type="text"
-                    value={supportTitle}
-                    onChange={(e) => setSupportTitle(e.target.value)}
-                    placeholder="e.g. Playlist import failed, audio lagging"
-                    className="w-full bg-zinc-900/60 border border-zinc-800 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-violet-500 transition"
-                    required
-                  />
-                </div>
+            <div className="flex-1 overflow-y-auto pr-1">
+              {supportModalTab === "new" ? (
+                supportSuccess ? (
+                  <div className="py-8 text-center flex flex-col items-center justify-center">
+                    <span className="text-4xl mb-3">✅</span>
+                    <p className="text-sm font-bold text-white">Complaint Submitted!</p>
+                    <p className="text-xs text-zinc-400 mt-1 mb-4">
+                      Your ticket has been sent to our admins. We will respond shortly.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setSupportModalTab("list")}
+                      className="text-xs font-bold text-violet-400 hover:text-violet-300 underline cursor-pointer"
+                    >
+                      View My Tickets & Status &rarr;
+                    </button>
+                  </div>
+                ) : (
+                  <form onSubmit={handleSubmitSupport} className="space-y-4">
+                    {supportError && (
+                      <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs font-semibold">
+                        {supportError}
+                      </div>
+                    )}
 
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Details / Steps to reproduce</label>
-                  <textarea
-                    value={supportDesc}
-                    onChange={(e) => setSupportDesc(e.target.value)}
-                    placeholder="Provide details about what went wrong..."
-                    rows={4}
-                    className="w-full bg-zinc-900/60 border border-zinc-800 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-violet-500 transition resize-none"
-                    required
-                  ></textarea>
-                </div>
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Title / Issue Type</label>
+                      <input
+                        type="text"
+                        value={supportTitle}
+                        onChange={(e) => setSupportTitle(e.target.value)}
+                        placeholder="e.g. Playlist import failed, audio lagging"
+                        className="w-full bg-zinc-900/60 border border-zinc-800 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-violet-500 transition"
+                        required
+                      />
+                    </div>
 
-                <button
-                  type="submit"
-                  disabled={isSubmittingSupport}
-                  className="w-full bg-violet-600 hover:bg-violet-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-white font-bold py-2.5 rounded-lg text-sm transition cursor-pointer flex items-center justify-center gap-2"
-                >
-                  {isSubmittingSupport ? (
-                    <>
-                      <span className="w-4 h-4 border-2 border-white/20 border-t-white rounded-full animate-spin"></span>
-                      <span>Submitting...</span>
-                    </>
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Details / Steps to reproduce</label>
+                      <textarea
+                        value={supportDesc}
+                        onChange={(e) => setSupportDesc(e.target.value)}
+                        placeholder="Provide details about what went wrong..."
+                        rows={4}
+                        className="w-full bg-zinc-900/60 border border-zinc-800 rounded-lg p-2.5 text-sm text-white focus:outline-none focus:border-violet-500 transition resize-none"
+                        required
+                      ></textarea>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isSubmittingSupport}
+                      className="w-full bg-violet-600 hover:bg-violet-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-white font-bold py-2.5 rounded-lg text-sm transition cursor-pointer flex items-center justify-center gap-2 shadow-lg shadow-violet-600/20"
+                    >
+                      {isSubmittingSupport ? (
+                        <>
+                          <span className="w-4 h-4 border-2 border-white/20 border-t-white rounded-full animate-spin"></span>
+                          <span>Submitting...</span>
+                        </>
+                      ) : (
+                        "Submit Complaint"
+                      )}
+                    </button>
+                  </form>
+                )
+              ) : (
+                /* Ticket List Tab */
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between pb-2">
+                    <span className="text-xs text-zinc-400">
+                      Showing {myTickets.length} submitted {myTickets.length === 1 ? "ticket" : "tickets"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={fetchMyTickets}
+                      disabled={loadingTickets}
+                      className="flex items-center gap-1 text-xs text-violet-400 hover:text-violet-300 font-semibold cursor-pointer"
+                    >
+                      <RefreshCw size={12} className={loadingTickets ? "animate-spin" : ""} />
+                      <span>Refresh</span>
+                    </button>
+                  </div>
+
+                  {loadingTickets && myTickets.length === 0 ? (
+                    <div className="py-12 flex flex-col items-center justify-center text-zinc-500 gap-2">
+                      <Loader2 size={24} className="animate-spin text-violet-500" />
+                      <span className="text-xs">Fetching support tickets...</span>
+                    </div>
+                  ) : myTickets.length === 0 ? (
+                    <div className="py-12 text-center flex flex-col items-center justify-center">
+                      <span className="text-3xl mb-2">📭</span>
+                      <p className="text-sm font-bold text-white">No Tickets Found</p>
+                      <p className="text-xs text-zinc-400 mt-1 max-w-xs mb-4">
+                        You haven't submitted any bug reports or complaints yet.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setSupportModalTab("new")}
+                        className="px-4 py-2 bg-violet-600 hover:bg-violet-500 text-white font-bold text-xs rounded-lg transition cursor-pointer"
+                      >
+                        ✍️ Submit a Complaint
+                      </button>
+                    </div>
                   ) : (
-                    "Submit Complaint"
+                    <div className="space-y-3">
+                      {myTickets.map((ticket) => {
+                        const isResolved = ticket.status === "Resolved";
+                        const dateStr = ticket.createdAt
+                          ? new Date(ticket.createdAt).toLocaleDateString(undefined, {
+                              month: "short",
+                              day: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit"
+                            })
+                          : "";
+                        const replyDateStr = ticket.repliedAt
+                          ? new Date(ticket.repliedAt).toLocaleDateString(undefined, {
+                              month: "short",
+                              day: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit"
+                            })
+                          : "";
+
+                        return (
+                          <div
+                            key={ticket.id}
+                            className="bg-zinc-900/70 border border-zinc-800/80 hover:border-zinc-700/80 rounded-xl p-3.5 transition"
+                          >
+                            <div className="flex items-center justify-between gap-2 mb-1.5">
+                              <span className="text-[11px] text-zinc-400 font-mono">{dateStr}</span>
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                  isResolved
+                                    ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
+                                    : "bg-amber-500/10 text-amber-400 border-amber-500/30"
+                                }`}
+                              >
+                                {isResolved ? "✓ Resolved" : "⏳ Open"}
+                              </span>
+                            </div>
+
+                            <h4 className="text-sm font-bold text-white">{ticket.title}</h4>
+                            <p className="text-xs text-zinc-300 mt-1 whitespace-pre-wrap leading-relaxed">
+                              {ticket.description}
+                            </p>
+
+                            {ticket.adminReply ? (
+                              <div className="mt-3 p-3 rounded-lg bg-violet-950/30 border border-violet-500/40 text-violet-200">
+                                <div className="flex items-center justify-between gap-2 mb-1">
+                                  <div className="flex items-center gap-1.5 text-xs font-bold text-violet-300">
+                                    <span>🛡️</span>
+                                    <span>Admin Response:</span>
+                                  </div>
+                                  {replyDateStr && (
+                                    <span className="text-[10px] text-zinc-400 font-mono">{replyDateStr}</span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-zinc-100 whitespace-pre-wrap leading-relaxed font-medium">
+                                  {ticket.adminReply}
+                                </p>
+                              </div>
+                            ) : (
+                              <div className="mt-2 text-[11px] text-zinc-500 flex items-center gap-1.5 font-medium">
+                                <span>⏳</span>
+                                <span>Awaiting admin review. Responses will appear here.</span>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
                   )}
-                </button>
-              </form>
-            )}
+                </div>
+              )}
+            </div>
           </div>
+        </div>
+      )}
+
+      {/* Android Hardware Back-button Exit Confirmation Toast */}
+      {showExitToast && (
+        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[9999] px-4 py-2 bg-zinc-900/95 backdrop-blur-md border border-zinc-700/70 rounded-full text-xs font-medium text-zinc-200 shadow-2xl animate-fade-in pointer-events-none">
+          Press back again to exit
         </div>
       )}
     </div>

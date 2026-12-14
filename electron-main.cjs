@@ -1,9 +1,10 @@
 'use strict';
 
-const { app, BrowserWindow, shell, dialog, ipcMain, session } = require('electron');
+const { app, BrowserWindow, shell, dialog, ipcMain, session, nativeImage } = require('electron');
 const path = require('path');
 const http = require('http');
 const net = require('net');
+const { getDiscordRPC } = require('./electron-discord-rpc.cjs');
 
 // Load environment variables from .env if present
 try {
@@ -83,6 +84,9 @@ async function startBackend(port) {
   process.env.PORT = String(port);
   process.env.NODE_ENV = 'production';
   process.env.USER_DATA_PATH = path.join(app.getPath('appData'), 'AeroMusic');
+  if (process.resourcesPath) {
+    process.env.RESOURCES_PATH = process.resourcesPath;
+  }
 
   const serverPath = path.join(__dirname, 'dist-server', 'server.cjs');
   require(serverPath);
@@ -98,8 +102,18 @@ function createWindow(port) {
     minWidth: 900,
     minHeight: 600,
     title: 'AeroMusic Premium Streamer',
-    backgroundColor: '#0a0a0f',
+    backgroundColor: '#09090b',
     icon: path.join(__dirname, 'icon.png'),
+    titleBarStyle: 'hidden',
+    ...(process.platform !== 'darwin' ? {
+      titleBarOverlay: {
+        color: '#09090b',
+        symbolColor: '#d4d4d8',
+        height: 38
+      }
+    } : {
+      trafficLightPosition: { x: 16, y: 14 }
+    }),
     show: false, // show after content loads to avoid white flash
     webPreferences: {
       preload: path.join(__dirname, 'electron-preload.cjs'),
@@ -110,8 +124,8 @@ function createWindow(port) {
     }
   });
 
-  // Set standard desktop Chrome User Agent to bypass bot/headless detection blocks
-  mainWindow.webContents.setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+  // Set standard desktop Chrome User Agent to bypass bot/headless detection blocks while identifying Electron runtime
+  mainWindow.webContents.setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 AeroMusicElectron/1.0");
 
   mainWindow.setMenuBarVisibility(false);
 
@@ -125,11 +139,91 @@ function createWindow(port) {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
+    updateTaskbarThumbnailButtons();
   });
 
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+}
+
+// ─────────────────────────────────────────────
+// Windows Taskbar Thumbnail Toolbar Controls
+// ─────────────────────────────────────────────
+let currentThumbarState = {
+  isPlaying: false,
+  hasTrack: false,
+  title: '',
+  artist: ''
+};
+
+function getThumbarIcon(name) {
+  const filePath = path.join(__dirname, 'assets', 'thumbar', `${name}.png`);
+  if (require('fs').existsSync(filePath)) {
+    return nativeImage.createFromPath(filePath);
+  }
+  // Embedded fallback Base64 data URLs
+  const base64Map = {
+    prev: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAZUlEQVR4nO3VsQoAIAhFUf//f6WxpqChxEKfEO9CW+KhJRHGGHOk2vo8NzNlgFtsKODltUIA6x04YLccBjgtTwdYi9MBnuV/A7yIVIAHAgFYCBjghIACXu6mAKT6M1pnwgCMsa8bcXcHX510iJUAAAAASUVORK5CYII=',
+    play: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAXElEQVR4nO3VQQ4AEAxE0d7/vmLJykYoTXSKzL/AvN2IMMaYoZRyCQeEIhogDNID4IgRAArRABDIDsAVsQtwgzwDOD5sAbiNrwCuwxoAMjwDQMflljMKG2eMfVsF0TeDkK7l5F8AAAAASUVORK5CYII=',
+    pause: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAMklEQVR4nO3OIQ4AMAgEQf7/X4JsfRXB0cwk505sBEBDZp13k48AAQIECBAgYG8A8LUL6wlsHzD6SZwAAAAASUVORK5CYII=',
+    next: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAY0lEQVR4nO2OQQoAIAgE+/9/o2OdvESlgmtQO+BtcKcUQggxUmvrHlcuNMD6EBpgeQoP0J6nBewGUgNWI+kB89i1ABn8N2DlpgScXHiA5kIDLC4kINJ1B3jc8ACPGx5ACHmWAVM7B19EEodAAAAAAElFTkSuQmCC'
+  };
+  return nativeImage.createFromDataURL(base64Map[name]);
+}
+
+function updateTaskbarThumbnailButtons(state) {
+  if (!mainWindow || mainWindow.isDestroyed() || process.platform !== 'win32') {
+    return;
+  }
+
+  if (state) {
+    currentThumbarState = { ...currentThumbarState, ...state };
+  }
+
+  const { isPlaying, hasTrack } = currentThumbarState;
+
+  const prevButton = {
+    tooltip: 'Previous Track',
+    icon: getThumbarIcon('prev'),
+    flags: hasTrack ? [] : ['disabled'],
+    click() {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('thumbar-action', 'prev');
+      }
+    }
+  };
+
+  const playPauseButton = {
+    tooltip: isPlaying ? 'Pause' : 'Play',
+    icon: isPlaying ? getThumbarIcon('pause') : getThumbarIcon('play'),
+    flags: hasTrack ? [] : ['disabled'],
+    click() {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        const nextAction = currentThumbarState.isPlaying ? 'pause' : 'play';
+        mainWindow.webContents.send('thumbar-action', nextAction);
+        // Optimistically flip state for immediate visual response
+        updateTaskbarThumbnailButtons({ isPlaying: !currentThumbarState.isPlaying });
+      }
+    }
+  };
+
+  const nextButton = {
+    tooltip: 'Next Track',
+    icon: getThumbarIcon('next'),
+    flags: hasTrack ? [] : ['disabled'],
+    click() {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('thumbar-action', 'next');
+      }
+    }
+  };
+
+  try {
+    mainWindow.setThumbarButtons([prevButton, playPauseButton, nextButton]);
+  } catch (err) {
+    console.warn('Failed to set taskbar thumbnail buttons:', err);
+  }
 }
 
 // ─────────────────────────────────────────────
@@ -141,7 +235,46 @@ ipcMain.handle('get-server-port', () => {
 
 ipcMain.on('renderer-ready', () => {
   console.log('Renderer process is ready.');
+  updateTaskbarThumbnailButtons();
 });
+
+ipcMain.on('update-thumbar-state', (_event, state) => {
+  updateTaskbarThumbnailButtons(state);
+  try {
+    const discord = getDiscordRPC();
+    discord.updateTrackPlayback(state);
+  } catch (err) {
+    console.warn('[DiscordRPC] Error updating presence:', err.message);
+  }
+});
+
+ipcMain.on('update-discord-presence', (_event, state) => {
+  try {
+    const discord = getDiscordRPC();
+    discord.updateTrackPlayback(state);
+  } catch (err) {
+    console.warn('[DiscordRPC] Error updating presence:', err.message);
+  }
+});
+
+ipcMain.on('set-discord-client-id', (_event, clientId) => {
+  try {
+    const discord = getDiscordRPC();
+    discord.setClientId(clientId);
+  } catch (err) {
+    console.warn('[DiscordRPC] Error setting client ID:', err.message);
+  }
+});
+
+ipcMain.on('set-discord-enabled', (_event, enabled) => {
+  try {
+    const discord = getDiscordRPC();
+    discord.setEnabled(enabled);
+  } catch (err) {
+    console.warn('[DiscordRPC] Error setting enabled:', err.message);
+  }
+});
+
 
 ipcMain.handle('toggle-devtools', (event, open) => {
   if (mainWindow) {
@@ -151,6 +284,22 @@ ipcMain.handle('toggle-devtools', (event, open) => {
       mainWindow.webContents.closeDevTools();
     }
   }
+});
+
+ipcMain.handle('fetch-url', async (event, url) => {
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+      }
+    });
+    if (res.ok) {
+      return await res.text();
+    }
+  } catch (err) {
+    console.warn('Electron main fetch-url error:', err);
+  }
+  return null;
 });
 
 // ─────────────────────────────────────────────
@@ -183,6 +332,13 @@ app.whenReady().then(async () => {
       createWindow(serverPort);
     }
   });
+});
+
+app.on('before-quit', () => {
+  try {
+    const discord = getDiscordRPC();
+    discord.destroy();
+  } catch (_) {}
 });
 
 app.on('window-all-closed', () => {

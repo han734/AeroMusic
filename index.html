@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#0a0a0f" />
     <link rel="icon" type="image/png" href="/logo.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -27,6 +27,14 @@
             get: function() { return false; },
             configurable: true
           });
+          Object.defineProperty(document, 'webkitVisibilityState', {
+            get: function() { return 'visible'; },
+            configurable: true
+          });
+          Object.defineProperty(document, 'webkitHidden', {
+            get: function() { return false; },
+            configurable: true
+          });
           // Suppress visibilitychange events that claim page is hidden
           var _docAEL = document.addEventListener.bind(document);
           document.addEventListener = function(type, fn, opts) {
@@ -37,6 +45,13 @@
               }, opts);
             }
             return _docAEL(type, fn, opts);
+          };
+          var _winAEL = window.addEventListener.bind(window);
+          window.addEventListener = function(type, fn, opts) {
+            if (type === 'visibilitychange') {
+              return;
+            }
+            return _winAEL(type, fn, opts);
           };
         } catch(e) {}
       })();

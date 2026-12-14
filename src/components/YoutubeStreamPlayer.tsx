@@ -98,8 +98,11 @@ export default function YoutubeStreamPlayer({
   const onSongFinishedRef = useRef(onSongFinished);
   const onProgressRef = useRef(onProgress);
   const onReadyRef = useRef(onReady);
-  // Keep a ref so the YouTube event handler always sees the latest isPlaying value
+  // Keep isPlayingRef and userPausedRef strictly synchronous on every render
   const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
+  const userPausedRef = useRef(!isPlaying);
+  userPausedRef.current = !isPlaying;
 
   useEffect(() => {
     onSongFinishedRef.current = onSongFinished;
@@ -113,10 +116,6 @@ export default function YoutubeStreamPlayer({
     onReadyRef.current = onReady;
   }, [onReady]);
 
-  useEffect(() => {
-    isPlayingRef.current = isPlaying;
-  }, [isPlaying]);
-
   const isElectronPlayer = typeof window !== "undefined" && (
     window.navigator.userAgent.toLowerCase().includes("electron") ||
     !!(window as any).electronAPI
@@ -128,48 +127,7 @@ export default function YoutubeStreamPlayer({
         : `${(isElectronPlayer && effectiveAudioUrl.startsWith("/api/offline-audio")) ? "http://localhost:3000" : (getApiBaseUrl() || "")}${effectiveAudioUrl}`)
     : "";
 
-  // ---------------------------------------------------------------------------
-  // Android/Capacitor Native Playback Path
-  // ---------------------------------------------------------------------------
-  useEffect(() => {
-    if (!isCapacitor) return;
-    if (!resolvedAudioUrl) return;
-
-    const seekToMs = seekToTime !== null && seekToTime !== undefined ? Math.round(seekToTime * 1000) : -1;
-
-    MediaNotification.update({
-      title: trackTitle || "AeroMusic",
-      artist: trackArtist || "",
-      album: "AeroMusic Premium",
-      artwork: trackArtwork || "",
-      isPlaying: isPlaying,
-      url: resolvedAudioUrl,
-      seekTo: seekToMs
-    }).catch((e: any) => console.error("Native MediaNotification update failed:", e));
-  }, [resolvedAudioUrl, isPlaying, seekToTime, trackTitle, trackArtist, trackArtwork]);
-
-  useEffect(() => {
-    if (!isCapacitor) return;
-
-    const subTime = MediaNotification.addListener("timeUpdate", (data: any) => {
-      if (onProgressRef.current) {
-        onProgressRef.current(data.currentTime, data.duration);
-      }
-    });
-
-    const subAction = MediaNotification.addListener("mediaAction", (data: any) => {
-      if (data.action === "ended" && onSongFinishedRef.current) {
-        onSongFinishedRef.current();
-      } else if (data.action === "prepared" && onReadyRef.current) {
-        onReadyRef.current();
-      }
-    });
-
-    return () => {
-      try { subTime.remove(); } catch (_) {}
-      try { subAction.remove(); } catch (_) {}
-    };
-  }, []);
+  // Media notifications are centrally managed by App.tsx
 
   // ---------------------------------------------------------------------------
   // Check for TRUE offline file on device storage
@@ -205,6 +163,19 @@ export default function YoutubeStreamPlayer({
   useEffect(() => {
     if (offlineAudioUrl) return; // offline file takes priority
     if (!videoId) return;
+    if (
+      videoId.startsWith("itunes-") ||
+      videoId.startsWith("saavn-") ||
+      videoId.startsWith("spotify-") ||
+      videoId.startsWith("deezer-") ||
+      videoId.startsWith("pending-") ||
+      videoId.startsWith("dyn-")
+    ) {
+      console.warn("[YoutubeStreamPlayer] Skipping stream fetch for unresolved ID:", videoId);
+      setStreamUrl(null);
+      setStreamLoading(false);
+      return;
+    }
 
     setStreamUrl(null);
     setStreamLoading(true);
@@ -214,18 +185,20 @@ export default function YoutubeStreamPlayer({
     aeroFetch(`/api/stream-url?id=${encodeURIComponent(videoId)}`)
       .then(r => r.json())
       .then(data => {
-        if (data.success) {
-          const chosenUrl = data.url;
-          setStreamUrl(chosenUrl);
+        if (data.success && data.url) {
+          // Always use server proxied URL (data.url) which streams with proper audio/mp4 headers without 403 Forbidden!
+          setStreamUrl(data.url);
         } else {
           console.warn("[AeroMusic] stream-url failed, falling back to YouTube IFrame");
+          setStreamUrl(null);
         }
         setStreamLoading(false);
       })
       .catch(err => {
         if (err.name !== "AbortError") {
-          console.warn("[AeroMusic] stream-url fetch error:", err);
+          console.warn("[AeroMusic] stream-url fetch error, falling back to YouTube IFrame:", err);
         }
+        setStreamUrl(null);
         setStreamLoading(false);
       });
 
@@ -235,14 +208,19 @@ export default function YoutubeStreamPlayer({
     };
   }, [videoId, offlineAudioUrl]);
 
-  // Initialize YouTube IFrame API (only used as fallback when stream URL is unavailable)
+  // Initialize YouTube IFrame API (preloaded for instant fallback readiness)
   useEffect(() => {
-    if (effectiveAudioUrl) return; // use native <audio> path instead
-
-    if (window.YT) {
+    if (window.YT && typeof window.YT.Player === "function") {
       setApiReady(true);
       return;
     }
+
+    const checkInterval = setInterval(() => {
+      if (window.YT && typeof window.YT.Player === "function") {
+        setApiReady(true);
+        clearInterval(checkInterval);
+      }
+    }, 200);
 
     // If script not loaded, load it
     const existingScript = document.getElementById("youtube-iframe-api");
@@ -258,31 +236,43 @@ export default function YoutubeStreamPlayer({
     window.onYouTubeIframeAPIReady = () => {
       if (previousCallback) previousCallback();
       setApiReady(true);
+      clearInterval(checkInterval);
     };
 
     return () => {
-      // Keep script, but reset global callback if needed
+      clearInterval(checkInterval);
     };
-  }, [effectiveAudioUrl]);
+  }, []);
 
   // Initialize Player (YouTube IFrame fallback only)
   useEffect(() => {
-    if (effectiveAudioUrl) {
-      // Pause any active YouTube iframe when switching to native audio
+    if (effectiveAudioUrl || streamLoading) {
+      // Pause any active YouTube iframe when switching to native audio or waiting for stream URL
       if (playerRef.current && typeof playerRef.current.pauseVideo === "function") {
         try { playerRef.current.pauseVideo(); } catch (e) {}
       }
       return;
     }
     if (!apiReady || !videoId) return;
+    if (
+      videoId.startsWith("itunes-") ||
+      videoId.startsWith("saavn-") ||
+      videoId.startsWith("spotify-") ||
+      videoId.startsWith("deezer-") ||
+      videoId.startsWith("pending-") ||
+      videoId.startsWith("dyn-")
+    ) {
+      return;
+    }
 
     const createPlayer = () => {
       const savedQuality = localStorage.getItem("setting-audio-quality") || "high";
       const ytQuality = savedQuality === "low" ? "small" : savedQuality === "medium" ? "medium" : savedQuality === "high" ? "large" : "hd720";
 
-      if (playerRef.current) {
+      if (playerRef.current && typeof playerRef.current.loadVideoById === "function") {
         // Just load new video if player already exists
         try {
+          playerRef.current.unMute();
           playerRef.current.loadVideoById({
             videoId: videoId,
             suggestedQuality: ytQuality
@@ -313,6 +303,8 @@ export default function YoutubeStreamPlayer({
         videoId: videoId,
         playerVars: {
           autoplay: isPlaying ? 1 : 0,
+          playsinline: 1,
+          enablejsapi: 1,
           controls: 0,
           disablekb: 1,
           fs: 0,
@@ -320,14 +312,18 @@ export default function YoutubeStreamPlayer({
           rel: 0,
           showinfo: 0,
           iv_load_policy: 3,
-          origin: window.location.origin,
+          origin: "https://www.youtube.com",
+          widget_referrer: "https://www.youtube.com",
         },
         events: {
           onReady: (event: any) => {
-            event.target.setVolume(volume);
-            if (isPlaying) {
-              event.target.playVideo();
-            }
+            try {
+              event.target.unMute();
+              event.target.setVolume(volume);
+              if (isPlaying) {
+                event.target.playVideo();
+              }
+            } catch (_) {}
             if (onReadyRef.current) onReadyRef.current();
           },
           onStateChange: (event: any) => {
@@ -335,23 +331,15 @@ export default function YoutubeStreamPlayer({
             if (event.data === 0) {
               // Track ended — advance to next
               if (onSongFinishedRef.current) onSongFinishedRef.current();
-            } else if (event.data === 2 && isPlayingRef.current) {
-              // YouTube paused while we're supposed to be playing.
-              // This happens when Android fires visibilitychange→hidden in background.
-              // Immediately resume playback as our final safety net.
-              setTimeout(() => {
-                try { event.target.playVideo(); } catch (_) {}
-              }, 200);
             }
           },
           onError: (event: any) => {
-            console.error("YouTube Player Error:", event.data);
-            // Auto skip if video cannot be played (e.g. copyright, embedding restricted)
+            console.warn("[YoutubeStreamPlayer] YouTube Player Error:", event.data, "for video:", videoId);
+            // Error 101/150 (not embeddable), 100 (removed/private), 2/5 (invalid)
             if (onSongFinishedRef.current) {
-              // Delay slightly to avoid rapid loops
               setTimeout(() => {
                 if (onSongFinishedRef.current) onSongFinishedRef.current();
-              }, 1500);
+              }, 2500);
             }
           }
         },
@@ -367,14 +355,13 @@ export default function YoutubeStreamPlayer({
 
   // Native audio path — used for BOTH offline files AND live stream URLs
   useEffect(() => {
-    if (isCapacitor) return; // Skip if on Android/Capacitor (handled by native service)
     if (!resolvedAudioUrl || !audioRef.current) return;
 
     const audio = audioRef.current;
     const isLocalFile = !resolvedAudioUrl.startsWith("http") || resolvedAudioUrl.includes("localhost") || resolvedAudioUrl.includes("127.0.0.1") || resolvedAudioUrl.includes("192.168."); // local/offline support crossOrigin/EQ
 
-    // Set up AudioContext + EQ only for local offline files (requires crossOrigin)
-    if (!audioContextRef.current && isLocalFile) {
+    // Set up AudioContext + EQ only for local offline files on desktop/Electron (never on native mobile Capacitor where WebAudio suspends on sleep)
+    if (!isCapacitor && !audioContextRef.current && isLocalFile) {
       try {
         const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
         if (AudioContextClass) {
@@ -421,21 +408,27 @@ export default function YoutubeStreamPlayer({
     const onEnded = () => {
       if (onSongFinishedRef.current) onSongFinishedRef.current();
     };
+    const onError = (e: any) => {
+      console.warn("[YoutubeStreamPlayer] Native audio element error, falling back to YouTube IFrame:", e);
+      // Immediately fallback to YouTube IFrame player so playback never stalls
+      setStreamUrl(null);
+    };
 
     audio.addEventListener("loadedmetadata", onLoaded);
     audio.addEventListener("timeupdate", onTimeUpdate);
     audio.addEventListener("ended", onEnded);
+    audio.addEventListener("error", onError);
 
     return () => {
       audio.removeEventListener("loadedmetadata", onLoaded);
       audio.removeEventListener("timeupdate", onTimeUpdate);
       audio.removeEventListener("ended", onEnded);
+      audio.removeEventListener("error", onError);
     };
   }, [resolvedAudioUrl]);
 
   // Play / pause / volume control for native audio
   useEffect(() => {
-    if (isCapacitor) return; // Skip if on Android/Capacitor
     if (!resolvedAudioUrl || !audioRef.current) return;
 
     const audio = audioRef.current;
@@ -449,7 +442,6 @@ export default function YoutubeStreamPlayer({
 
   // Seek for native audio
   useEffect(() => {
-    if (isCapacitor) return; // Skip if on Android/Capacitor
     if (!resolvedAudioUrl || !audioRef.current) return;
 
     const audio = audioRef.current;
@@ -463,18 +455,106 @@ export default function YoutubeStreamPlayer({
   // Sync Pause/Play states (YouTube IFrame fallback only)
   useEffect(() => {
     if (effectiveAudioUrl) return; // handled by native audio above
-    if (!playerRef.current || !playerRef.current.getPlayerState) return;
+    if (!playerRef.current || typeof playerRef.current.pauseVideo !== "function") return;
     try {
-      const state = playerRef.current.getPlayerState();
-      if (isPlaying && state !== 1) {
+      if (isPlaying) {
         playerRef.current.playVideo();
-      } else if (!isPlaying && state === 1) {
+      } else {
         playerRef.current.pauseVideo();
       }
     } catch (e) {
       console.warn("Player sync error:", e);
     }
   }, [isPlaying, effectiveAudioUrl]);
+
+  // Global safety pause: whenever isPlaying becomes false, guarantee any active IFrame is paused
+  useEffect(() => {
+    if (!isPlaying && playerRef.current && typeof playerRef.current.pauseVideo === "function") {
+      try { playerRef.current.pauseVideo(); } catch (_) {}
+    }
+  }, [isPlaying]);
+
+  // Background playback safety watchdog: periodically verify YouTube continues playing ONLY when isPlaying is true and user has NOT paused
+  useEffect(() => {
+    if (effectiveAudioUrl) return;
+    const watchdog = setInterval(() => {
+      // If user paused or playback is not active, never auto-resume
+      if (userPausedRef.current || !isPlayingRef.current) return;
+
+      if (playerRef.current && typeof playerRef.current.getPlayerState === "function") {
+        try {
+          const state = playerRef.current.getPlayerState();
+          // If paused unexpectedly by Android while isPlaying is true (e.g. background/screen lock), resume
+          if (state === 2 && isPlayingRef.current && !userPausedRef.current) {
+            playerRef.current.playVideo();
+          }
+        } catch (_) {}
+      }
+    }, 1500);
+    return () => clearInterval(watchdog);
+  }, [effectiveAudioUrl]);
+
+  // Stall Recovery Watchdog: Monitors if playback has failed to emit audio after 4-10s
+  useEffect(() => {
+    if (!isPlaying || !videoId) return;
+
+    let stallSeconds = 0;
+    const interval = setInterval(() => {
+      // If user paused, do not count as stall
+      if (userPausedRef.current || !isPlayingRef.current) {
+        stallSeconds = 0;
+        return;
+      }
+
+      // Check native audio progress
+      if (audioRef.current && !audioRef.current.paused && audioRef.current.currentTime > 0) {
+        stallSeconds = 0;
+        return;
+      }
+
+      // Check YouTube player state (1 = PLAYING)
+      if (playerRef.current && typeof playerRef.current.getPlayerState === "function") {
+        try {
+          const state = playerRef.current.getPlayerState();
+          if (state === 1) {
+            stallSeconds = 0;
+            return;
+          }
+        } catch (_) {}
+      }
+
+      stallSeconds++;
+
+      // At 4 seconds of silence/stall: if trying native streamUrl, failover to YouTube IFrame
+      if (stallSeconds === 4 && streamUrl) {
+        console.warn("[YoutubeStreamPlayer] Native stream stalled at 0:00 for 4s. Failing over to YouTube IFrame player...");
+        setStreamUrl(null);
+        return;
+      }
+
+      // At 7 seconds: if on YouTube IFrame, attempt unmuting and playing
+      if (stallSeconds === 7) {
+        if (playerRef.current && typeof playerRef.current.playVideo === "function") {
+          try {
+            console.warn("[YoutubeStreamPlayer] Stalled at 0:00 for 7s. Re-triggering play...");
+            playerRef.current.unMute();
+            playerRef.current.playVideo();
+          } catch (_) {}
+        }
+      }
+
+      // At 10 seconds: if still stalled at 0:00, auto-advance so player never freezes permanently
+      if (stallSeconds >= 10) {
+        console.warn("[YoutubeStreamPlayer] Playback permanently stalled at 0:00 for 10s. Auto-advancing to next track.");
+        stallSeconds = 0;
+        if (onSongFinishedRef.current) {
+          onSongFinishedRef.current();
+        }
+      }
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [isPlaying, videoId, streamUrl]);
 
   // Sync Volume states (YouTube IFrame fallback only)
   useEffect(() => {
@@ -618,23 +698,34 @@ export default function YoutubeStreamPlayer({
     }
   }, [showVideo]);
 
+  // Allow pressing Escape on desktop to exit fullscreen video
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && isMaximized) {
+        setIsMaximized(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isMaximized]);
+
   return (
     <div
       style={{
         position: "fixed",
         bottom: showVideo ? (isMaximized ? "0px" : (position ? "auto" : "16px")) : "0px",
-        left: showVideo ? (isMaximized ? "0px" : (position ? `${position.x}px` : "auto")) : "0px",
-        right: showVideo ? (isMaximized ? "0px" : (position ? "auto" : "16px")) : "auto",
+        left: showVideo ? (isMaximized ? "0px" : (position ? `${position.x}px` : "auto")) : "auto",
+        right: showVideo ? (isMaximized ? "0px" : (position ? "auto" : "16px")) : "0px",
         top: showVideo ? (isMaximized ? "0px" : (position ? `${position.y}px` : "auto")) : "auto",
         width: showVideo ? (isMaximized ? "100%" : "280px") : "1px",
         height: showVideo ? (isMaximized ? "100%" : "190px") : "1px",
-        opacity: showVideo ? 1 : 0.001,
+        opacity: 1,
         transition: isDragging ? "none" : "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
         borderRadius: showVideo ? (isMaximized ? "0px" : "12px") : "0px",
         overflow: "hidden",
         boxShadow: showVideo ? "0 10px 25px -5px rgba(0, 0, 0, 0.5)" : "none",
         border: showVideo ? (isMaximized ? "none" : "1px solid #27272a") : "none",
-        zIndex: showVideo ? (isMaximized ? 9999 : 50) : -10,
+        zIndex: showVideo ? (isMaximized ? 9999 : 50) : 1,
         pointerEvents: showVideo ? "auto" : "none",
         display: "flex",
         flexDirection: "column",
@@ -642,29 +733,37 @@ export default function YoutubeStreamPlayer({
       }}
       id="yt-player-container"
     >
-      {offlineAudioUrl && (
-        <audio ref={audioRef} preload="auto" />
-      )}
+      {/* Native HTML5 Audio element — always mounted so audioRef is never null */}
+      <audio ref={audioRef} preload="auto" />
 
       {showVideo && (
         <div 
           onMouseDown={startDragMouse}
           onTouchStart={startDragTouch}
-          className="flex items-center justify-between bg-zinc-950 px-3 py-2 border-b border-zinc-900 text-[10px] font-mono text-zinc-400 font-semibold uppercase select-none shrink-0 cursor-grab active:cursor-grabbing"
+          className={`flex items-center justify-between bg-zinc-950 px-3 py-2 border-b border-zinc-900 text-[10px] font-mono text-zinc-400 font-semibold uppercase select-none shrink-0 cursor-grab active:cursor-grabbing ${
+            isMaximized ? "md:pr-44" : ""
+          }`}
         >
-          <span>Video Stream Feed {isMaximized && "(Fullscreen)"}</span>
+          <div className="flex items-center gap-2">
+            <span>Video Stream Feed {isMaximized && "(Fullscreen)"}</span>
+            {isMaximized && (
+              <span className="hidden md:inline-block text-[9px] text-zinc-500 bg-zinc-900 px-1.5 py-0.5 rounded border border-zinc-800 lowercase">
+                press esc to restore
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-2">
             <button
               onClick={() => setIsMaximized((prev) => !prev)}
-              className="hover:text-white transition cursor-pointer text-zinc-500 hover:bg-zinc-900 p-1 rounded flex items-center justify-center"
+              className="hover:text-white transition cursor-pointer text-zinc-400 hover:bg-zinc-900 p-1.5 rounded flex items-center justify-center border border-zinc-800"
               style={{ pointerEvents: "auto" }}
-              title={isMaximized ? "Restore size" : "Maximize / Fullscreen"}
+              title={isMaximized ? "Restore size (Esc)" : "Maximize / Fullscreen"}
             >
-              {isMaximized ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+              {isMaximized ? <Minimize2 size={13} /> : <Maximize2 size={12} />}
             </button>
             <button
               onClick={onCloseVideo}
-              className="hover:text-white transition cursor-pointer text-zinc-500 hover:bg-zinc-900 p-1 rounded flex items-center justify-center font-extrabold text-xs"
+              className="hover:text-white transition cursor-pointer text-zinc-400 hover:bg-zinc-900 p-1.5 rounded flex items-center justify-center font-extrabold text-xs border border-zinc-800"
               style={{ pointerEvents: "auto" }}
               title="Close feed"
             >
@@ -672,6 +771,19 @@ export default function YoutubeStreamPlayer({
             </button>
           </div>
         </div>
+      )}
+
+      {/* Floating Restore button when in fullscreen video */}
+      {showVideo && isMaximized && (
+        <button
+          onClick={() => setIsMaximized(false)}
+          className="hidden md:flex fixed bottom-6 right-6 z-[10001] items-center gap-2 px-4 py-2 rounded-full bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-700/60 text-xs font-mono text-zinc-200 shadow-2xl backdrop-blur transition cursor-pointer active:scale-95"
+          style={{ pointerEvents: "auto" }}
+          title="Exit Fullscreen (Esc)"
+        >
+          <Minimize2 size={14} />
+          <span>Exit Fullscreen (Esc)</span>
+        </button>
       )}
       <div
         ref={containerRef}

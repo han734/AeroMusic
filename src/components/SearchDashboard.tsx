@@ -1,7 +1,13 @@
 import React, { useState, useEffect } from "react";
-import { Search, Music, Sparkles, AlertCircle, Play, Pause, Heart, Loader2, Download, Check } from "lucide-react";
-import { Track } from "../types";
+import { 
+  Search, Music, Disc, User, Sparkles, AlertCircle, 
+  Play, Pause, Heart, Loader2, Download, Check, ChevronRight, Layers 
+} from "lucide-react";
+import { Track, AlbumSearchResult, ArtistSearchResult, TopSearchResult } from "../types";
 import { aeroFetch } from "../lib/api";
+import { ytMusicSearch } from "../lib/ytMusicService";
+
+type SearchCategory = "all" | "tracks" | "albums" | "artists" | "profiles";
 
 interface SearchDashboardProps {
   currentTrack: Track | null;
@@ -36,8 +42,13 @@ export default function SearchDashboard({
 }: SearchDashboardProps) {
   const searchQuery = globalSearchQuery;
   const setSearchQuery = setGlobalSearchQuery;
+
+  const [activeCategory, setActiveCategory] = useState<SearchCategory>("all");
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<Track[]>([]);
+  const [albumResults, setAlbumResults] = useState<AlbumSearchResult[]>([]);
+  const [artistResults, setArtistResults] = useState<ArtistSearchResult[]>([]);
+  const [topResult, setTopResult] = useState<TopSearchResult | null>(null);
   const [userResults, setUserResults] = useState<any[]>([]);
   const [searched, setSearched] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -50,7 +61,7 @@ export default function SearchDashboard({
     setErrorMsg("");
     setSearched(true);
 
-    // Run track search and user search in parallel
+    // Run music search and user search in parallel
     const trackSearchPromise = (async () => {
       try {
         let preferredGenres: string[] = [];
@@ -63,19 +74,160 @@ export default function SearchDashboard({
           console.warn("Failed to read genre history:", e);
         }
 
-        const response = await aeroFetch("/api/search", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ 
-            query: q.trim(),
-            preferredGenres
-          }),
-        });
-        const data = await response.json();
-        if (data.success && data.tracks) {
-          setResults(data.tracks);
+        let tracks: Track[] = [];
+        let albums: AlbumSearchResult[] = [];
+        let artists: ArtistSearchResult[] = [];
+        let topRes: TopSearchResult | null = null;
+        let fetchSuccess = false;
+
+        try {
+          const response = await aeroFetch("/api/search", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ 
+              query: q.trim(),
+              preferredGenres
+            }),
+          });
+          const data = await response.json();
+          if (data.success && ((data.tracks && data.tracks.length > 0) || (data.albums && data.albums.length > 0))) {
+            tracks = data.tracks || [];
+            albums = data.albums || [];
+            artists = data.artists || [];
+            topRes = data.topResult || null;
+            fetchSuccess = true;
+          }
+        } catch (e) {
+          console.warn("Backend /api/search failed, using client fallback:", e);
+        }
+
+        // Direct client fallback to YouTube Music if backend was unreachable or returned 0 tracks
+        if (tracks.length === 0 && albums.length === 0) {
+          try {
+            const ytDirect = await ytMusicSearch(q.trim());
+            if (ytDirect.allTracks.length > 0 || ytDirect.allAlbums.length > 0) {
+              tracks = ytDirect.allTracks;
+              albums = ytDirect.allAlbums;
+              artists = ytDirect.allArtists;
+              topRes = ytDirect.topResult ? {
+                type: "track",
+                id: ytDirect.topResult.id,
+                title: ytDirect.topResult.title,
+                subtitle: `${ytDirect.topResult.artist} • ${ytDirect.topResult.album}`,
+                thumbnail: ytDirect.topResult.thumbnail,
+                item: ytDirect.topResult
+              } : null;
+              fetchSuccess = true;
+            }
+          } catch (e) {
+            console.warn("Direct YouTube Music client search failed:", e);
+          }
+        }
+
+        // Extract albums from tracks if none returned
+        if (albums.length === 0 && tracks.length > 0) {
+          const seenAlb = new Set<string>();
+          tracks.forEach((t) => {
+            if (t.album && t.album.toLowerCase() !== "single" && t.album.toLowerCase() !== "unknown") {
+              const albKey = `${t.album.toLowerCase()}-${t.artist.toLowerCase()}`;
+              if (!seenAlb.has(albKey)) {
+                seenAlb.add(albKey);
+                albums.push({
+                  id: `track-album-${t.id}`,
+                  title: t.album,
+                  artist: t.artist,
+                  thumbnail: t.thumbnail,
+                  genre: t.genre
+                });
+              }
+            }
+          });
+        }
+
+        // Extract artists from tracks if none returned
+        if (artists.length === 0 && tracks.length > 0) {
+          const seenArt = new Set<string>();
+          tracks.forEach((t) => {
+            if (t.artist && t.artist.toLowerCase() !== "unknown artist") {
+              const artKey = t.artist.toLowerCase();
+              if (!seenArt.has(artKey)) {
+                seenArt.add(artKey);
+                artists.push({
+                  id: `track-artist-${t.id}`,
+                  name: t.artist,
+                  image: t.thumbnail,
+                  role: t.genre ? `${t.genre} Artist` : "Artist"
+                });
+              }
+            }
+          });
+        }
+
+        // Determine / verify Top Result
+        if (!topRes) {
+          const qLower = q.trim().toLowerCase();
+          const exactAlb = albums.find((a) => {
+            const clean = a.title.toLowerCase().replace(/ - (ep|single|soundtrack)/gi, "").trim();
+            return clean === qLower || a.title.toLowerCase() === qLower;
+          });
+          const exactArt = artists.find((a) => a.name.toLowerCase() === qLower);
+          const exactTr = tracks.find((t) => t.title.toLowerCase() === qLower);
+
+          if (exactAlb) {
+            topRes = {
+              type: "album",
+              id: exactAlb.id,
+              title: exactAlb.title,
+              subtitle: `${exactAlb.artist}${exactAlb.year ? ` • ${exactAlb.year}` : ""}`,
+              thumbnail: exactAlb.thumbnail,
+              item: exactAlb
+            };
+          } else if (exactArt) {
+            topRes = {
+              type: "artist",
+              id: exactArt.id,
+              title: exactArt.name,
+              subtitle: exactArt.role || "Artist",
+              thumbnail: exactArt.image,
+              item: exactArt
+            };
+          } else if (exactTr) {
+            topRes = {
+              type: "track",
+              id: exactTr.id,
+              title: exactTr.title,
+              subtitle: `${exactTr.artist} • ${exactTr.album}`,
+              thumbnail: exactTr.thumbnail,
+              item: exactTr
+            };
+          } else if (albums.length > 0 && (albums[0].title.toLowerCase().includes(qLower) || qLower.includes(albums[0].title.toLowerCase()))) {
+            topRes = {
+              type: "album",
+              id: albums[0].id,
+              title: albums[0].title,
+              subtitle: `${albums[0].artist}${albums[0].year ? ` • ${albums[0].year}` : ""}`,
+              thumbnail: albums[0].thumbnail,
+              item: albums[0]
+            };
+          } else if (tracks.length > 0) {
+            topRes = {
+              type: "track",
+              id: tracks[0].id,
+              title: tracks[0].title,
+              subtitle: `${tracks[0].artist} • ${tracks[0].album}`,
+              thumbnail: tracks[0].thumbnail,
+              item: tracks[0]
+            };
+          }
+        }
+
+        if (fetchSuccess || tracks.length > 0 || albums.length > 0) {
+          setResults(tracks);
+          setAlbumResults(albums);
+          setArtistResults(artists);
+          setTopResult(topRes);
         } else {
-          setErrorMsg(data.error || "Search failed.");
+          setErrorMsg("Search failed to find results. Check your network connection.");
         }
       } catch (e: any) {
         console.error("Search fetch error:", e);
@@ -102,14 +254,18 @@ export default function SearchDashboard({
   useEffect(() => {
     if (!globalSearchQuery || globalSearchQuery.trim() === "") {
       setResults([]);
+      setAlbumResults([]);
+      setArtistResults([]);
+      setTopResult(null);
       setUserResults([]);
       setSearched(false);
+      setActiveCategory("all");
       return;
     }
 
     const delayDebounceFn = setTimeout(() => {
       handleSearch(globalSearchQuery);
-    }, 450);
+    }, 260);
 
     return () => clearTimeout(delayDebounceFn);
   }, [globalSearchQuery]);
@@ -118,10 +274,23 @@ export default function SearchDashboard({
     return likedTracks.some((t) => t.id === track.id);
   };
 
+  const handleClear = () => {
+    setSearched(false);
+    setSearchQuery("");
+    setResults([]);
+    setAlbumResults([]);
+    setArtistResults([]);
+    setTopResult(null);
+    setUserResults([]);
+    setActiveCategory("all");
+  };
+
+  const hasAnyResults = results.length > 0 || albumResults.length > 0 || artistResults.length > 0 || userResults.length > 0;
+
   return (
     <div id="search-dashboard" className="flex-1 overflow-y-auto p-6 text-white bg-zinc-900 select-none relative custom-scrollbar">
       
-      {/* Immersive Dynamic Backdrop Glow (Apple Music Style) */}
+      {/* Dynamic Ambient Backdrop Glow */}
       {currentTrack && (
         <div className="absolute top-0 left-0 right-0 h-[450px] overflow-hidden pointer-events-none opacity-[0.18] filter blur-[110px] transition-all duration-1000 z-0">
           <img 
@@ -135,209 +304,795 @@ export default function SearchDashboard({
       )}
 
       {/* Header Search Info */}
-      <div className="max-w-2xl mb-8 relative z-10">
+      <div className="max-w-2xl mb-6 relative z-10">
         <h3 className="text-2xl font-extrabold tracking-tight">Search</h3>
         {!searchQuery && (
           <p className="text-xs text-zinc-400 mt-1.5 leading-normal">
-            Type anything in the top search bar above to search for tracks, artists, and albums in real time.
+            Search for albums, songs, and artists in real time. (e.g. "Suraa", "After Hours", "Mani Sharma")
           </p>
         )}
       </div>
+
+      {/* Category Filter Chips (Spotify-Style) */}
+      {searched && !loading && hasAnyResults && (
+        <div className="flex items-center gap-2 overflow-x-auto custom-scrollbar pb-1 mb-6 relative z-10">
+          <button
+            onClick={() => setActiveCategory("all")}
+            className={`px-4 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+              activeCategory === "all"
+                ? "bg-white text-black shadow-md shadow-white/10"
+                : "bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700/80 hover:text-white"
+            }`}
+          >
+            All
+          </button>
+          {results.length > 0 && (
+            <button
+              onClick={() => setActiveCategory("tracks")}
+              className={`px-4 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                activeCategory === "tracks"
+                  ? "bg-white text-black shadow-md shadow-white/10"
+                  : "bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700/80 hover:text-white"
+              }`}
+            >
+              Songs ({results.length})
+            </button>
+          )}
+          {albumResults.length > 0 && (
+            <button
+              onClick={() => setActiveCategory("albums")}
+              className={`px-4 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                activeCategory === "albums"
+                  ? "bg-white text-black shadow-md shadow-white/10"
+                  : "bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700/80 hover:text-white"
+              }`}
+            >
+              Albums ({albumResults.length})
+            </button>
+          )}
+          {artistResults.length > 0 && (
+            <button
+              onClick={() => setActiveCategory("artists")}
+              className={`px-4 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                activeCategory === "artists"
+                  ? "bg-white text-black shadow-md shadow-white/10"
+                  : "bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700/80 hover:text-white"
+              }`}
+            >
+              Artists ({artistResults.length})
+            </button>
+          )}
+          {userResults.length > 0 && (
+            <button
+              onClick={() => setActiveCategory("profiles")}
+              className={`px-4 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                activeCategory === "profiles"
+                  ? "bg-white text-black shadow-md shadow-white/10"
+                  : "bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700/80 hover:text-white"
+              }`}
+            >
+              Profiles ({userResults.length})
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Loading state */}
       {loading && (
         <div className="flex flex-col items-center justify-center py-20 text-zinc-400 relative z-10">
           <Loader2 className="animate-spin text-violet-400 mb-4" size={32} />
-          <p className="text-sm font-semibold">Searching catalog...</p>
-          <p className="text-xs text-zinc-500 mt-1">Finding top audio feeds for your search.</p>
+          <p className="text-sm font-semibold">Searching music & albums...</p>
+          <p className="text-xs text-zinc-500 mt-1">Classifying songs, albums, and artist discographies.</p>
         </div>
       )}
 
-
+      {/* Error notification */}
+      {errorMsg && (
+        <div className="flex items-center gap-2 text-amber-400/90 bg-amber-500/5 border border-amber-500/10 p-3 rounded-lg mb-4 text-xs font-medium relative z-10">
+          <AlertCircle size={15} />
+          <span>{errorMsg}</span>
+        </div>
+      )}
 
       {/* Search results */}
       {searched && !loading && (
-        <div className="space-y-6 relative z-10">
-          
-          {/* Profiles Section */}
-          {userResults.length > 0 && (
-            <div className="bg-zinc-900/25 border border-zinc-800/40 rounded-2xl p-5 shadow">
-              <h4 className="text-xs font-mono font-extrabold text-zinc-500 uppercase tracking-widest mb-4">Profiles</h4>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-                {userResults.map((user) => (
-                  <div
-                    key={user.username}
-                    onClick={() => onUserProfileClick?.(user.username)}
-                    className="bg-zinc-950/20 hover:bg-zinc-900/60 border border-zinc-900/40 hover:border-zinc-800/80 p-4 rounded-2xl flex flex-col items-center text-center gap-3 transition cursor-pointer select-none group hover:scale-[1.02] duration-200"
-                  >
-                    <div className="w-16 h-16 rounded-full overflow-hidden border border-zinc-800 bg-zinc-900 flex items-center justify-center shrink-0 text-2xl relative shadow-md">
-                      {user.avatar.startsWith("data:image") ? (
-                        <img src={user.avatar} className="w-full h-full object-cover" alt="" />
-                      ) : (
-                        user.avatar
-                      )}
-                    </div>
-                    <div className="min-w-0 w-full">
-                      <p className="font-bold text-zinc-200 text-sm truncate group-hover:text-violet-400 transition leading-none">
-                        {user.username}
-                      </p>
-                      <span className={`text-[8px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border mt-2 inline-block leading-none ${
-                        user.tier === "VIP" 
-                          ? "bg-amber-500/10 text-amber-400 border-amber-500/25" 
-                          : (user.tier === "Aero+" || user.tier === "Premium")
-                            ? "bg-violet-500/10 text-violet-400 border-violet-500/25" 
-                            : "bg-zinc-800 text-zinc-500 border-zinc-800"
-                      }`}>
-                        {user.tier === "Free" ? "Standard" : (user.tier === "Premium" ? "Aero+" : user.tier)}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+        <div className="space-y-8 relative z-10">
 
-          <div className="bg-zinc-900/40 border border-zinc-800/40 rounded-2xl p-5 shadow">
-            <div className="flex items-center justify-between mb-4">
-              <h4 className="text-lg font-bold text-zinc-200">Track Results</h4>
-              <button
-                onClick={() => {
-                  setSearched(false);
-                  setSearchQuery("");
-                  setResults([]);
-                  setUserResults([]);
-                }}
-                className="text-xs text-zinc-500 hover:text-white transition font-semibold"
-              >
-                Clear Results
-              </button>
-            </div>
-
-          {errorMsg && (
-            <div className="flex items-center gap-2 text-amber-400/90 bg-amber-500/5 border border-amber-500/10 p-3 rounded-lg mb-4 text-xs font-medium">
-              <AlertCircle size={15} />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          {results.length === 0 ? (
-            <div className="text-center py-16 text-zinc-500">
-              <Music size={40} className="mx-auto mb-3 opacity-30 animate-pulse" />
-              <p className="text-sm font-semibold">No direct streams found for "{searchQuery}"</p>
-              <p className="text-xs text-zinc-600 mt-1">Try refining your terms, or type an artist name.</p>
+          {!hasAnyResults ? (
+            <div className="text-center py-20 text-zinc-500">
+              <Music size={44} className="mx-auto mb-3 opacity-30 animate-pulse" />
+              <p className="text-base font-semibold text-zinc-300">No results found for "{searchQuery}"</p>
+              <p className="text-xs text-zinc-500 mt-1.5">Try checking your spelling, or searching with artist or album name.</p>
             </div>
           ) : (
-            <div className="flex flex-col gap-1">
-              {results.map((track, idx) => {
-                const isSelected = currentTrack?.id === track.id;
-                const liked = isTrackLiked(track);
-
-                return (
-                  <div
-                    key={track.id + "-" + idx}
-                    className={`flex items-center gap-4 p-3 rounded-xl hover:bg-zinc-800/30 transition border-b border-zinc-900/40 last:border-0 group ${
-                      isSelected ? "bg-zinc-800/20 text-violet-400" : ""
-                    }`}
-                  >
-                    {/* Thumbnail & Play Overlay */}
-                    <div className="w-12 h-12 bg-zinc-800 rounded-lg overflow-hidden shrink-0 border border-zinc-700/20 relative group-hover:scale-105 transition shadow">
-                      <img
-                        src={track.thumbnail}
-                        alt={track.title}
-                        className="w-full h-full object-cover"
-                        referrerPolicy="no-referrer"
-                      />
-                      <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                        <button
+            <>
+              {/* ========================================================= */}
+              {/* VIEW: "ALL" (Default Spotify Categorized View)           */}
+              {/* ========================================================= */}
+              {activeCategory === "all" && (
+                <div className="space-y-8">
+                  {/* Top Result + Songs Side-by-Side */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                    
+                    {/* Top Result Card */}
+                    {topResult && (
+                      <div className="lg:col-span-5 flex flex-col h-full">
+                        <div className="flex items-center justify-between mb-3">
+                          <h4 className="text-lg font-extrabold text-white">Top Result</h4>
+                        </div>
+                        <div
                           onClick={() => {
-                            if (isSelected) {
-                              onPlayPauseToggle();
+                            if (topResult.type === "album") {
+                              const alb = topResult.item as AlbumSearchResult;
+                              onAlbumClick?.(alb.title, alb.artist, alb.thumbnail);
+                            } else if (topResult.type === "artist") {
+                              const art = topResult.item as ArtistSearchResult;
+                              onArtistClick?.(art.name);
                             } else {
-                              onTrackSelect(track, results);
+                              const tr = topResult.item as Track;
+                              onTrackSelect(tr, results);
                             }
                           }}
-                          className="bg-white text-black p-1.5 rounded-full hover:scale-110 active:scale-95 transition cursor-pointer"
+                          className="bg-zinc-900/50 hover:bg-zinc-800/70 border border-zinc-800/60 hover:border-zinc-700/80 p-6 rounded-2xl flex flex-col justify-between flex-1 relative group cursor-pointer transition duration-300 shadow-xl"
                         >
-                          {isSelected && isPlaying ? (
-                            <Pause size={14} fill="black" />
-                          ) : (
-                            <Play size={14} fill="black" />
+                          <div className="flex flex-col gap-4">
+                            <div className={`w-28 h-28 overflow-hidden shadow-2xl shrink-0 bg-zinc-800 border border-zinc-700/30 ${
+                              topResult.type === "artist" ? "rounded-full" : "rounded-xl"
+                            }`}>
+                              <img
+                                src={topResult.thumbnail || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop"}
+                                alt={topResult.title}
+                                className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                                referrerPolicy="no-referrer"
+                              />
+                            </div>
+                            <div>
+                              <h3 className="text-2xl font-black text-white tracking-tight line-clamp-2 group-hover:text-violet-400 transition">
+                                {topResult.title}
+                              </h3>
+                              <p className="text-zinc-400 text-sm mt-1.5 font-medium truncate">
+                                {topResult.subtitle}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between mt-6">
+                            <span className="text-[10px] font-mono font-extrabold uppercase tracking-widest px-3 py-1 rounded-full bg-zinc-950/80 text-zinc-300 border border-zinc-800">
+                              {topResult.type}
+                            </span>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (topResult.type === "album") {
+                                  const alb = topResult.item as AlbumSearchResult;
+                                  onAlbumClick?.(alb.title, alb.artist, alb.thumbnail);
+                                } else if (topResult.type === "artist") {
+                                  const art = topResult.item as ArtistSearchResult;
+                                  onArtistClick?.(art.name);
+                                } else {
+                                  const tr = topResult.item as Track;
+                                  if (currentTrack?.id === tr.id) {
+                                    onPlayPauseToggle();
+                                  } else {
+                                    onTrackSelect(tr, results);
+                                  }
+                                }
+                              }}
+                              className="w-12 h-12 rounded-full bg-violet-600 hover:bg-violet-500 shadow-2xl shadow-violet-900/40 flex items-center justify-center text-white transform transition duration-200 hover:scale-105 active:scale-95 cursor-pointer"
+                              title={topResult.type === "track" && currentTrack?.id === topResult.id && isPlaying ? "Pause" : "Play"}
+                            >
+                              {topResult.type === "track" && currentTrack?.id === topResult.id && isPlaying ? (
+                                <Pause size={20} fill="white" />
+                              ) : (
+                                <Play size={20} fill="white" className="ml-0.5" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Songs Section (Top 4 tracks) */}
+                    {results.length > 0 && (
+                      <div className={`${topResult ? "lg:col-span-7" : "lg:col-span-12"} flex flex-col`}>
+                        <div className="flex items-center justify-between mb-3">
+                          <h4 className="text-lg font-extrabold text-white">Songs</h4>
+                          {results.length > 4 && (
+                            <button
+                              onClick={() => setActiveCategory("tracks")}
+                              className="text-xs font-semibold text-zinc-400 hover:text-white transition flex items-center gap-1 cursor-pointer"
+                            >
+                              <span>See all</span>
+                              <ChevronRight size={14} />
+                            </button>
                           )}
-                        </button>
+                        </div>
+                        <div className="bg-zinc-900/30 border border-zinc-800/40 rounded-2xl p-2.5 flex flex-col gap-1">
+                          {results.slice(0, 4).map((track, idx) => (
+                            <TrackRow
+                              key={track.id + "-" + idx}
+                              track={track}
+                              isSelected={currentTrack?.id === track.id}
+                              isPlaying={isPlaying}
+                              liked={isTrackLiked(track)}
+                              isDownloaded={downloadedTracks.some((t) => t.id === track.id)}
+                              onSelect={() => onTrackSelect(track, results)}
+                              onPlayPause={onPlayPauseToggle}
+                              onToggleLike={() => onToggleLike(track)}
+                              onDownload={() => onDownloadTrack(track)}
+                              onArtistClick={onArtistClick}
+                              onAlbumClick={onAlbumClick}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Albums Section (Cards Carousel/Grid) */}
+                  {albumResults.length > 0 && (
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Disc size={20} className="text-violet-400" />
+                          <h4 className="text-xl font-extrabold text-white tracking-tight">Albums</h4>
+                        </div>
+                        {albumResults.length > 5 && (
+                          <button
+                            onClick={() => setActiveCategory("albums")}
+                            className="text-xs font-semibold text-zinc-400 hover:text-white transition flex items-center gap-1 cursor-pointer"
+                          >
+                            <span>See all ({albumResults.length})</span>
+                            <ChevronRight size={14} />
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                        {albumResults.slice(0, 5).map((album) => (
+                          <AlbumCard
+                            key={album.id}
+                            album={album}
+                            onClick={() => onAlbumClick?.(album.title, album.artist, album.thumbnail)}
+                          />
+                        ))}
                       </div>
                     </div>
+                  )}
 
-                    {/* Metadata */}
-                    <div className="flex-1 min-w-0">
-                      <p
-                        className={`font-semibold truncate cursor-pointer hover:underline text-sm md:text-base ${
-                          isSelected ? "text-violet-400" : "text-white"
-                        }`}
-                        onClick={() => onTrackSelect(track, results)}
-                      >
-                        {track.title}
-                      </p>
-                      <p className="text-zinc-500 text-xs truncate">
-                        <span 
-                          onClick={() => onArtistClick && onArtistClick(track.artist)}
-                          className="hover:underline cursor-pointer hover:text-zinc-300 transition"
-                        >
-                          {track.artist}
-                        </span> • <span 
-                          onClick={() => onAlbumClick && onAlbumClick(track.album || "Single", track.artist, track.thumbnail)}
-                          className="text-zinc-600 font-mono hover:underline cursor-pointer hover:text-zinc-400 transition"
-                        >
-                          {track.album}
-                        </span>
-                      </p>
-                    </div>
-
-                    {/* Playable Indicator */}
-                    <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-mono text-zinc-500 bg-zinc-800/40 border border-zinc-800 px-2 py-0.5 rounded">
-                      <Sparkles size={11} className="text-violet-500" />
-                      <span>Stream Verified</span>
-                    </div>
-
-                    {/* Duration */}
-                    <div className="font-mono text-xs text-zinc-500 w-12 text-right">
-                      {track.duration}
-                    </div>
-
-                    {/* Like & Play Quick button */}
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        onClick={() => onToggleLike(track)}
-                        className={`transition cursor-pointer p-1.5 rounded-full hover:bg-zinc-800/50 ${
-                          liked ? "text-violet-500 scale-110" : "text-zinc-600 hover:text-zinc-300"
-                        }`}
-                        title={liked ? "Unlike Song" : "Like Song"}
-                      >
-                        <Heart size={16} fill={liked ? "currentColor" : "none"} />
-                      </button>
-                      <button
-                        onClick={() => onDownloadTrack(track)}
-                        className={`transition cursor-pointer p-1.5 rounded-full hover:bg-zinc-800/50 ${
-                          downloadedTracks.some((t) => t.id === track.id)
-                            ? "text-violet-400"
-                            : "text-zinc-600 hover:text-zinc-300"
-                        }`}
-                        title={downloadedTracks.some((t) => t.id === track.id) ? "Downloaded for Offline Playback" : "Download MP3 / Offline"}
-                      >
-                        {downloadedTracks.some((t) => t.id === track.id) ? (
-                          <Check size={16} className="stroke-[3]" />
-                        ) : (
-                          <Download size={16} />
+                  {/* Artists Section (Circular Cards) */}
+                  {artistResults.length > 0 && (
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <User size={20} className="text-violet-400" />
+                          <h4 className="text-xl font-extrabold text-white tracking-tight">Artists</h4>
+                        </div>
+                        {artistResults.length > 5 && (
+                          <button
+                            onClick={() => setActiveCategory("artists")}
+                            className="text-xs font-semibold text-zinc-400 hover:text-white transition flex items-center gap-1 cursor-pointer"
+                          >
+                            <span>See all ({artistResults.length})</span>
+                            <ChevronRight size={14} />
+                          </button>
                         )}
-                      </button>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                        {artistResults.slice(0, 5).map((artist) => (
+                          <ArtistCard
+                            key={artist.id}
+                            artist={artist}
+                            onClick={() => onArtistClick?.(artist.name)}
+                          />
+                        ))}
+                      </div>
                     </div>
+                  )}
+
+                  {/* Profiles Section */}
+                  {userResults.length > 0 && (
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xl font-extrabold text-white tracking-tight">Profiles</h4>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                        {userResults.slice(0, 5).map((user) => (
+                          <UserProfileCard
+                            key={user.username}
+                            user={user}
+                            onClick={() => onUserProfileClick?.(user.username)}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ========================================================= */}
+              {/* VIEW: "TRACKS" (Full Songs View)                         */}
+              {/* ========================================================= */}
+              {activeCategory === "tracks" && (
+                <div className="bg-zinc-900/40 border border-zinc-800/40 rounded-2xl p-5 shadow">
+                  <div className="flex items-center justify-between mb-4">
+                    <h4 className="text-xl font-extrabold text-white">All Songs ({results.length})</h4>
+                    <button
+                      onClick={handleClear}
+                      className="text-xs text-zinc-500 hover:text-white transition font-semibold"
+                    >
+                      Clear
+                    </button>
                   </div>
-                );
-              })}
-            </div>
+                  <div className="flex flex-col gap-1">
+                    {results.map((track, idx) => (
+                      <TrackRow
+                        key={track.id + "-" + idx}
+                        track={track}
+                        isSelected={currentTrack?.id === track.id}
+                        isPlaying={isPlaying}
+                        liked={isTrackLiked(track)}
+                        isDownloaded={downloadedTracks.some((t) => t.id === track.id)}
+                        onSelect={() => onTrackSelect(track, results)}
+                        onPlayPause={onPlayPauseToggle}
+                        onToggleLike={() => onToggleLike(track)}
+                        onDownload={() => onDownloadTrack(track)}
+                        onArtistClick={onArtistClick}
+                        onAlbumClick={onAlbumClick}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* ========================================================= */}
+              {/* VIEW: "ALBUMS" (Full Albums View)                        */}
+              {/* ========================================================= */}
+              {activeCategory === "albums" && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xl font-extrabold text-white">All Albums ({albumResults.length})</h4>
+                    <button
+                      onClick={handleClear}
+                      className="text-xs text-zinc-500 hover:text-white transition font-semibold"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                    {albumResults.map((album) => (
+                      <AlbumCard
+                        key={album.id}
+                        album={album}
+                        onClick={() => onAlbumClick?.(album.title, album.artist, album.thumbnail)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* ========================================================= */}
+              {/* VIEW: "ARTISTS" (Full Artists View)                      */}
+              {/* ========================================================= */}
+              {activeCategory === "artists" && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xl font-extrabold text-white">All Artists ({artistResults.length})</h4>
+                    <button
+                      onClick={handleClear}
+                      className="text-xs text-zinc-500 hover:text-white transition font-semibold"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                    {artistResults.map((artist) => (
+                      <ArtistCard
+                        key={artist.id}
+                        artist={artist}
+                        onClick={() => onArtistClick?.(artist.name)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* ========================================================= */}
+              {/* VIEW: "PROFILES" (Full User Profiles View)                */}
+              {/* ========================================================= */}
+              {activeCategory === "profiles" && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xl font-extrabold text-white">All Profiles ({userResults.length})</h4>
+                    <button
+                      onClick={handleClear}
+                      className="text-xs text-zinc-500 hover:text-white transition font-semibold"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                    {userResults.map((user) => (
+                      <UserProfileCard
+                        key={user.username}
+                        user={user}
+                        onClick={() => onUserProfileClick?.(user.username)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+        </div>
+      )}
+
+      {/* Spotify Signature "Browse All" Category Tiles (Shown when not searched) */}
+      {!searched && !loading && (
+        <div className="space-y-6 relative z-10 anim-fade-in mt-2">
+          <div className="flex items-center justify-between">
+            <h4 className="text-xl font-extrabold text-white tracking-tight">Browse All</h4>
+            <span className="text-xs text-zinc-500 font-medium">Explore genres & moods</span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5 sm:gap-4">
+            {[
+              {
+                name: "Pop Hits",
+                query: "Pop Hits",
+                gradient: "from-pink-600 to-rose-700",
+                image: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=200&h=200&fit=crop"
+              },
+              {
+                name: "Hip-Hop & Rap",
+                query: "Hip Hop",
+                gradient: "from-amber-600 to-orange-800",
+                image: "https://images.unsplash.com/photo-1501386761578-eac5c94b800a?w=200&h=200&fit=crop"
+              },
+              {
+                name: "Bollywood",
+                query: "Bollywood Hits",
+                gradient: "from-red-600 to-orange-600",
+                image: "https://images.unsplash.com/photo-1524492412937-b28074a5d7da?w=200&h=200&fit=crop"
+              },
+              {
+                name: "Tamil Kollywood",
+                query: "Tamil Hits",
+                gradient: "from-indigo-600 to-blue-800",
+                image: "https://images.unsplash.com/photo-1608976328267-e673d3ec06ce?w=200&h=200&fit=crop"
+              },
+              {
+                name: "Telugu Cinema",
+                query: "Telugu Hits",
+                gradient: "from-emerald-600 to-teal-800",
+                image: "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=200&h=200&fit=crop"
+              },
+              {
+                name: "Rock Classics",
+                query: "Rock Classics",
+                gradient: "from-stone-700 to-zinc-900",
+                image: "https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=200&h=200&fit=crop"
+              },
+              {
+                name: "Midnight Lo-Fi",
+                query: "Lofi Study Beats",
+                gradient: "from-purple-800 to-indigo-900",
+                image: "https://images.unsplash.com/photo-1494232410401-ad00d5433cfa?w=200&h=200&fit=crop"
+              },
+              {
+                name: "EDM & Dance",
+                query: "EDM Festival Hits",
+                gradient: "from-cyan-600 to-blue-700",
+                image: "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=200&h=200&fit=crop"
+              },
+              {
+                name: "K-Pop",
+                query: "K-Pop Essentials",
+                gradient: "from-violet-600 to-fuchsia-700",
+                image: "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=200&h=200&fit=crop"
+              },
+              {
+                name: "Workout & Gym",
+                query: "Workout Motivation EDM",
+                gradient: "from-red-700 to-rose-900",
+                image: "https://images.unsplash.com/photo-1476480862126-209bfaa8edc8?w=200&h=200&fit=crop"
+              },
+              {
+                name: "Acoustic & Chill",
+                query: "Soft Acoustic",
+                gradient: "from-teal-700 to-green-900",
+                image: "https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=200&h=200&fit=crop"
+              },
+              {
+                name: "Malayalam Hits",
+                query: "Malayalam Hits",
+                gradient: "from-yellow-700 to-amber-900",
+                image: "https://images.unsplash.com/photo-1528459801416-a9e53bbf4e17?w=200&h=200&fit=crop"
+              }
+            ].map((tile) => (
+              <div
+                key={tile.name}
+                onClick={() => {
+                  setSearchQuery(tile.query);
+                  handleSearch(tile.query);
+                }}
+                className={`relative h-28 sm:h-32 rounded-xl p-3.5 bg-gradient-to-br ${tile.gradient} overflow-hidden cursor-pointer select-none transition-all duration-300 hover:scale-[1.03] active:scale-[0.98] shadow-lg group border border-white/10`}
+              >
+                <h5 className="font-extrabold text-base sm:text-lg text-white max-w-[70%] leading-tight tracking-tight drop-shadow-sm">
+                  {tile.name}
+                </h5>
+                <div className="absolute -right-3 -bottom-3 w-16 h-16 sm:w-20 sm:h-20 rounded-md overflow-hidden shadow-2xl transform rotate-[25deg] group-hover:rotate-[20deg] group-hover:scale-110 transition-transform duration-300 pointer-events-none">
+                  <img
+                    src={tile.image}
+                    alt={tile.name}
+                    className="w-full h-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Helper Sub-Components
+// ---------------------------------------------------------------------------
+
+function TrackRow({
+  track,
+  isSelected,
+  isPlaying,
+  liked,
+  isDownloaded,
+  onSelect,
+  onPlayPause,
+  onToggleLike,
+  onDownload,
+  onArtistClick,
+  onAlbumClick,
+}: {
+  track: Track;
+  isSelected: boolean;
+  isPlaying: boolean;
+  liked: boolean;
+  isDownloaded: boolean;
+  onSelect: () => void;
+  onPlayPause: () => void;
+  onToggleLike: () => void;
+  onDownload: () => void;
+  onArtistClick?: (artist: string) => void;
+  onAlbumClick?: (album: string, artist: string, thumb?: string) => void;
+}) {
+  return (
+    <div
+      className={`flex items-center gap-3 sm:gap-4 p-2.5 rounded-xl hover:bg-zinc-800/40 transition border-b border-zinc-900/40 last:border-0 group ${
+        isSelected ? "bg-zinc-800/30 text-violet-400" : ""
+      }`}
+    >
+      {/* Thumbnail & Play Overlay */}
+      <div className="w-11 h-11 bg-zinc-800 rounded-lg overflow-hidden shrink-0 border border-zinc-700/20 relative group-hover:scale-105 transition shadow">
+        <img
+          src={track.thumbnail}
+          alt={track.title}
+          className="w-full h-full object-cover"
+          referrerPolicy="no-referrer"
+        />
+        <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
+          <button
+            onClick={() => {
+              if (isSelected) {
+                onPlayPause();
+              } else {
+                onSelect();
+              }
+            }}
+            className="bg-white text-black p-1.5 rounded-full hover:scale-110 active:scale-95 transition cursor-pointer"
+          >
+            {isSelected && isPlaying ? (
+              <Pause size={13} fill="black" />
+            ) : (
+              <Play size={13} fill="black" />
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* Metadata */}
+      <div className="flex-1 min-w-0 pr-1">
+        <p
+          className={`font-semibold cursor-pointer hover:underline text-sm line-clamp-2 leading-snug break-words ${
+            isSelected ? "text-violet-400" : "text-white"
+          }`}
+          onClick={onSelect}
+        >
+          {track.title}
+        </p>
+        <p className="text-zinc-500 text-xs truncate mt-0.5">
+          <span 
+            onClick={() => onArtistClick && onArtistClick(track.artist)}
+            className="hover:underline cursor-pointer hover:text-zinc-300 transition"
+          >
+            {track.artist}
+          </span>
+          {track.album && (
+            <>
+              {" "}•{" "}
+              <span 
+                onClick={() => onAlbumClick && onAlbumClick(track.album || "Single", track.artist, track.thumbnail)}
+                className="text-zinc-500 hover:underline cursor-pointer hover:text-zinc-300 transition"
+              >
+                {track.album}
+              </span>
+            </>
+          )}
+        </p>
+      </div>
+
+      {/* Stream Verified pill */}
+      <div className="hidden sm:flex items-center gap-1 text-[10px] font-mono text-zinc-500 bg-zinc-800/40 border border-zinc-800 px-2 py-0.5 rounded">
+        <Sparkles size={10} className="text-violet-400" />
+        <span>Audio</span>
+      </div>
+
+      {/* Duration */}
+      <div className="font-mono text-xs text-zinc-500 w-11 text-right">
+        {track.duration}
+      </div>
+
+      {/* Like & Download quick buttons */}
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          onClick={onToggleLike}
+          className={`transition cursor-pointer p-1.5 rounded-full hover:bg-zinc-800/60 ${
+            liked ? "text-violet-500 scale-110" : "text-zinc-600 hover:text-zinc-300"
+          }`}
+          title={liked ? "Unlike Song" : "Like Song"}
+        >
+          <Heart size={15} fill={liked ? "currentColor" : "none"} />
+        </button>
+        <button
+          onClick={onDownload}
+          className={`transition cursor-pointer p-1.5 rounded-full hover:bg-zinc-800/60 ${
+            isDownloaded
+              ? "text-violet-400"
+              : "text-zinc-600 hover:text-zinc-300"
+          }`}
+          title={isDownloaded ? "Downloaded for Offline Playback" : "Download MP3 / Offline"}
+        >
+          {isDownloaded ? (
+            <Check size={15} className="stroke-[3]" />
+          ) : (
+            <Download size={15} />
+          )}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function AlbumCard({
+  album,
+  onClick,
+}: {
+  album: AlbumSearchResult;
+  onClick: () => void;
+}) {
+  return (
+    <div
+      onClick={onClick}
+      className="bg-zinc-900/50 hover:bg-zinc-800/70 border border-zinc-800/50 hover:border-zinc-700/80 p-3.5 rounded-2xl flex flex-col gap-3 transition duration-300 cursor-pointer select-none group shadow-lg"
+    >
+      <div className="w-full aspect-square rounded-xl overflow-hidden bg-zinc-800 shadow-md relative group-hover:shadow-violet-950/30">
+        <img
+          src={album.thumbnail || "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop"}
+          alt={album.title}
+          className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+          referrerPolicy="no-referrer"
+        />
+        {/* Floating Play Overlay on hover */}
+        <div className="absolute right-2.5 bottom-2.5 opacity-0 group-hover:opacity-100 transform translate-y-2 group-hover:translate-y-0 transition duration-200">
+          <div className="w-10 h-10 rounded-full bg-violet-600 hover:bg-violet-500 shadow-xl flex items-center justify-center text-white">
+            <Play size={16} fill="white" className="ml-0.5" />
+          </div>
+        </div>
+      </div>
+      <div className="min-w-0">
+        <p className="font-bold text-white text-sm truncate group-hover:text-violet-400 transition leading-snug">
+          {album.title}
+        </p>
+        <p className="text-zinc-400 text-xs truncate mt-0.5">
+          {album.artist}
+        </p>
+        <div className="flex items-center gap-2 mt-2">
+          <span className="text-[9px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700/40">
+            Album
+          </span>
+          {album.year && (
+            <span className="text-[10px] text-zinc-500 font-mono">
+              {album.year}
+            </span>
           )}
         </div>
       </div>
-      )}
+    </div>
+  );
+}
+
+function ArtistCard({
+  artist,
+  onClick,
+}: {
+  artist: ArtistSearchResult;
+  onClick: () => void;
+}) {
+  return (
+    <div
+      onClick={onClick}
+      className="bg-zinc-900/50 hover:bg-zinc-800/70 border border-zinc-800/50 hover:border-zinc-700/80 p-4 rounded-2xl flex flex-col items-center text-center gap-3 transition duration-300 cursor-pointer select-none group shadow-lg"
+    >
+      <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full overflow-hidden bg-zinc-800 shadow-md border-2 border-zinc-700/40 group-hover:border-violet-500/60 transition duration-300 shrink-0">
+        {artist.image ? (
+          <img
+            src={artist.image}
+            alt={artist.name}
+            className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+            referrerPolicy="no-referrer"
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-zinc-500">
+            <User size={36} />
+          </div>
+        )}
+      </div>
+      <div className="min-w-0 w-full">
+        <p className="font-bold text-white text-sm truncate group-hover:text-violet-400 transition">
+          {artist.name}
+        </p>
+        <span className="text-[10px] font-mono text-zinc-400 mt-1 inline-block">
+          {artist.role || "Artist"}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function UserProfileCard({
+  user,
+  onClick,
+}: {
+  user: any;
+  onClick: () => void;
+}) {
+  return (
+    <div
+      onClick={onClick}
+      className="bg-zinc-900/50 hover:bg-zinc-800/70 border border-zinc-800/50 hover:border-zinc-700/80 p-4 rounded-2xl flex flex-col items-center text-center gap-3 transition cursor-pointer select-none group hover:scale-[1.02] duration-200 shadow-lg"
+    >
+      <div className="w-16 h-16 rounded-full overflow-hidden border border-zinc-800 bg-zinc-900 flex items-center justify-center shrink-0 text-2xl relative shadow-md">
+        {user.avatar && user.avatar.startsWith("data:image") ? (
+          <img src={user.avatar} className="w-full h-full object-cover" alt="" />
+        ) : (
+          user.avatar || <User size={24} />
+        )}
+      </div>
+      <div className="min-w-0 w-full">
+        <p className="font-bold text-zinc-200 text-sm truncate group-hover:text-violet-400 transition leading-none">
+          {user.username}
+        </p>
+        <span className={`text-[8px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border mt-2 inline-block leading-none ${
+          user.tier === "VIP" 
+            ? "bg-amber-500/10 text-amber-400 border-amber-500/25" 
+            : (user.tier === "Aero+" || user.tier === "Premium")
+              ? "bg-violet-500/10 text-violet-400 border-violet-500/25" 
+              : "bg-zinc-800 text-zinc-500 border-zinc-800"
+        }`}>
+          {user.tier === "Free" ? "Standard" : (user.tier === "Premium" ? "Aero+" : user.tier)}
+        </span>
+      </div>
     </div>
   );
 }

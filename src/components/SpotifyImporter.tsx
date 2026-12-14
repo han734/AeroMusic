@@ -180,6 +180,7 @@ export default function SpotifyImporter({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ playlistName, tracks: parsedTracks }),
+          timeout: 180000, // 3 minutes timeout for large playlists
         });
 
         const data = await response.json();
@@ -196,7 +197,11 @@ export default function SpotifyImporter({
           setFileError(data.error || "Failed to resolve tracks on the server.");
         }
       } catch (err: any) {
-        setFileError(err.message || "An error occurred while parsing the file.");
+        let errorMsg = err?.message || "An error occurred while parsing the file.";
+        if (errorMsg.toLowerCase().includes("aborted") || errorMsg.toLowerCase().includes("timeout")) {
+          errorMsg = "Import request timed out. Please check your network connection and try again.";
+        }
+        setFileError(errorMsg);
       } finally {
         setLoading(false);
       }

@@ -12,43 +12,9 @@ foreach ($folder in $foldersToClean) {
 
 # 1.5 Auto-detect LAN IP and save it for mobile builds
 Write-Host "Auto-detecting local LAN IP address..."
-# 1. Generate default_endpoint.ts (Check for cloud URL in .env, otherwise fallback to LAN IP)
-try {
-    $cloudUrl = $null
-    if (Test-Path ".env") {
-        $envContent = Get-Content -Path ".env"
-        foreach ($line in $envContent) {
-            if ($line -match "^AERO_CLOUD_URL=`"?(http[^`"\s]+)`"?") {
-                $cloudUrl = $Matches[1]
-                break
-            }
-        }
-    }
-
-    if ($cloudUrl) {
-        Write-Host "Detected cloud URL configuration: $cloudUrl"
-        $endpointContent = "export const DEFAULT_API_ENDPOINT = '$cloudUrl';"
-    } else {
-        $lanIp = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { 
-            $_.IPAddress -notlike "127.*" -and 
-            $_.InterfaceAlias -notlike "*Loopback*" -and 
-            $_.IPAddress -notlike "169.254.*" -and 
-            $_.InterfaceAlias -notlike "*Virtual*" -and 
-            $_.InterfaceAlias -notlike "*vEthernet*" 
-        } | Select-Object -First 1).IPAddress
-        
-        if (-not $lanIp) {
-            $lanIp = "localhost"
-        }
-        Write-Host "Detected LAN IP: $lanIp"
-        $endpointContent = "export const DEFAULT_API_ENDPOINT = 'http://$($lanIp):3000';"
-    }
-    
-    Set-Content -Path "src/lib/default_endpoint.ts" -Value $endpointContent -Force
-} catch {
-    Write-Warning "Failed to set default endpoint. Falling back to empty endpoint."
-    Set-Content -Path "src/lib/default_endpoint.ts" -Value "export const DEFAULT_API_ENDPOINT = '';" -Force
-}
+# 1. Generate default_endpoint.ts (Check for cloud URL in .env, otherwise fallback to LAN IP via node)
+Write-Host "Configuring default API endpoint..."
+& node scripts/update_endpoint.cjs
 
 # 2. Build Vite Frontend and Server
 Write-Host "Building web application and backend server..."

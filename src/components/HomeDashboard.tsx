@@ -1,8 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Play, Pause, Heart, Clock, Music, Sparkles, Download, Check, Trash2, TrendingUp, Globe, MapPin, Compass, Flame, FolderArchive, FileDown, CheckCircle, Radio, Camera, Sliders, Volume2, Zap, Layers, RefreshCw, ExternalLink, Lock, Unlock } from "lucide-react";
 import JSZip from "jszip";
 import { Track, Playlist } from "../types";
-import { aeroFetch, saveApiBaseUrl, getPlaceholderUrl } from "../lib/api";
+import { aeroFetch, saveApiBaseUrl, getPlaceholderUrl, getApiBaseUrl } from "../lib/api";
+import { getUserListeningProfile, getDaylistMeta, getDailyMixMeta } from "../lib/recommendationEngine";
+import { ytMusicGetCurated, ytMusicGetCharts, ytMusicSearchSongs, ytMusicGetTrackRadio } from "../lib/ytMusicService";
 import AuthPanel from "./AuthPanel";
 
 interface EQSliders {
@@ -90,6 +92,14 @@ export default function HomeDashboard({
   const [apiEndpoint, setApiEndpoint] = useState<string>("");
   const [isSaved, setIsSaved] = useState<boolean>(false);
 
+  // Dynamic user listening profile & personalized playlist metadata
+  const listeningProfile = useMemo(
+    () => getUserListeningProfile(currentUser?.username, likedTracks),
+    [currentUser, likedTracks, currentTrack]
+  );
+  const daylistMeta = useMemo(() => getDaylistMeta(listeningProfile), [listeningProfile]);
+  const dailyMixMeta = useMemo(() => getDailyMixMeta(listeningProfile), [listeningProfile]);
+
   // Load settings on mount
   useEffect(() => {
     try {
@@ -154,14 +164,7 @@ export default function HomeDashboard({
   };
 
   const getDaylistSubtitle = () => {
-    const hour = new Date().getHours();
-    if (hour >= 5 && hour < 12) {
-      return "Here's some energetic morning synthpop, acoustic ambient, and motivational indie beats.";
-    }
-    if (hour >= 12 && hour < 17) {
-      return "Bright pop, upbeat Tamil hits, and high-energy workout vibes for your afternoon.";
-    }
-    return "Chill late-night lofi, independent Tamil melodies, and peaceful acoustics for your evening.";
+    return daylistMeta.description;
   };
 
   const getNewMusicFridayHeader = (date: Date) => {
@@ -208,9 +211,17 @@ export default function HomeDashboard({
     try {
       const res = await aeroFetch(`/api/curated?query=${encodeURIComponent(query)}&limit=${limit}`);
       const data = await res.json();
-      return data.success ? data.tracks : [];
+      if (data.success && data.tracks && data.tracks.length > 0) {
+        return data.tracks;
+      }
     } catch (e) {
-      console.warn(`Failed to fetch curated query ${query}:`, e);
+      console.warn(`Failed to fetch curated query ${query} from server:`, e);
+    }
+
+    // Direct YouTube Music client fallback
+    try {
+      return await ytMusicGetCurated(query, limit);
+    } catch (err) {
       return [];
     }
   };
@@ -219,24 +230,63 @@ export default function HomeDashboard({
     try {
       const res = await aeroFetch(`/api/charts?country=${country}&limit=${limit}`);
       const data = await res.json();
-      return data.success ? data.tracks : [];
+      if (data.success && data.tracks && data.tracks.length > 0) {
+        return data.tracks;
+      }
     } catch (e) {
-      console.warn(`Failed to fetch chart country ${country}:`, e);
+      console.warn(`Failed to fetch chart country ${country} from server:`, e);
+    }
+
+    // Direct YouTube Music client fallback
+    try {
+      return await ytMusicGetCharts(country, limit);
+    } catch (err) {
       return [];
     }
   };
 
-  const fetchPersonalizedTracks = async (limit = 30) => {
+  const fetchPersonalizedTracks = async (options?: {
+    playlistType?: string;
+    vibe?: string;
+    seedQuery?: string;
+    limit?: number;
+  } | number) => {
     try {
+      const opts = typeof options === "number" ? { limit: options } : options || {};
       const res = await aeroFetch("/api/recommendations/personalized", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ likedTracks, currentTrack, limit })
+        body: JSON.stringify({
+          likedTracks,
+          currentTrack,
+          topArtists: listeningProfile.topArtists,
+          topGenres: listeningProfile.topGenres,
+          recentTracks: listeningProfile.recentTracks,
+          timeOfDay: listeningProfile.timePeriod,
+          playlistType: opts.playlistType || "default",
+          vibe: opts.vibe,
+          seedQuery: opts.seedQuery,
+          limit: opts.limit || 30
+        })
       });
       const data = await res.json();
-      return data.success ? data.tracks : [];
+      if (data.success && data.tracks && data.tracks.length > 0) {
+        return data.tracks;
+      }
     } catch (e) {
-      console.warn("Failed to fetch personalized tracks:", e);
+      console.warn("Failed to fetch personalized tracks from server:", e);
+    }
+
+    // Direct YouTube Music client fallback
+    try {
+      const opts = typeof options === "number" ? { limit: options } : options || {};
+      if (currentTrack?.id) {
+        const radio = await ytMusicGetTrackRadio(currentTrack.id, opts.limit || 30);
+        if (radio.length > 0) return radio;
+      }
+      const query = opts.seedQuery || (listeningProfile.topArtists[0] ? `${listeningProfile.topArtists[0]} songs` : "Top Trending Hits");
+      return await ytMusicSearchSongs(query, opts.limit || 30);
+    } catch (err) {
       return [];
     }
   };
@@ -340,16 +390,31 @@ export default function HomeDashboard({
         tracks = await fetchCuratedTracks("Malayalam Hits", 30);
         break;
 
-      // Personal Playlists
+      // Dynamic Personal Playlists
+      case "daylist":
+        tracks = await fetchPersonalizedTracks({ playlistType: "daylist", limit: 35 });
+        break;
+      case "mix-hype":
+        tracks = await fetchPersonalizedTracks({ playlistType: "vibe-mix", vibe: "hype", limit: 30 });
+        break;
+      case "mix-quiet":
+        tracks = await fetchPersonalizedTracks({ playlistType: "vibe-mix", vibe: "quiet", limit: 30 });
+        break;
+      case "mix-workout":
+        tracks = await fetchPersonalizedTracks({ playlistType: "vibe-mix", vibe: "workout", limit: 30 });
+        break;
+      case "mix-soft":
+        tracks = await fetchPersonalizedTracks({ playlistType: "vibe-mix", vibe: "soft", limit: 30 });
+        break;
       case "made-discover-weekly":
-        tracks = await fetchPersonalizedTracks(30);
+      case "discover-weekly":
+        tracks = await fetchPersonalizedTracks({ playlistType: "discover-weekly", limit: 30 });
         break;
       case "made-daily-mix-1":
-        tracks = await fetchPersonalizedTracks(20);
+        tracks = await fetchPersonalizedTracks({ playlistType: "daily-mix-1", limit: 25 });
         break;
       case "made-daily-mix-2":
-        const tempRecs = await fetchPersonalizedTracks(25);
-        tracks = tempRecs.slice(0, 20);
+        tracks = await fetchPersonalizedTracks({ playlistType: "daily-mix-2", limit: 25 });
         break;
       case "made-release-radar":
         tracks = newReleases.slice(0, 20);
@@ -373,14 +438,13 @@ export default function HomeDashboard({
     }
   }, [currentTrack]);
 
-  // Regular periodic sync every 45 seconds to keep playlist fresh from the live database
+  // Periodic background sync every 3 minutes to keep playlist fresh without draining resources
   useEffect(() => {
     const timer = setInterval(() => {
       if (selectedPlaylist && selectedPlaylist.id !== "liked-songs" && selectedPlaylist.id !== "downloaded-songs") {
-        console.log(`Auto-syncing playlist "${selectedPlaylist.name}"...`);
         syncPlaylist(selectedPlaylist.id);
       }
-    }, 45000);
+    }, 180000);
     return () => clearInterval(timer);
   }, [selectedPlaylist]);
 
@@ -542,36 +606,34 @@ export default function HomeDashboard({
         tracks = await fetchCuratedTracks("Malayalam Hits", 30);
         break;
       case "daylist":
-        name = "daylist";
-        description = getDaylistSubtitle();
+        name = daylistMeta.title;
+        description = daylistMeta.description;
         coverUrl = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=300";
-        const tamilIndie = await fetchCuratedTracks("Tamil Indie", 15);
-        const acousticBeats = await fetchCuratedTracks("Acoustic Ambient", 15);
-        tracks = [...tamilIndie, ...acousticBeats].sort(() => Math.random() - 0.5);
+        tracks = await fetchPersonalizedTracks({ playlistType: "daylist", limit: 35 });
         break;
       case "mix-hype":
         name = "Hype Motivation Mix";
-        description = "High energy, pulse-pounding tracks to elevate your performance.";
+        description = `High energy, pulse-pounding tracks featuring ${listeningProfile.topArtists[0] || "top artists"} and workout rhythms.`;
         coverUrl = "https://images.unsplash.com/photo-1517838277536-f5f99be501cd?w=300";
-        tracks = await fetchCuratedTracks("Workout Motivation", 30);
+        tracks = await fetchPersonalizedTracks({ playlistType: "vibe-mix", vibe: "hype", limit: 30 });
         break;
       case "mix-quiet":
         name = "Quiet Mix";
-        description = "Relaxing acoustic tunes, down-tempos, and soft lofi beats for focused minds.";
+        description = `Relaxing acoustic tunes, down-tempos, and soft lofi beats matching your listening taste.`;
         coverUrl = "https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300";
-        tracks = await fetchCuratedTracks("Quiet Lofi Study", 30);
+        tracks = await fetchPersonalizedTracks({ playlistType: "vibe-mix", vibe: "quiet", limit: 30 });
         break;
       case "mix-workout":
         name = "Fun Workout Mix";
-        description = "Uplifting EDM, house, and high-tempo pop rhythms to power your workout.";
+        description = `Uplifting dance, tempo hits, and energetic beats inspired by your favorite artists.`;
         coverUrl = "https://images.unsplash.com/photo-1507838153414-b4b713384a76?w=300";
-        tracks = await fetchCuratedTracks("Workout EDM", 30);
+        tracks = await fetchPersonalizedTracks({ playlistType: "vibe-mix", vibe: "workout", limit: 30 });
         break;
       case "mix-soft":
         name = "Soft Mix";
-        description = "A gentle soundtrack of warm indie acoustics and quiet vocals for your evening.";
+        description = `A gentle soundtrack of warm acoustics and quiet vocals aligned with your mood.`;
         coverUrl = "https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=300";
-        tracks = await fetchCuratedTracks("Soft Acoustic", 30);
+        tracks = await fetchPersonalizedTracks({ playlistType: "vibe-mix", vibe: "soft", limit: 30 });
         break;
       case "global-top-50":
         name = "Global Top 50";
@@ -759,22 +821,21 @@ export default function HomeDashboard({
       case "made-discover-weekly":
       case "discover-weekly":
         name = "Discover Weekly";
-        description = "A customized set of gems picked specifically for your taste. Refreshes dynamically.";
+        description = `Fresh discoveries and hidden gems tailored to your affinity for ${listeningProfile.topArtists.slice(0, 2).join(", ") || "music"} and ${listeningProfile.topGenres[0] || "your favorites"}.`;
         coverUrl = "https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&h=300&fit=crop";
-        tracks = await fetchPersonalizedTracks(30);
+        tracks = await fetchPersonalizedTracks({ playlistType: "discover-weekly", limit: 30 });
         break;
       case "made-daily-mix-1":
-        name = "Daily Mix 1: Chill Vibe Mix";
-        description = "Personalized dynamic soundscapes matching your recent likes and favorites.";
+        name = dailyMixMeta.mix1.title;
+        description = dailyMixMeta.mix1.description;
         coverUrl = "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300&h=300&fit=crop";
-        tracks = await fetchPersonalizedTracks(20);
+        tracks = await fetchPersonalizedTracks({ playlistType: "daily-mix-1", limit: 25 });
         break;
       case "made-daily-mix-2":
-        name = "Daily Mix 2: Ambient Recovery";
-        description = "Chill tones, down-tempos, and acoustic selections curated for your relaxation.";
+        name = dailyMixMeta.mix2.title;
+        description = dailyMixMeta.mix2.description;
         coverUrl = "https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&h=300&fit=crop";
-        const tempRecs = await fetchPersonalizedTracks(25);
-        tracks = tempRecs.slice(0, 20);
+        tracks = await fetchPersonalizedTracks({ playlistType: "daily-mix-2", limit: 25 });
         break;
       case "made-release-radar":
         name = "Release Radar";
@@ -849,10 +910,157 @@ export default function HomeDashboard({
         </div>
       )}
 
-      {/* Greetings Header */}
+      {/* Greetings Header & Filter Pills (Spotify/Apple Music Style) */}
       <div className="mb-6 md:mb-8 shrink-0 relative z-10">
         <h2 className="text-3xl font-extrabold tracking-tight font-sans">{getGreeting()}</h2>
         <p className="text-zinc-400 text-xs mt-1">Welcome to your Premium music hub.</p>
+
+        {/* Top Category Filter Pills */}
+        {!selectedPlaylist && !showAllCategory && (
+          <div className="flex items-center gap-2 overflow-x-auto custom-scrollbar mt-4 pb-1">
+            {[
+              { id: "all", label: "All" },
+              { id: "music", label: "Music" },
+              { id: "charts", label: "Charts" },
+              { id: "new-releases", label: "New Releases" },
+              { id: "made-for-you", label: "Made For You" }
+            ].map((pill) => (
+              <button
+                key={pill.id}
+                onClick={() => {
+                  if (pill.id === "new-releases") {
+                    setShowAllCategory("new-releases");
+                  } else if (pill.id === "charts") {
+                    handleSelectCurated("chart-india");
+                  } else if (pill.id === "made-for-you") {
+                    handleSelectCurated("discover-weekly");
+                  }
+                }}
+                className="px-4 py-1.5 rounded-full text-xs font-bold transition-all whitespace-nowrap cursor-pointer bg-zinc-800/80 hover:bg-zinc-750 text-zinc-300 hover:text-white border border-white/5 hover:border-white/10 active:scale-95"
+              >
+                {pill.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Spotify Signature 6-Card Quick Access Grid */}
+        {!selectedPlaylist && !showAllCategory && (
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3 mt-4">
+            {[
+              {
+                id: "liked-songs",
+                name: "Liked Songs",
+                type: "special-liked",
+                image: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop",
+                badgeGradient: "from-indigo-600 to-purple-600",
+                icon: Heart,
+                tracksCount: likedTracks.length,
+                onPlay: () => {
+                  if (likedTracks.length > 0) {
+                    onTrackSelect(likedTracks[0], likedTracks);
+                  } else {
+                    const likedPl: Playlist = {
+                      id: "liked-songs",
+                      name: "Liked Songs",
+                      description: "Your absolute favorite premium tracks, synced.",
+                      tracks: [],
+                      coverUrl: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop"
+                    };
+                    onSelectPlaylist(likedPl);
+                  }
+                },
+                onClick: () => {
+                  const likedPl: Playlist = {
+                    id: "liked-songs",
+                    name: "Liked Songs",
+                    description: "Your absolute favorite premium tracks, synced.",
+                    tracks: [],
+                    coverUrl: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop"
+                  };
+                  onSelectPlaylist(likedPl);
+                }
+              },
+              {
+                id: "chart-india",
+                name: "Top 50 India",
+                image: "https://images.unsplash.com/photo-1524492412937-b28074a5d7da?w=300&h=300&fit=crop",
+                badgeGradient: "from-emerald-600 to-teal-800",
+                onPlay: () => handleSelectCurated("chart-india"),
+                onClick: () => handleSelectCurated("chart-india")
+              },
+              {
+                id: "chart-billboard",
+                name: "Billboard Hot 100",
+                image: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop",
+                badgeGradient: "from-blue-600 to-indigo-800",
+                onPlay: () => handleSelectCurated("chart-billboard"),
+                onClick: () => handleSelectCurated("chart-billboard")
+              },
+              {
+                id: "daylist",
+                name: "daylist",
+                image: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=300&h=300&fit=crop",
+                badgeGradient: "from-amber-600 to-orange-700",
+                onPlay: () => handleSelectCurated("daylist"),
+                onClick: () => handleSelectCurated("daylist")
+              },
+              {
+                id: "discover-weekly",
+                name: "Discover Weekly",
+                image: "https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&h=300&fit=crop",
+                badgeGradient: "from-purple-700 to-pink-700",
+                onPlay: () => handleSelectCurated("discover-weekly"),
+                onClick: () => handleSelectCurated("discover-weekly")
+              },
+              {
+                id: "nmf-india",
+                name: "New Music Friday",
+                image: "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300&h=300&fit=crop",
+                badgeGradient: "from-rose-600 to-red-800",
+                onPlay: () => handleSelectCurated("nmf-india"),
+                onClick: () => handleSelectCurated("nmf-india")
+              }
+            ].map((item) => (
+              <div
+                key={item.id}
+                onClick={item.onClick}
+                className="group relative flex items-center bg-zinc-800/40 hover:bg-zinc-750/70 rounded-md overflow-hidden cursor-pointer transition-all duration-200 border border-white/5 hover:border-white/10 shadow-sm pr-3"
+              >
+                <div className="w-12 h-12 sm:w-14 sm:h-14 shrink-0 bg-zinc-800 relative overflow-hidden">
+                  {item.type === "special-liked" ? (
+                    <div className={`w-full h-full bg-gradient-to-br ${item.badgeGradient} flex items-center justify-center text-white shadow-inner`}>
+                      <Heart size={20} fill="white" />
+                    </div>
+                  ) : (
+                    <img
+                      src={item.image}
+                      alt={item.name}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      referrerPolicy="no-referrer"
+                    />
+                  )}
+                </div>
+                <div className="px-3 min-w-0 flex-1">
+                  <p className="font-bold text-xs sm:text-sm text-white truncate leading-snug">
+                    {item.name}
+                  </p>
+                </div>
+                {/* Floating Spotify Play Pill on Hover */}
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    item.onPlay();
+                  }}
+                  className="opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-200 w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-emerald-500 hover:bg-emerald-400 text-black flex items-center justify-center shadow-lg shadow-black/40 hover:scale-105 active:scale-95 cursor-pointer shrink-0"
+                  title={`Play ${item.name}`}
+                >
+                  <Play size={15} fill="black" className="ml-0.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
 
@@ -1110,12 +1318,12 @@ export default function HomeDashboard({
               <>
                 {/* daylist */}
                 <div onClick={() => { handleSelectCurated("daylist"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
-                  <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square bg-gradient-to-tr from-cyan-500 via-emerald-400 to-yellow-300 p-4 flex flex-col justify-between">
-                    <span className="text-[9px] font-mono font-black bg-black/15 text-white px-2 py-0.5 rounded backdrop-blur-sm self-start">MIX</span>
+                  <div className={`relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square ${daylistMeta.gradient} p-4 flex flex-col justify-between`}>
+                    <span className="text-[9px] font-mono font-black uppercase bg-black/25 text-white px-2 py-0.5 rounded backdrop-blur-sm self-start">{daylistMeta.badge}</span>
                     <span className="text-2xl font-black text-black">daylist</span>
                   </div>
-                  <h5 className="font-extrabold text-sm truncate">Your Daylist</h5>
-                  <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">Personalized moods for this time of day.</p>
+                  <h5 className="font-extrabold text-sm truncate capitalize">{daylistMeta.title}</h5>
+                  <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">{daylistMeta.description}</p>
                 </div>
                 {/* Discover Weekly */}
                 <div onClick={() => { handleSelectCurated("discover-weekly"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
@@ -1124,23 +1332,25 @@ export default function HomeDashboard({
                     <span className="text-2xl font-black text-white">Discover</span>
                   </div>
                   <h5 className="font-extrabold text-sm truncate">Discover Weekly</h5>
-                  <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">Fresh recommendations updated every week.</p>
+                  <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">
+                    {listeningProfile.topArtists.length > 0 ? `Fresh gems inspired by your affinity for ${listeningProfile.topArtists.slice(0, 2).join(", ")}.` : "Fresh recommendations updated every week."}
+                  </p>
                 </div>
                 {/* Daily Mix 1 */}
                 <div onClick={() => { handleSelectCurated("made-daily-mix-1"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                     <img src="https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=300&h=300&fit=crop" alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
-                  <h5 className="font-extrabold text-sm truncate">Daily Mix 1</h5>
-                  <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">Upbeat dance, electronic, and high BPM.</p>
+                  <h5 className="font-extrabold text-sm truncate">{dailyMixMeta.mix1.title}</h5>
+                  <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">{dailyMixMeta.mix1.description}</p>
                 </div>
                 {/* Daily Mix 2 */}
                 <div onClick={() => { handleSelectCurated("made-daily-mix-2"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                     <img src="https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&h=300&fit=crop" alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
-                  <h5 className="font-extrabold text-sm truncate">Daily Mix 2</h5>
-                  <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">Relaxing, chill ambient recovery sounds.</p>
+                  <h5 className="font-extrabold text-sm truncate">{dailyMixMeta.mix2.title}</h5>
+                  <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">{dailyMixMeta.mix2.description}</p>
                 </div>
                 {/* Synthpop Dreams */}
                 <div onClick={() => { handleSelectCurated("genre-synthpop"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
@@ -1341,23 +1551,23 @@ export default function HomeDashboard({
             </div>
             
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-              {/* Card 1: daylist (Special gradient cover!) */}
+              {/* Card 1: daylist (Dynamic Spotify time-of-day cover & title!) */}
               <div
                 onClick={() => handleSelectCurated("daylist")}
                 className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition-all duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group relative"
               >
-                <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square bg-gradient-to-tr from-cyan-500 via-emerald-400 to-yellow-300 p-4 flex flex-col justify-between overflow-hidden group-hover:scale-[1.02] transition duration-300">
+                <div className={`relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square ${daylistMeta.gradient} p-4 flex flex-col justify-between group-hover:scale-[1.02] transition duration-300`}>
                   <div className="absolute inset-0 bg-[radial-gradient(circle_at_bottom_left,rgba(255,255,255,0.25),transparent_60%)] pointer-events-none" />
-                  <span className="text-[9px] font-mono font-black tracking-widest uppercase bg-black/15 text-white px-2 py-0.5 rounded backdrop-blur-sm self-start">
-                    {new Date().getHours() < 12 ? "morning" : new Date().getHours() < 17 ? "afternoon" : "evening"}
+                  <span className="text-[9px] font-mono font-black tracking-widest uppercase bg-black/25 text-white px-2 py-0.5 rounded backdrop-blur-sm self-start">
+                    {daylistMeta.badge}
                   </span>
                   <span className="text-3xl font-black tracking-tighter text-black drop-shadow-sm font-sans select-none">daylist</span>
                   <div className="absolute right-3 bottom-3 opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-300 shadow-lg bg-emerald-500 hover:bg-emerald-450 text-black p-3.5 rounded-full flex items-center justify-center">
                     <Play size={16} fill="black" />
                   </div>
                 </div>
-                <h5 className="font-extrabold text-sm truncate">daylist</h5>
-                <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-relaxed">{getDaylistSubtitle()}</p>
+                <h5 className="font-extrabold text-sm truncate capitalize">{daylistMeta.title}</h5>
+                <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-relaxed">{daylistMeta.description}</p>
               </div>
 
               {/* Card 2: Hype Motivation Mix */}
@@ -1377,7 +1587,9 @@ export default function HomeDashboard({
                   </div>
                 </div>
                 <h5 className="font-extrabold text-sm truncate">Hype Motivation Mix</h5>
-                <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-relaxed">Hype motivation music for you. Also try hip-hop, metal, and hard rock.</p>
+                <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-relaxed">
+                  High-energy motivation tailored to {listeningProfile.topArtists[0] || "your favorites"} and power rhythms.
+                </p>
               </div>
 
               {/* Card 3: Quiet Mix */}
@@ -1397,7 +1609,9 @@ export default function HomeDashboard({
                   </div>
                 </div>
                 <h5 className="font-extrabold text-sm truncate">Quiet Mix</h5>
-                <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-relaxed">Quiet music for you. Also try indie, soft-pop, and warm acoustic.</p>
+                <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-relaxed">
+                  Peaceful tunes, lofi beats, and soft melodies tailored to your listening taste.
+                </p>
               </div>
 
               {/* Card 4: Fun Workout Mix */}
@@ -1417,7 +1631,9 @@ export default function HomeDashboard({
                   </div>
                 </div>
                 <h5 className="font-extrabold text-sm truncate">Fun Workout Mix</h5>
-                <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-relaxed">Fun workout music for you. Also try pop, house, and electronic dance.</p>
+                <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-relaxed">
+                  Uplifting pop, dance, and fast-tempo tracks inspired by your top artists.
+                </p>
               </div>
 
               {/* Card 5: Soft Mix */}
@@ -1437,7 +1653,9 @@ export default function HomeDashboard({
                   </div>
                 </div>
                 <h5 className="font-extrabold text-sm truncate">Soft Mix</h5>
-                <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-relaxed">Soft music for you. Also try acoustic indie, ambient folk, and low beats.</p>
+                <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-relaxed">
+                  Warm acoustics and gentle vocals aligned with your mood and evening favorites.
+                </p>
               </div>
             </div>
           </div>
@@ -1939,7 +2157,9 @@ export default function HomeDashboard({
                   </div>
                   <h5 className="font-bold text-sm text-zinc-100 group-hover:text-violet-400 transition">Discover Weekly</h5>
                   <p className="text-xs text-zinc-400 mt-1.5 line-clamp-2 leading-relaxed">
-                    A customized set of gems picked specifically for your taste. Refreshes weekly.
+                    {listeningProfile.topArtists.length > 0
+                      ? `Fresh discoveries tailored to your affinity for ${listeningProfile.topArtists.slice(0, 2).join(", ")} and ${listeningProfile.topGenres[0] || "your favorite genres"}.`
+                      : "A customized set of gems picked specifically for your taste. Refreshes weekly."}
                   </p>
                 </div>
 
@@ -1964,9 +2184,9 @@ export default function HomeDashboard({
                       Daily Mix 1
                     </span>
                   </div>
-                  <h5 className="font-bold text-sm text-zinc-100 group-hover:text-violet-400 transition">Daily Mix: Upbeat</h5>
+                  <h5 className="font-bold text-sm text-zinc-100 group-hover:text-violet-400 transition">{dailyMixMeta.mix1.title}</h5>
                   <p className="text-xs text-zinc-400 mt-1.5 line-clamp-2 leading-relaxed">
-                    High energy pop and dance anthems to power your day and workouts.
+                    {dailyMixMeta.mix1.description}
                   </p>
                 </div>
 
@@ -1991,9 +2211,9 @@ export default function HomeDashboard({
                       Daily Mix 2
                     </span>
                   </div>
-                  <h5 className="font-bold text-sm text-zinc-100 group-hover:text-violet-400 transition">Daily Mix: Focus</h5>
+                  <h5 className="font-bold text-sm text-zinc-100 group-hover:text-violet-400 transition">{dailyMixMeta.mix2.title}</h5>
                   <p className="text-xs text-zinc-400 mt-1.5 line-clamp-2 leading-relaxed">
-                    Relaxing lo-fi loops, soft acoustics, and chill instrumentals.
+                    {dailyMixMeta.mix2.description}
                   </p>
                 </div>
 
@@ -2060,7 +2280,11 @@ export default function HomeDashboard({
             </thead>
             <tbody>
               {tracksToShow.map((track, index) => {
-                const isSelected = currentTrack?.id === track.id;
+                const isSelected = currentTrack?.id === track.id || (
+                  !!currentTrack &&
+                  currentTrack.title === track.title &&
+                  currentTrack.artist === track.artist
+                );
                 const liked = isTrackLiked(track);
 
                 return (
@@ -2102,9 +2326,9 @@ export default function HomeDashboard({
                             referrerPolicy="no-referrer"
                           />
                         </div>
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1 pr-1">
                           <p
-                            className={`font-semibold truncate cursor-pointer ${
+                            className={`font-semibold cursor-pointer line-clamp-2 leading-snug break-words ${
                               isSelected ? "text-violet-400" : "text-white"
                             }`}
                             onClick={() => onTrackSelect(track, tracksToShow)}

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { User, Lock, Smile, LogIn, UserPlus, LogOut, CheckCircle, ShieldAlert, Camera, Upload } from "lucide-react";
-import { aeroFetch, getApiBaseUrl, saveApiBaseUrl } from "../lib/api";
+import { aeroFetch, getApiBaseUrl, saveApiBaseUrl, autoDiscoverLanServer } from "../lib/api";
 import { DEFAULT_API_ENDPOINT } from "../lib/default_endpoint";
 
 interface AuthPanelProps {
@@ -49,15 +49,57 @@ export default function AuthPanel({ currentUser, onLoginSuccess, onLogout, onCon
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [canContinueLocally, setCanContinueLocally] = useState(false);
   const [showServerConfig, setShowServerConfig] = useState(false);
   const [localEndpoint, setLocalEndpoint] = useState(getApiBaseUrl());
+  const [isScanning, setIsScanning] = useState(false);
+  const [scanStatus, setScanStatus] = useState<string | null>(null);
+
+  const handleAutoDiscover = async () => {
+    setIsScanning(true);
+    setScanStatus("Scanning Wi-Fi network for AeroMusic PC server...");
+    try {
+      const found = await autoDiscoverLanServer();
+      if (found) {
+        setLocalEndpoint(found);
+        setScanStatus(`Found server at ${found}! Connecting...`);
+        setTimeout(() => {
+          saveApiBaseUrl(found);
+          window.location.reload();
+        }, 800);
+      } else {
+        setScanStatus("No PC server detected on this Wi-Fi. Check that AeroMusic is running on your PC.");
+      }
+    } catch {
+      setScanStatus("Scan failed. Ensure Wi-Fi is connected.");
+    } finally {
+      setIsScanning(false);
+    }
+  };
 
   useEffect(() => {
     setErrorMsg(null);
     setSuccessMsg(null);
+    setCanContinueLocally(false);
     setUsername("");
     setPassword("");
   }, [isRegistering]);
+
+  const handleContinueLocally = () => {
+    const localUser = {
+      username: username.trim() || "Local Listener",
+      avatar: selectedAvatar || "🎵",
+      tier: "Standard (Local)",
+      bio: "Listening in offline-resilient mode.",
+      playlists: [],
+      likedTracks: []
+    };
+    localStorage.setItem("aero-session-token", `local-session-${Date.now()}`);
+    localStorage.setItem("aero-cached-profile", JSON.stringify(localUser));
+    localStorage.setItem("aero-listening-username", localUser.username);
+    localStorage.setItem("aero-listening-avatar", localUser.avatar);
+    onLoginSuccess(localUser);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -76,11 +118,25 @@ export default function AuthPanel({ currentUser, onLoginSuccess, onLogout, onCon
       : { username: username.trim(), password: password.trim() };
 
     try {
-      const response = await aeroFetch(endpoint, {
+      const doAuthFetch = () => aeroFetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+
+      let response: Response;
+      try {
+        response = await doAuthFetch();
+      } catch (firstErr) {
+        // If connection failed (e.g. stale PC LAN IP), try auto-discovering the active server once and retry
+        const discovered = await autoDiscoverLanServer().catch(() => null);
+        if (discovered) {
+          setLocalEndpoint(discovered);
+          response = await doAuthFetch();
+        } else {
+          throw firstErr;
+        }
+      }
 
       const data = await response.json();
       if (!response.ok || !data.success) {
@@ -100,15 +156,16 @@ export default function AuthPanel({ currentUser, onLoginSuccess, onLogout, onCon
       }
     } catch (err) {
       console.error("Authentication request failed:", err);
-      // In standalone APK builds, provide more helpful guidance
+      // In standalone APK builds or when server is down, offer local offline profile
+      setCanContinueLocally(true);
       if (typeof window !== "undefined" && (
         !!(window as any).Capacitor ||
         window.location.protocol === "file:" ||
         /Android|iPhone|iPad|iPod|webOS/i.test(window.navigator.userAgent)
       )) {
-        setErrorMsg("Cannot connect to server. Go to Settings and configure your server endpoint.");
+        setErrorMsg(`Server unreachable at ${getApiBaseUrl() || "localhost"}. You can tap below to continue with this profile locally!`);
       } else {
-        setErrorMsg("Failed to connect to the server. Make sure the server is running.");
+        setErrorMsg("Failed to connect to the server. You can also continue in Local Profile mode below.");
       }
     } finally {
       setLoading(false);
@@ -165,16 +222,7 @@ export default function AuthPanel({ currentUser, onLoginSuccess, onLogout, onCon
       }
     } catch (err) {
       console.error(err);
-      // In standalone APK builds, provide more helpful guidance
-      if (typeof window !== "undefined" && (
-        !!(window as any).Capacitor ||
-        window.location.protocol === "file:" ||
-        /Android|iPhone|iPad|iPod|webOS/i.test(window.navigator.userAgent)
-      )) {
-        setErrorMsg("Cannot connect to server. Go to Settings and configure your server endpoint.");
-      } else {
-        setErrorMsg("Failed to connect to the server.");
-      }
+      setErrorMsg("Failed to connect to the server. Check your connection or server settings.");
     } finally {
       setLoading(false);
     }
@@ -186,7 +234,9 @@ export default function AuthPanel({ currentUser, onLoginSuccess, onLogout, onCon
     window.location.reload();
   };
 
-  if (currentUser) {
+  const isGuestSession = currentUser && (currentUser.username === "Offline Guest" || (currentUser as any).tier === "Standard (Local)");
+
+  if (currentUser && !isGuestSession) {
     return (
       <div className="bg-zinc-900/40 p-4 rounded-2xl border border-zinc-800/50 shadow-inner flex flex-col items-center text-center gap-3 relative overflow-hidden w-full">
         {/* Profile Avatar and change upload */}
@@ -259,11 +309,40 @@ export default function AuthPanel({ currentUser, onLoginSuccess, onLogout, onCon
         </div>
       </div>
 
+      {isGuestSession && (
+        <div className="mb-3 bg-violet-500/10 border border-violet-500/30 text-violet-300 px-3 py-2 rounded-lg text-[11px] flex items-center gap-2">
+          <span>🎧</span>
+          <span>Browsing in <strong>Offline Guest</strong> mode. Sign in below to sync your playlists & stats.</span>
+        </div>
+      )}
+
+      {onContinueOffline && (
+        <button
+          type="button"
+          onClick={onContinueOffline}
+          className="w-full mb-4 bg-gradient-to-r from-violet-600/30 via-fuchsia-600/30 to-violet-600/30 hover:from-violet-600/50 hover:to-fuchsia-600/50 text-violet-200 border border-violet-500/40 hover:border-violet-400 font-bold py-2.5 rounded-xl text-xs uppercase tracking-wider transition-all duration-300 flex items-center justify-center gap-2 cursor-pointer shadow-lg"
+        >
+          <span>🎧</span>
+          <span>Listen as Guest (No Server Required)</span>
+        </button>
+      )}
+
       {errorMsg && (
         <div className="mb-3 bg-red-500/10 border border-red-500/30 text-red-400 px-3 py-2 rounded-lg text-[11px] flex items-center gap-2 animate-shake">
           <ShieldAlert size={13} className="shrink-0" />
           <span>{errorMsg}</span>
         </div>
+      )}
+
+      {canContinueLocally && (
+        <button
+          type="button"
+          onClick={handleContinueLocally}
+          className="w-full mb-3 bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold py-2 px-3 rounded-xl text-[11px] uppercase tracking-wider transition cursor-pointer shadow-lg flex items-center justify-center gap-2 animate-fade-in"
+        >
+          <span>📱</span>
+          <span>Continue as "{username.trim() || "Guest"}" (Local Mode)</span>
+        </button>
       )}
 
       {successMsg && (
@@ -384,7 +463,14 @@ export default function AuthPanel({ currentUser, onLoginSuccess, onLogout, onCon
           </button>
         </div>
 
-        {onContinueOffline && (
+        {isGuestSession && (
+        <div className="mb-3 bg-violet-500/10 border border-violet-500/30 text-violet-300 px-3 py-2 rounded-lg text-[11px] flex items-center gap-2">
+          <span>🎧</span>
+          <span>Browsing in <strong>Offline Guest</strong> mode. Sign in below to sync your playlists & stats.</span>
+        </div>
+      )}
+
+      {onContinueOffline && (
           <button
             type="button"
             onClick={onContinueOffline}
@@ -408,7 +494,22 @@ export default function AuthPanel({ currentUser, onLoginSuccess, onLogout, onCon
           
           {showServerConfig && (
             <div className="mt-3 bg-zinc-950 p-3 rounded-xl border border-zinc-800/80 animate-fade-in space-y-2 text-left">
-              <span className="text-[9px] font-mono text-zinc-450 block font-bold">ACTIVE API BASE URL:</span>
+              <div className="flex items-center justify-between">
+                <span className="text-[9px] font-mono text-zinc-450 block font-bold">ACTIVE API BASE URL:</span>
+                <button
+                  type="button"
+                  onClick={handleAutoDiscover}
+                  disabled={isScanning}
+                  className="text-[9px] bg-violet-600/30 hover:bg-violet-600/50 text-violet-300 border border-violet-500/30 font-bold px-2 py-0.5 rounded cursor-pointer transition flex items-center gap-1 disabled:opacity-50"
+                >
+                  {isScanning ? "Scanning Wi-Fi..." : "🔍 Auto-Detect PC"}
+                </button>
+              </div>
+              {scanStatus && (
+                <p className="text-[10px] text-violet-300 font-mono bg-violet-950/40 p-1.5 rounded border border-violet-800/50">
+                  {scanStatus}
+                </p>
+              )}
               <div className="flex gap-2">
                 <input
                   type="text"

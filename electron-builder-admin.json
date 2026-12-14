@@ -4,6 +4,9 @@
   "directories": {
     "output": "dist-desktop-admin"
   },
+  "extraMetadata": {
+    "main": "electron-admin-main.cjs"
+  },
   "files": [
     "admin-fallback.html",
     "electron-admin-main.cjs",

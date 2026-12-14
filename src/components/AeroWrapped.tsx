@@ -1,27 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Sparkles, Play, Award, Disc, User, Music, Share2, Clock, Check } from "lucide-react";
-import { Track } from "../types";
-
-interface ListeningStats {
-  totalDuration: number; // in seconds
-  songPlays: {
-    [key: string]: {
-      id: string;
-      title: string;
-      artist: string;
-      album: string;
-      thumbnail: string;
-      genre: string;
-      count: number;
-    };
-  };
-  artistPlays: {
-    [key: string]: number;
-  };
-  genrePlays: {
-    [key: string]: number;
-  };
-}
+import { Track, ListeningStats, UserProfile } from "../types";
 
 interface AeroWrappedProps {
   onTrackSelect: (track: Track, context: Track[]) => void;
@@ -29,6 +8,7 @@ interface AeroWrappedProps {
   currentTrack: Track | null;
   isPlaying: boolean;
   onPlayPauseToggle: () => void;
+  currentUser?: UserProfile | null;
 }
 
 export default function AeroWrapped({
@@ -37,16 +17,20 @@ export default function AeroWrapped({
   currentTrack,
   isPlaying,
   onPlayPauseToggle,
+  currentUser,
 }: AeroWrappedProps) {
   const [stats, setStats] = useState<ListeningStats | null>(null);
   const [copied, setCopied] = useState(false);
 
-  // Load stats from localStorage
+  // Load stats from localStorage scoped to the logged-in user account
   const loadStats = () => {
     try {
-      const statsJson = localStorage.getItem("aero-listening-stats");
+      const key = currentUser?.username ? `aero-listening-stats_${currentUser.username}` : "aero-listening-stats_guest";
+      const statsJson = localStorage.getItem(key) || (!currentUser ? localStorage.getItem("aero-listening-stats") : null);
       if (statsJson) {
         setStats(JSON.parse(statsJson));
+      } else {
+        setStats(null);
       }
     } catch (e) {
       console.error("Failed to load listening stats:", e);
@@ -58,7 +42,7 @@ export default function AeroWrapped({
     // Poll stats every 2 seconds to make it truly real-time
     const interval = setInterval(loadStats, 2000);
     return () => clearInterval(interval);
-  }, []);
+  }, [currentUser?.username]);
 
   const totalMinutes = stats ? Math.floor(stats.totalDuration / 60) : 0;
   const totalSecondsRemainder = stats ? Math.floor(stats.totalDuration % 60) : 0;
@@ -96,6 +80,7 @@ export default function AeroWrapped({
       artist: song.artist,
       album: song.album || "Unknown Album",
       thumbnail: song.thumbnail || "",
+      duration: song.duration || "3:00",
       genre: song.genre || "Music"
     };
     onTrackSelect(trackObj, [trackObj]);
@@ -107,7 +92,8 @@ export default function AeroWrapped({
     const topArtistText = topArtists.length > 0 ? `🎙️ Top Artist: ${topArtists[0].name}` : "";
     const topGenreText = topGenres.length > 0 ? `🎧 Top Language/Genre: ${topGenres[0].name}` : "";
     
-    const textToCopy = `✨ My AeroWrapped Stats ✨\n⏱️ Listened for ${totalMinutes}m ${totalSecondsRemainder}s\n${topSongText}\n${topArtistText}\n${topGenreText}\nListen on AeroMusic! 🚀`;
+    const userTitle = currentUser?.username ? `${currentUser.username}'s` : "My";
+    const textToCopy = `✨ ${userTitle} AeroWrapped Stats ✨\n⏱️ Listened for ${totalMinutes}m ${totalSecondsRemainder}s\n${topSongText}\n${topArtistText}\n${topGenreText}\nListen on AeroMusic! 🚀`;
     navigator.clipboard.writeText(textToCopy);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
@@ -121,7 +107,9 @@ export default function AeroWrapped({
         <div className="w-16 h-16 bg-violet-600/10 border border-violet-500/20 rounded-2xl flex items-center justify-center text-violet-400 mb-6 animate-bounce">
           <Sparkles size={32} />
         </div>
-        <h2 className="text-2xl font-black text-white tracking-tight mb-2">Your AeroWrapped is Cooking!</h2>
+        <h2 className="text-2xl font-black text-white tracking-tight mb-2">
+          {currentUser?.username ? `${currentUser.username}'s` : "Your"} AeroWrapped is Cooking!
+        </h2>
         <p className="text-zinc-400 text-sm max-w-sm leading-relaxed mb-6">
           We track your listening time and song play counts in real-time. Start spinning some tracks on the homepage or search, and your stats will appear here instantly!
         </p>
@@ -139,7 +127,9 @@ export default function AeroWrapped({
             <Sparkles size={14} className="animate-spin animate-duration-3000" />
             <span>Real-time Listening Insights</span>
           </div>
-          <h2 className="text-3xl font-black text-white tracking-tight">Your Aero<span className="text-violet-400">Wrapped</span></h2>
+          <h2 className="text-3xl font-black text-white tracking-tight">
+            {currentUser?.username ? `${currentUser.username}'s` : "Your"} Aero<span className="text-violet-400">Wrapped</span>
+          </h2>
         </div>
         <button
           onClick={handleCopyStats}

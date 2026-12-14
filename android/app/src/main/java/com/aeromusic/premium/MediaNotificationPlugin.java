@@ -11,6 +11,19 @@ import android.provider.Settings;
 import android.net.Uri;
 import android.os.Environment;
 
+import java.io.BufferedInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -21,6 +34,8 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 public class MediaNotificationPlugin extends Plugin {
 
     private BroadcastReceiver receiver;
+    private final ExecutorService downloadExecutor = Executors.newFixedThreadPool(2);
+    private final ConcurrentHashMap<String, HttpURLConnection> activeDownloads = new ConcurrentHashMap<>();
 
     @Override
     public void load() {
@@ -37,6 +52,9 @@ public class MediaNotificationPlugin extends Plugin {
                         data.put("currentTime", intent.getDoubleExtra("currentTime", 0.0));
                         data.put("duration", intent.getDoubleExtra("duration", 0.0));
                         notifyListeners("timeUpdate", data);
+                    } else if ("seek".equals(action)) {
+                        data.put("position", intent.getDoubleExtra("position", 0.0));
+                        notifyListeners("mediaAction", data);
                     } else {
                         notifyListeners("mediaAction", data);
                     }
@@ -51,7 +69,7 @@ public class MediaNotificationPlugin extends Plugin {
         }
     }
 
-    /** Called from JS with { title, artist, album, artwork, isPlaying, url, seekTo } */
+    /** Called from JS with { title, artist, album, artwork, isPlaying, duration, position, url, seekTo } */
     @PluginMethod
     public void update(PluginCall call) {
         String title     = call.getString("title");
@@ -75,15 +93,23 @@ public class MediaNotificationPlugin extends Plugin {
         Double seekToDouble = call.getDouble("seekTo");
         int seekTo = seekToDouble != null ? seekToDouble.intValue() : -1;
 
+        Double durationSec = call.getDouble("duration");
+        long durationMs = durationSec != null ? (long) (durationSec * 1000) : 0;
+
+        Double positionSec = call.getDouble("position");
+        long positionMs = positionSec != null ? (long) (positionSec * 1000) : 0;
+
         Intent serviceIntent = new Intent(getContext(), MediaNotificationService.class);
         serviceIntent.setAction(MediaNotificationService.ACTION_UPDATE);
-        serviceIntent.putExtra("title",     title);
-        serviceIntent.putExtra("artist",    artist);
-        serviceIntent.putExtra("album",     album);
-        serviceIntent.putExtra("artwork",   artwork);
-        serviceIntent.putExtra("isPlaying", playing);
-        serviceIntent.putExtra("url",       url);
-        serviceIntent.putExtra("seekTo",    seekTo);
+        serviceIntent.putExtra("title",      title);
+        serviceIntent.putExtra("artist",     artist);
+        serviceIntent.putExtra("album",      album);
+        serviceIntent.putExtra("artwork",    artwork);
+        serviceIntent.putExtra("isPlaying",  playing);
+        serviceIntent.putExtra("url",        url);
+        serviceIntent.putExtra("seekTo",     seekTo);
+        serviceIntent.putExtra("durationMs", durationMs);
+        serviceIntent.putExtra("positionMs", positionMs);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getContext().startForegroundService(serviceIntent);
@@ -99,6 +125,15 @@ public class MediaNotificationPlugin extends Plugin {
         Intent serviceIntent = new Intent(getContext(), MediaNotificationService.class);
         serviceIntent.setAction(MediaNotificationService.ACTION_STOP);
         getContext().startService(serviceIntent);
+        call.resolve();
+    }
+
+    /** Moves the app task to background without killing the Activity or audio playback */
+    @PluginMethod
+    public void minimizeApp(PluginCall call) {
+        if (getActivity() != null) {
+            getActivity().moveTaskToBack(true);
+        }
         call.resolve();
     }
 
@@ -148,10 +183,297 @@ public class MediaNotificationPlugin extends Plugin {
         }
     }
 
+    /**
+     * Downloads an audio file directly from a URL to device storage (files/offline_audio/{trackId}.mp3).
+     * Completely bypasses the JavaScript heap: no Blobs, no Base64 strings, no bridge data transfer.
+     * Memory footprint: ~16KB fixed streaming buffer.
+     */
+    @PluginMethod
+    public void downloadTrack(PluginCall call) {
+        String trackId = call.getString("trackId");
+        String url = call.getString("url");
+
+        if (trackId == null || trackId.isEmpty() || url == null || url.isEmpty()) {
+            call.reject("trackId and url are required.");
+            return;
+        }
+
+        downloadExecutor.execute(() -> {
+            HttpURLConnection connection = null;
+            InputStream in = null;
+            FileOutputStream out = null;
+            File tempFile = null;
+
+            try {
+                File offlineDir = new File(getContext().getFilesDir(), "offline_audio");
+                if (!offlineDir.exists()) {
+                    offlineDir.mkdirs();
+                }
+
+                // Verify available storage space
+                StatFs stat = new StatFs(getContext().getFilesDir().getPath());
+                long availableBytes;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2) {
+                    availableBytes = stat.getAvailableBytes();
+                } else {
+                    //noinspection deprecation
+                    availableBytes = (long) stat.getAvailableBlocks() * (long) stat.getBlockSize();
+                }
+
+                URL downloadUrl = new URL(url);
+                connection = (HttpURLConnection) downloadUrl.openConnection();
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(30000);
+                connection.setInstanceFollowRedirects(true);
+                connection.setRequestProperty("User-Agent", "AeroMusic-Android/1.0");
+                connection.connect();
+
+                int responseCode = connection.getResponseCode();
+                if (responseCode < 200 || responseCode >= 300) {
+                    call.reject("Server returned HTTP " + responseCode);
+                    return;
+                }
+
+                long contentLength = -1;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    contentLength = connection.getContentLengthLong();
+                } else {
+                    contentLength = connection.getContentLength();
+                }
+
+                if (contentLength > 0 && (contentLength * 1.2 > availableBytes)) {
+                    call.reject("STORAGE_FULL");
+                    return;
+                }
+
+                activeDownloads.put(trackId, connection);
+
+                File finalFile = new File(offlineDir, trackId + ".mp3");
+                tempFile = new File(offlineDir, trackId + ".tmp");
+
+                in = new BufferedInputStream(connection.getInputStream(), 32768);
+                out = new FileOutputStream(tempFile);
+
+                byte[] buffer = new byte[16384]; // 16KB streaming buffer
+                int bytesRead;
+                long totalBytesRead = 0;
+                long lastProgressTime = 0;
+
+                while ((bytesRead = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, bytesRead);
+                    totalBytesRead += bytesRead;
+
+                    long now = System.currentTimeMillis();
+                    if (now - lastProgressTime >= 100 || (contentLength > 0 && totalBytesRead == contentLength)) {
+                        lastProgressTime = now;
+                        JSObject progressData = new JSObject();
+                        progressData.put("trackId", trackId);
+                        progressData.put("receivedBytes", totalBytesRead);
+                        progressData.put("totalBytes", contentLength > 0 ? contentLength : totalBytesRead);
+                        double fraction = contentLength > 0 ? (double) totalBytesRead / (double) contentLength : 0.0;
+                        progressData.put("fraction", fraction);
+                        notifyListeners("downloadProgress", progressData);
+                    }
+                }
+
+                out.flush();
+                out.close();
+                out = null;
+                in.close();
+                in = null;
+
+                // Move tempFile to final destination
+                if (finalFile.exists()) {
+                    finalFile.delete();
+                }
+                if (!tempFile.renameTo(finalFile)) {
+                    copyFile(tempFile, finalFile);
+                    tempFile.delete();
+                }
+
+                activeDownloads.remove(trackId);
+
+                JSObject ret = new JSObject();
+                ret.put("success", true);
+                ret.put("path", finalFile.getAbsolutePath());
+                ret.put("uri", Uri.fromFile(finalFile).toString());
+                ret.put("totalBytes", totalBytesRead);
+                call.resolve(ret);
+
+            } catch (Exception e) {
+                if (tempFile != null && tempFile.exists()) {
+                    try { tempFile.delete(); } catch (Exception ignored) {}
+                }
+                activeDownloads.remove(trackId);
+                String msg = e.getMessage() != null ? e.getMessage() : e.toString();
+                if ("STORAGE_FULL".equals(msg)) {
+                    call.reject("STORAGE_FULL");
+                } else {
+                    call.reject("Download failed: " + msg);
+                }
+            } finally {
+                activeDownloads.remove(trackId);
+                try { if (in != null) in.close(); } catch (Exception ignored) {}
+                try { if (out != null) out.close(); } catch (Exception ignored) {}
+                if (connection != null) connection.disconnect();
+            }
+        });
+    }
+
+    /**
+     * Cancels an active track download by trackId.
+     */
+    @PluginMethod
+    public void cancelDownload(PluginCall call) {
+        String trackId = call.getString("trackId");
+        if (trackId != null) {
+            HttpURLConnection conn = activeDownloads.remove(trackId);
+            if (conn != null) {
+                new Thread(() -> {
+                    try {
+                        conn.disconnect();
+                    } catch (Exception ignored) {}
+                }).start();
+            }
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void fetchUrl(PluginCall call) {
+        String urlStr = call.getString("url");
+        if (urlStr == null || urlStr.isEmpty()) {
+            call.reject("URL is required");
+            return;
+        }
+
+        downloadExecutor.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(urlStr);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                conn.setInstanceFollowRedirects(true);
+
+                int code = conn.getResponseCode();
+                if (code >= 200 && code < 400) {
+                    try (InputStream is = new BufferedInputStream(conn.getInputStream())) {
+                        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                        byte[] buf = new byte[8192];
+                        int r;
+                        while ((r = is.read(buf)) != -1) {
+                            bos.write(buf, 0, r);
+                        }
+                        String content = new String(bos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+                        JSObject ret = new JSObject();
+                        ret.put("data", content);
+                        ret.put("status", code);
+                        call.resolve(ret);
+                    }
+                } else {
+                    call.reject("HTTP response code: " + code);
+                }
+            } catch (Exception e) {
+                call.reject("fetchUrl error: " + e.getMessage());
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        });
+    }
+
+    @PluginMethod
+    public void nativeRequest(PluginCall call) {
+        String urlStr = call.getString("url");
+        String method = call.getString("method");
+        if (method == null || method.isEmpty()) method = "GET";
+        JSObject headersObj = call.getObject("headers");
+        String body = call.getString("body");
+
+        if (urlStr == null || urlStr.isEmpty()) {
+            call.reject("URL is required");
+            return;
+        }
+
+        final String finalMethod = method;
+        downloadExecutor.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(urlStr);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod(finalMethod);
+                conn.setConnectTimeout(9000);
+                conn.setReadTimeout(9000);
+                conn.setInstanceFollowRedirects(true);
+
+                if (headersObj != null) {
+                    java.util.Iterator<String> keys = headersObj.keys();
+                    while (keys.hasNext()) {
+                        String key = keys.next();
+                        conn.setRequestProperty(key, headersObj.getString(key));
+                    }
+                }
+
+                if (body != null && ("POST".equalsIgnoreCase(finalMethod) || "PUT".equalsIgnoreCase(finalMethod))) {
+                    conn.setDoOutput(true);
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        os.flush();
+                    }
+                }
+
+                int code = conn.getResponseCode();
+                InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+                String content = "";
+                if (is != null) {
+                    try (BufferedInputStream bis = new BufferedInputStream(is)) {
+                        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                        byte[] buf = new byte[8192];
+                        int r;
+                        while ((r = bis.read(buf)) != -1) {
+                            bos.write(buf, 0, r);
+                        }
+                        content = new String(bos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+                    }
+                }
+
+                JSObject ret = new JSObject();
+                ret.put("data", content);
+                ret.put("status", code);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("nativeRequest error: " + e.getMessage());
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
+        });
+    }
+
+    private void copyFile(File src, File dst) throws IOException {
+        try (InputStream srcIn = new FileInputStream(src); OutputStream dstOut = new FileOutputStream(dst)) {
+            byte[] buf = new byte[16384];
+            int len;
+            while ((len = srcIn.read(buf)) > 0) {
+                dstOut.write(buf, 0, len);
+            }
+        }
+    }
+
     @Override
     protected void handleOnDestroy() {
         try {
             if (receiver != null) getContext().unregisterReceiver(receiver);
         } catch (Exception ignored) {}
+        for (HttpURLConnection conn : activeDownloads.values()) {
+            try { conn.disconnect(); } catch (Exception ignored) {}
+        }
+        activeDownloads.clear();
+        downloadExecutor.shutdownNow();
     }
 }

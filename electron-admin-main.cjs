@@ -6,6 +6,22 @@ const fs = require('fs');
 const net = require('net');
 const http = require('http');
 
+// Load environment variables from .env if present
+try {
+  const dotenv = require('dotenv');
+  const envPath = path.join(__dirname, '.env');
+  if (fs.existsSync(envPath)) {
+    dotenv.config({ path: envPath });
+  } else {
+    const parentEnvPath = path.join(__dirname, '..', '.env');
+    if (fs.existsSync(parentEnvPath)) {
+      dotenv.config({ path: parentEnvPath });
+    }
+  }
+} catch (err) {
+  console.warn("dotenv could not be loaded in electron-admin-main:", err);
+}
+
 let mainWindow = null;
 let serverPort = 3000;
 let isServerStarted = false;
@@ -69,6 +85,9 @@ async function startBackend(port) {
   process.env.NODE_ENV = 'production';
   // Use the standardized shared database directory
   process.env.USER_DATA_PATH = path.join(app.getPath('appData'), 'AeroMusic');
+  if (process.resourcesPath) {
+    process.env.RESOURCES_PATH = process.resourcesPath;
+  }
 
   const serverPath = path.join(__dirname, 'dist-server', 'server.cjs');
   require(serverPath);
@@ -87,6 +106,16 @@ async function createWindow() {
     minHeight: 550,
     title: 'AeroMusic Admin Console',
     backgroundColor: '#07070a',
+    titleBarStyle: 'hidden',
+    ...(process.platform !== 'darwin' ? {
+      titleBarOverlay: {
+        color: '#07070a',
+        symbolColor: '#d4d4d8',
+        height: 38
+      }
+    } : {
+      trafficLightPosition: { x: 16, y: 14 }
+    }),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'electron-admin-preload.cjs'),

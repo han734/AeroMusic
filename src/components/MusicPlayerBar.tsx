@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Volume2, VolumeX, Heart, Music, Tv, Video, Loader2, ListMusic, Download, Check, Minimize2, Maximize2, FileText } from "lucide-react";
+import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Volume2, VolumeX, Heart, Music, Tv, Video, Loader2, ListMusic, Download, Check, Minimize2, Maximize2, FileText, Share2 } from "lucide-react";
 import { Track } from "../types";
 
 interface MusicPlayerBarProps {
@@ -34,6 +34,9 @@ interface MusicPlayerBarProps {
   onClearQueue?: () => void;
   activeVideoIdOverride?: string | null;
   onToggleMv?: (enabled: boolean) => Promise<void>;
+  downloadingTrackId?: string | null;
+  downloadPercent?: number | null;
+  onShareTrack?: (track: Track) => void;
 }
 
 export default function MusicPlayerBar({
@@ -68,6 +71,9 @@ export default function MusicPlayerBar({
   onClearQueue,
   activeVideoIdOverride,
   onToggleMv,
+  downloadingTrackId,
+  downloadPercent,
+  onShareTrack,
 }: MusicPlayerBarProps) {
   
   const formatTime = (seconds: number) => {
@@ -108,14 +114,14 @@ export default function MusicPlayerBar({
               </div>
               <div className="min-w-0 flex-1">
                 <p 
-                  className="text-sm font-semibold truncate hover:text-violet-400 hover:underline cursor-pointer" 
+                  className="text-sm font-semibold line-clamp-2 leading-snug hover:text-violet-400 hover:underline cursor-pointer break-words" 
                   onClick={() => onToggleExtendedPlayer()}
                   title="Expand to Fullscreen View"
                 >
                   {currentTrack.title}
                 </p>
                 <p 
-                  className="text-zinc-400 text-xs truncate hover:text-zinc-200 cursor-pointer" 
+                  className="text-zinc-400 text-xs truncate hover:text-zinc-200 cursor-pointer mt-0.5" 
                   onClick={() => onArtistClick && onArtistClick(currentTrack.artist)}
                 >
                   {currentTrack.artist}
@@ -129,13 +135,52 @@ export default function MusicPlayerBar({
                 >
                   <Heart size={16} fill={isLiked ? "currentColor" : "none"} />
                 </button>
-                <button
-                  onClick={() => onDownloadTrack(currentTrack)}
-                  className={`transition p-2 rounded-full hover:bg-zinc-900 ${downloadedTracks.some((t) => t.id === currentTrack.id) ? "text-violet-400" : "text-zinc-400 hover:text-zinc-200"}`}
-                  title={downloadedTracks.some((t) => t.id === currentTrack.id) ? "Downloaded" : "Download"}
-                >
-                  {downloadedTracks.some((t) => t.id === currentTrack.id) ? <Check size={16} /> : <Download size={16} />}
-                </button>
+                {onShareTrack && (
+                  <button
+                    onClick={() => onShareTrack(currentTrack)}
+                    className="transition p-2 rounded-full hover:bg-zinc-900 text-zinc-400 hover:text-zinc-200"
+                    title="Share Track (Instagram, WhatsApp)"
+                  >
+                    <Share2 size={16} />
+                  </button>
+                )}
+                {(() => {
+                  const isDownloading = Boolean(currentTrack && downloadingTrackId === currentTrack.id);
+                  const isDownloaded = downloadedTracks.some((t) => t.id === currentTrack.id);
+                  return (
+                    <button
+                      onClick={() => onDownloadTrack(currentTrack)}
+                      disabled={isDownloading}
+                      className={`transition p-2 rounded-full hover:bg-zinc-900 flex items-center justify-center ${
+                        isDownloaded
+                          ? "text-violet-400"
+                          : isDownloading
+                          ? "text-violet-400 bg-violet-500/10"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                      title={
+                        isDownloading
+                          ? `Downloading: ${downloadPercent ?? 0}%`
+                          : isDownloaded
+                          ? "Downloaded"
+                          : "Download"
+                      }
+                    >
+                      {isDownloading ? (
+                        <div className="flex items-center gap-1">
+                          <Loader2 size={15} className="animate-spin text-violet-400" />
+                          <span className="text-[10px] font-mono font-bold text-violet-300 hidden sm:inline">
+                            {downloadPercent ?? 0}%
+                          </span>
+                        </div>
+                      ) : isDownloaded ? (
+                        <Check size={16} />
+                      ) : (
+                        <Download size={16} />
+                      )}
+                    </button>
+                  );
+                })()}
               </div>
             </>
           ) : (
@@ -158,15 +203,16 @@ export default function MusicPlayerBar({
             <button
               onClick={onToggleShuffle}
               disabled={!currentTrack}
-              className={`transition p-2 rounded-full hover:bg-zinc-900 disabled:opacity-40 ${shuffle ? "text-violet-400" : "text-zinc-400 hover:text-zinc-200"}`}
+              className={`relative transition p-2 rounded-full hover:bg-zinc-900 disabled:opacity-40 flex flex-col items-center ${shuffle ? "text-violet-400" : "text-zinc-400 hover:text-zinc-200"}`}
               title="Shuffle"
             >
-              <Shuffle size={15} />
+              <Shuffle size={16} />
+              {shuffle && <span className="absolute bottom-0.5 w-1 h-1 bg-violet-400 rounded-full" />}
             </button>
             <button
               onClick={onPrevious}
               disabled={!currentTrack}
-              className="p-2 rounded-full hover:bg-zinc-900 text-zinc-300 hover:text-white disabled:opacity-40"
+              className="p-2 rounded-full hover:bg-zinc-900 text-zinc-300 hover:text-white disabled:opacity-40 transition active:scale-95"
               title="Previous"
             >
               <SkipBack size={18} />
@@ -174,15 +220,15 @@ export default function MusicPlayerBar({
             <button
               onClick={onPlayPauseToggle}
               disabled={!currentTrack}
-              className="p-3 rounded-full bg-white text-black hover:scale-105 active:scale-95 transition shadow disabled:opacity-40 cursor-pointer flex items-center justify-center"
+              className="w-9 h-9 rounded-full bg-white hover:bg-zinc-100 text-black hover:scale-105 active:scale-95 transition-all shadow-lg shadow-white/10 disabled:opacity-40 cursor-pointer flex items-center justify-center"
               title={isPlaying ? "Pause" : "Play"}
             >
-              {isPlaying ? <Pause size={18} fill="black" /> : <Play size={18} fill="black" className="ml-0.5" />}
+              {isPlaying ? <Pause size={17} fill="black" /> : <Play size={17} fill="black" className="ml-0.5" />}
             </button>
             <button
               onClick={onNext}
               disabled={!currentTrack}
-              className="p-2 rounded-full hover:bg-zinc-900 text-zinc-300 hover:text-white disabled:opacity-40"
+              className="p-2 rounded-full hover:bg-zinc-900 text-zinc-300 hover:text-white disabled:opacity-40 transition active:scale-95"
               title="Next"
             >
               <SkipForward size={18} />
@@ -190,19 +236,20 @@ export default function MusicPlayerBar({
             <button
               onClick={onToggleRepeat}
               disabled={!currentTrack}
-              className={`transition p-2 rounded-full hover:bg-zinc-900 disabled:opacity-40 ${repeat ? "text-violet-400" : "text-zinc-400 hover:text-zinc-200"}`}
+              className={`relative transition p-2 rounded-full hover:bg-zinc-900 disabled:opacity-40 flex flex-col items-center ${repeat ? "text-violet-400" : "text-zinc-400 hover:text-zinc-200"}`}
               title="Repeat"
             >
-              <Repeat size={15} />
+              <Repeat size={16} />
+              {repeat && <span className="absolute bottom-0.5 w-1 h-1 bg-violet-400 rounded-full" />}
             </button>
           </div>
 
-          {/* Seekbar timeline row */}
-          <div className="flex items-center gap-3 w-full">
-            <span className="text-[11px] font-mono text-zinc-500 w-10 text-right select-none">
+          {/* Seekbar timeline row (Spotify-Style Smooth Hover-Expand Bar) */}
+          <div className="flex items-center gap-2.5 w-full">
+            <span className="text-[11px] font-mono tabular-nums text-zinc-400 w-10 text-right select-none">
               {formatTime(progress)}
             </span>
-            <div className="flex-1 min-w-0 relative group py-2 flex items-center">
+            <div className="flex-1 min-w-0 relative group py-2 flex items-center cursor-pointer">
               <input
                 type="range"
                 min={0}
@@ -212,19 +259,19 @@ export default function MusicPlayerBar({
                 disabled={!currentTrack}
                 className="absolute inset-0 w-full opacity-0 cursor-pointer z-10 disabled:cursor-not-allowed"
               />
-              <div className="w-full h-1 bg-zinc-700 rounded-full relative overflow-hidden">
+              <div className="w-full h-1 group-hover:h-1.5 bg-zinc-800 rounded-full relative overflow-hidden transition-all duration-150">
                 <div
-                  className="absolute left-0 top-0 bottom-0 bg-violet-500 group-hover:bg-violet-400 rounded-full"
+                  className="absolute left-0 top-0 bottom-0 bg-violet-500 group-hover:bg-violet-400 rounded-full transition-all"
                   style={{ width: `${percentProgress}%` }}
                 />
               </div>
               <div
-                className="absolute w-3 h-3 bg-white rounded-full opacity-0 group-hover:opacity-100 transition shadow -translate-x-1/2 pointer-events-none"
+                className="absolute w-3 h-3 bg-white rounded-full opacity-0 group-hover:opacity-100 transition-all shadow-md shadow-black/50 -translate-x-1/2 pointer-events-none"
                 style={{ left: `${percentProgress}%` }}
               />
             </div>
-            <span className="text-[11px] font-mono text-zinc-500 w-10 text-left select-none">
-              {formatTime(duration)}
+            <span className="text-[11px] font-mono tabular-nums text-zinc-400 w-10 text-left select-none">
+              {duration > 0 ? formatTime(duration) : (currentTrack?.duration || "0:00")}
             </span>
           </div>
         </div>
@@ -314,15 +361,15 @@ export default function MusicPlayerBar({
       {/* ───────────────────────────────────────────────────────────────────────
           MOBILE LAYOUT (Floating Spotify-Style Compact miniplayer Card)
           ─────────────────────────────────────────────────────────────────────── */}
-      <div className="md:hidden flex flex-col w-full">
+      <div className="md:hidden flex flex-col w-full px-2 pt-1 pb-1">
         {currentTrack ? (
           <div 
-            className="bg-zinc-900/90 border border-zinc-800/80 backdrop-blur-xl rounded-xl p-2.5 shadow-lg shadow-black/40 flex items-center justify-between relative overflow-hidden cursor-pointer"
+            className="bg-zinc-900/95 border border-white/10 backdrop-blur-2xl rounded-2xl p-2 shadow-2xl shadow-black/60 flex items-center justify-between relative overflow-hidden cursor-pointer transition active:scale-[0.99]"
             onClick={() => onToggleExtendedPlayer()}
           >
             {/* Left side: Artwork & Metadata */}
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-              <div className="w-10 h-10 rounded-md overflow-hidden shrink-0 border border-zinc-800">
+            <div className="flex items-center gap-3 min-w-0 flex-1 overflow-hidden pr-2">
+              <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 border border-white/10 bg-zinc-800 shadow-md">
                 <img
                   src={currentTrack.thumbnail}
                   alt={currentTrack.title}
@@ -330,47 +377,50 @@ export default function MusicPlayerBar({
                   referrerPolicy="no-referrer"
                 />
               </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold text-white truncate">{currentTrack.title}</p>
-                <p className="text-zinc-400 text-[10px] truncate">{currentTrack.artist}</p>
+              <div className="min-w-0 flex-1 flex flex-col justify-center overflow-hidden">
+                <p className="text-[13px] font-bold text-white line-clamp-2 leading-snug tracking-tight break-words">
+                  {currentTrack.title}
+                </p>
+                <p className="text-zinc-400 text-[11px] truncate font-medium mt-0.5">
+                  {currentTrack.artist}
+                </p>
               </div>
             </div>
 
             {/* Right side: Touch Action Controls */}
-            <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
               <button
                 onClick={() => onToggleLike(currentTrack)}
-                className={`p-2 rounded-full ${isLiked ? "text-violet-500" : "text-zinc-400"}`}
+                className={`p-2 rounded-full transition active:scale-90 ${isLiked ? "text-violet-500" : "text-zinc-400 hover:text-white"}`}
+                title="Like"
               >
-                <Heart size={16} fill={isLiked ? "currentColor" : "none"} />
+                <Heart size={18} fill={isLiked ? "currentColor" : "none"} />
               </button>
               <button
                 onClick={onPlayPauseToggle}
-                className="w-9 h-9 rounded-full bg-white text-black flex items-center justify-center shadow"
+                className="w-10 h-10 rounded-full bg-white hover:bg-zinc-100 text-black flex items-center justify-center shadow-lg transition active:scale-90"
+                title={isPlaying ? "Pause" : "Play"}
               >
-                {isPlaying ? <Pause size={15} fill="black" /> : <Play size={15} fill="black" className="ml-0.5" />}
+                {isPlaying ? <Pause size={17} fill="black" /> : <Play size={17} fill="black" className="ml-0.5" />}
               </button>
               <button
                 onClick={onNext}
-                className="p-2 rounded-full text-zinc-300 hover:text-white"
+                className="p-2 rounded-full text-zinc-300 hover:text-white transition active:scale-90"
+                title="Next track"
               >
-                <SkipForward size={16} />
+                <SkipForward size={18} />
               </button>
             </div>
 
             {/* Integrated Edge-Running Bottom Progress Line */}
-            <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-zinc-800/50">
+            <div className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-white/10">
               <div
-                className="h-full bg-violet-500 rounded-r-full"
+                className="h-full bg-gradient-to-r from-violet-500 to-indigo-400 rounded-r-full transition-all duration-300"
                 style={{ width: `${percentProgress}%` }}
               />
             </div>
           </div>
-        ) : (
-          <div className="bg-zinc-900/60 border border-zinc-800/50 backdrop-blur rounded-xl p-3 text-center text-xs text-zinc-500">
-            No song selected. Ready to spin tracks!
-          </div>
-        )}
+        ) : null}
       </div>
 
       {/* ───────────────────────────────────────────────────────────────────────

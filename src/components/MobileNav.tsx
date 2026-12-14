@@ -1,4 +1,8 @@
-import { Home, Search, Sparkles, Music, Link2, Radio, FolderHeart } from "lucide-react";
+import { useState } from "react";
+import { 
+  Home, Search, Sparkles, Music, Radio, FolderHeart, 
+  MoreHorizontal, Link2, X, SlidersHorizontal, Settings, Flame 
+} from "lucide-react";
 
 interface MobileNavProps {
   activeTab: string;
@@ -13,90 +17,165 @@ export default function MobileNav({
   selectedPlaylistId,
   onClearPlaylist,
 }: MobileNavProps) {
+  const [showMoreSheet, setShowMoreSheet] = useState(false);
+
+  const isMoreActive = ["lyrics", "listening-room", "wrapped", "spotify-import"].includes(activeTab);
+
+  const handleSelectTab = (tab: string) => {
+    setActiveTab(tab);
+    onClearPlaylist();
+    setShowMoreSheet(false);
+  };
+
   return (
-    <nav
-      id="mobile-bottom-nav"
-      className="md:hidden h-16 bg-zinc-950 border-t border-zinc-900 flex items-center justify-around px-4 select-none text-zinc-400 font-sans z-30 shrink-0"
-    >
-      <button
-        onClick={() => {
-          setActiveTab("home");
-          onClearPlaylist();
-        }}
-        className={`flex flex-col items-center gap-1 cursor-pointer transition ${
-          activeTab === "home" && !selectedPlaylistId ? "text-violet-400 font-bold" : "hover:text-white"
-        }`}
+    <>
+      {/* 4-Tab Streamlined Bottom Navigation Bar (Spotify / Apple Music Style) */}
+      <nav
+        id="mobile-bottom-nav"
+        className="md:hidden pb-safe pt-2 bg-zinc-950/95 backdrop-blur-2xl border-t border-white/10 grid grid-cols-4 px-2 select-none text-zinc-400 font-sans z-30 shrink-0 shadow-[0_-10px_25px_rgba(0,0,0,0.5)]"
       >
-        <Home size={18} />
-        <span className="text-[10px]">Home</span>
-      </button>
+        {/* Tab 1: Home */}
+        <button
+          onClick={() => handleSelectTab("home")}
+          className={`flex flex-col items-center justify-center gap-1 cursor-pointer transition py-1 ${
+            activeTab === "home" && !selectedPlaylistId ? "text-violet-400 font-bold" : "hover:text-white"
+          }`}
+        >
+          <Home size={20} strokeWidth={activeTab === "home" && !selectedPlaylistId ? 2.5 : 2} />
+          <span className="text-[10px] tracking-tight">Home</span>
+        </button>
 
-      <button
-        onClick={() => {
-          setActiveTab("search");
-          onClearPlaylist();
-        }}
-        className={`flex flex-col items-center gap-1 cursor-pointer transition ${
-          activeTab === "search" ? "text-violet-400 font-bold" : "hover:text-white"
-        }`}
-      >
-        <Search size={18} />
-        <span className="text-[10px]">Search</span>
-      </button>
+        {/* Tab 2: Search */}
+        <button
+          onClick={() => handleSelectTab("search")}
+          className={`flex flex-col items-center justify-center gap-1 cursor-pointer transition py-1 ${
+            activeTab === "search" ? "text-violet-400 font-bold" : "hover:text-white"
+          }`}
+        >
+          <Search size={20} strokeWidth={activeTab === "search" ? 2.5 : 2} />
+          <span className="text-[10px] tracking-tight">Search</span>
+        </button>
 
-      <button
-        onClick={() => {
-          setActiveTab("library");
-          onClearPlaylist();
-        }}
-        className={`flex flex-col items-center gap-1 cursor-pointer transition ${
-          activeTab === "library" ? "text-violet-400 font-bold" : "hover:text-white"
-        }`}
-      >
-        <FolderHeart size={18} />
-        <span className="text-[10px]">Library</span>
-      </button>
+        {/* Tab 3: Library */}
+        <button
+          onClick={() => handleSelectTab("library")}
+          className={`flex flex-col items-center justify-center gap-1 cursor-pointer transition py-1 ${
+            activeTab === "library" ? "text-violet-400 font-bold" : "hover:text-white"
+          }`}
+        >
+          <FolderHeart size={20} strokeWidth={activeTab === "library" ? 2.5 : 2} />
+          <span className="text-[10px] tracking-tight">Library</span>
+        </button>
 
+        {/* Tab 4: More / Explore (Sheet opener) */}
+        <button
+          onClick={() => setShowMoreSheet(true)}
+          className={`flex flex-col items-center justify-center gap-1 cursor-pointer transition py-1 ${
+            isMoreActive ? "text-violet-400 font-bold" : "hover:text-white"
+          }`}
+        >
+          <MoreHorizontal size={20} strokeWidth={isMoreActive ? 2.5 : 2} />
+          <span className="text-[10px] tracking-tight">Explore</span>
+        </button>
+      </nav>
 
+      {/* iOS/Android Style Bottom Action Sheet for Secondary Features */}
+      {showMoreSheet && (
+        <div 
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex flex-col justify-end md:hidden anim-fade-in"
+          onClick={() => setShowMoreSheet(false)}
+        >
+          <div 
+            className="bg-zinc-900 border-t border-white/10 rounded-t-3xl p-5 pb-safe space-y-4 shadow-2xl animate-slide-up"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Grab Handle & Header */}
+            <div className="flex items-center justify-between pb-2 border-b border-white/5">
+              <div className="flex items-center gap-2">
+                <span className="w-1.5 h-4 bg-violet-500 rounded-full" />
+                <h3 className="font-extrabold text-sm text-white uppercase tracking-wider">AeroMusic Features</h3>
+              </div>
+              <button 
+                onClick={() => setShowMoreSheet(false)}
+                className="w-8 h-8 rounded-full bg-zinc-800 flex items-center justify-center text-zinc-400 hover:text-white"
+              >
+                <X size={16} />
+              </button>
+            </div>
 
-      <button
-        onClick={() => {
-          setActiveTab("lyrics");
-          onClearPlaylist();
-        }}
-        className={`flex flex-col items-center gap-1 cursor-pointer transition ${
-          activeTab === "lyrics" ? "text-violet-400 font-bold" : "hover:text-white"
-        }`}
-      >
-        <Music size={18} />
-        <span className="text-[10px]">Lyrics</span>
-      </button>
+            {/* Feature Action Buttons Grid */}
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                onClick={() => handleSelectTab("lyrics")}
+                className={`p-3.5 rounded-2xl flex items-center gap-3 transition cursor-pointer border text-left ${
+                  activeTab === "lyrics" 
+                    ? "bg-violet-600/20 border-violet-500/50 text-white" 
+                    : "bg-zinc-800/60 border-white/5 text-zinc-300 hover:bg-zinc-800"
+                }`}
+              >
+                <div className="w-9 h-9 rounded-xl bg-violet-500/20 text-violet-400 flex items-center justify-center shrink-0">
+                  <Music size={18} />
+                </div>
+                <div>
+                  <p className="font-bold text-xs">Live Lyrics</p>
+                  <p className="text-[10px] text-zinc-400">Synchronized</p>
+                </div>
+              </button>
 
-      <button
-        onClick={() => {
-          setActiveTab("listening-room");
-          onClearPlaylist();
-        }}
-        className={`flex flex-col items-center gap-1 cursor-pointer transition ${
-          activeTab === "listening-room" ? "text-violet-400 font-bold" : "hover:text-white"
-        }`}
-      >
-        <Radio size={18} />
-        <span className="text-[10px]">Room</span>
-      </button>
+              <button
+                onClick={() => handleSelectTab("listening-room")}
+                className={`p-3.5 rounded-2xl flex items-center gap-3 transition cursor-pointer border text-left ${
+                  activeTab === "listening-room" 
+                    ? "bg-violet-600/20 border-violet-500/50 text-white" 
+                    : "bg-zinc-800/60 border-white/5 text-zinc-300 hover:bg-zinc-800"
+                }`}
+              >
+                <div className="w-9 h-9 rounded-xl bg-indigo-500/20 text-indigo-400 flex items-center justify-center shrink-0">
+                  <Radio size={18} />
+                </div>
+                <div>
+                  <p className="font-bold text-xs">Listen Together</p>
+                  <p className="text-[10px] text-zinc-400">Co-listening</p>
+                </div>
+              </button>
 
-      <button
-        onClick={() => {
-          setActiveTab("wrapped");
-          onClearPlaylist();
-        }}
-        className={`flex flex-col items-center gap-1 cursor-pointer transition ${
-          activeTab === "wrapped" ? "text-violet-400 font-bold" : "hover:text-white"
-        }`}
-      >
-        <Sparkles size={18} className="text-violet-400" />
-        <span className="text-[10px]">Wrapped</span>
-      </button>
-    </nav>
+              <button
+                onClick={() => handleSelectTab("wrapped")}
+                className={`p-3.5 rounded-2xl flex items-center gap-3 transition cursor-pointer border text-left ${
+                  activeTab === "wrapped" 
+                    ? "bg-violet-600/20 border-violet-500/50 text-white" 
+                    : "bg-zinc-800/60 border-white/5 text-zinc-300 hover:bg-zinc-800"
+                }`}
+              >
+                <div className="w-9 h-9 rounded-xl bg-pink-500/20 text-pink-400 flex items-center justify-center shrink-0">
+                  <Sparkles size={18} />
+                </div>
+                <div>
+                  <p className="font-bold text-xs">AeroWrapped</p>
+                  <p className="text-[10px] text-zinc-400">Your Recap</p>
+                </div>
+              </button>
+
+              <button
+                onClick={() => handleSelectTab("spotify-import")}
+                className={`p-3.5 rounded-2xl flex items-center gap-3 transition cursor-pointer border text-left ${
+                  activeTab === "spotify-import" 
+                    ? "bg-violet-600/20 border-violet-500/50 text-white" 
+                    : "bg-zinc-800/60 border-white/5 text-zinc-300 hover:bg-zinc-800"
+                }`}
+              >
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+                  <Link2 size={18} />
+                </div>
+                <div>
+                  <p className="font-bold text-xs">Spotify Import</p>
+                  <p className="text-[10px] text-zinc-400">Transfer</p>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

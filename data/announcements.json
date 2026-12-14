@@ -1,0 +1,12 @@
+[
+  {
+    "id": "ann-d13cac53f2aa79b8",
+    "type": "warning",
+    "title": "Server Maintenance Notice",
+    "active": false,
+    "message": "Scheduled maintenance will occur tonight at 02:00 UTC.",
+    "actionUrl": "https://aeromusic.app/status",
+    "createdAt": 1789895781984,
+    "actionLabel": "Check Status"
+  }
+]

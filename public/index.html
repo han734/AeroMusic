@@ -1,27 +1,82 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Aero DJ Assistant</title>
-  <link rel="stylesheet" href="style.css" />
-</head>
-<body>
-  <div class="chat-container">
-    <header class="chat-header">
-      <h1>Aero DJ Assistant</h1>
-    </header>
-    <ul id="messages" class="chat-messages"></ul>
-    <form id="chat-form" class="chat-input">
-      <input type="text" id="msg" placeholder="Ask me anything…" autocomplete="off" required />
-      <button type="submit">Send</button>
-    </form>
-  <div class="downloads-section">
-  <h2>Downloaded Tracks</h2>
-  <button id="refresh-downloads">Refresh</button>
-  <ul id="downloaded-list" class="downloaded-list"></ul>
-</div>
-
-  <script src="app.js"></script>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0a0f" />
+    <link rel="icon" type="image/png" href="./logo.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="./manifest.json" />
+    <title>AeroMusic Premium</title>
+    <!-- 
+      CRITICAL: Override Page Visibility API BEFORE anything else loads.
+      Without this, Android's WebView fires visibilitychange→hidden when the app
+      goes to background, which causes YouTube IFrame to auto-pause.
+      This overrides it so all frames (including YouTube iframes) always see "visible".
+    -->
+    <script>
+      (function() {
+        try {
+          // Lock visibilityState to 'visible' forever
+          Object.defineProperty(document, 'visibilityState', {
+            get: function() { return 'visible'; },
+            configurable: true
+          });
+          Object.defineProperty(document, 'hidden', {
+            get: function() { return false; },
+            configurable: true
+          });
+          Object.defineProperty(document, 'webkitVisibilityState', {
+            get: function() { return 'visible'; },
+            configurable: true
+          });
+          Object.defineProperty(document, 'webkitHidden', {
+            get: function() { return false; },
+            configurable: true
+          });
+          // Suppress visibilitychange events that claim page is hidden
+          var _docAEL = document.addEventListener.bind(document);
+          document.addEventListener = function(type, fn, opts) {
+            if (type === 'visibilitychange') {
+              return _docAEL(type, function(e) {
+                // Only forward if visibility is still 'visible' (it won't be, so this blocks it)
+                if (!document.hidden) fn(e);
+              }, opts);
+            }
+            return _docAEL(type, fn, opts);
+          };
+          var _winAEL = window.addEventListener.bind(window);
+          window.addEventListener = function(type, fn, opts) {
+            if (type === 'visibilitychange') {
+              return;
+            }
+            return _winAEL(type, fn, opts);
+          };
+        } catch(e) {}
+      })();
+    </script>
+    <script>
+      (function() {
+        try {
+          const theme = localStorage.getItem("aero-theme") || "dark";
+          if (theme === "light") {
+            document.documentElement.classList.add("light");
+            document.documentElement.classList.remove("dark");
+          } else {
+            document.documentElement.classList.add("dark");
+            document.documentElement.classList.remove("light");
+          }
+        } catch (e) {
+          console.warn("Theme initialisation failed:", e);
+        }
+      })();
+    </script>
+    <script type="module" crossorigin src="./assets/index-B-x-KcRo.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DHkM8zEv.css">
+  </head>
+  <body class="bg-zinc-950 select-none overscroll-none">
+    <div id="root"></div>
+  </body>
 </html>
+
