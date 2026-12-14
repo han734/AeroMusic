@@ -167,11 +167,10 @@ export async function autoDiscoverLanServer(): Promise<string | null> {
       }
 
       // 4. Fallback to Render cloud server if no PC server is active on LAN
-      if (await probeEndpoint(CLOUD_API_ENDPOINT, 6000)) {
-        console.log(`[LAN Auto-Discovery] No local PC found; connected to cloud server: ${CLOUD_API_ENDPOINT}`);
-        saveApiBaseUrl(CLOUD_API_ENDPOINT);
-        return CLOUD_API_ENDPOINT;
-      }
+      // Save immediately without blocking on a short health-probe timeout (Render free tier can take 15-45s to wake)
+      console.log(`[LAN Auto-Discovery] No local PC found; switching to cloud server: ${CLOUD_API_ENDPOINT}`);
+      saveApiBaseUrl(CLOUD_API_ENDPOINT);
+      return CLOUD_API_ENDPOINT;
     } catch (e) {
       console.warn("LAN Auto-Discovery encountered an error:", e);
     } finally {
