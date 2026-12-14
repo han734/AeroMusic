@@ -20,19 +20,6 @@ AeroMusic brings together seamless music streaming, offline listening, and socia
 
 ---
 
-## Screenshots
-
-### Home & Active Playback
-![AeroMusic Home & Player](docs/screenshots/home-player.png)
-
-### My Music Library
-![AeroMusic Library](docs/screenshots/music-library.png)
-
-### Desktop App & Search
-![AeroMusic Desktop](docs/screenshots/desktop-search.png)
-
----
-
 ## Features
 
 - **Stream Anything Instantly**
