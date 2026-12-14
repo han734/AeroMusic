@@ -67,7 +67,6 @@
 
 - **Node.js** (v20+ recommended)
 - **npm**
-- *(Optional for Android builds)* Java JDK 21 & Android SDK
 - *(Optional for local `yt-dlp` streaming/downloads)* `yt-dlp` and `ffmpeg` in `tools/bin/` or system `PATH`
 
 ### 1. Clone & Install
@@ -100,31 +99,6 @@ This starts the Express + Vite server on `http://localhost:3000`.
 npm run build
 npm start
 ```
-
----
-
-## Building Native Releases
-
-### Windows Desktop Installer (`.exe`)
-
-```bash
-npm run electron:build
-```
-
-Outputs the NSIS installer to `release/windows/AeroMusicInstaller.exe`.
-
-### Android APK (`.apk`)
-
-1. Sync web assets to Capacitor:
-   ```bash
-   npx cap sync android
-   ```
-2. Build the debug APK (using the included helper script on Windows):
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File scripts\build_apk_only.ps1
-   ```
-
-The compiled APK is output to `release/android/AeroMusic.apk`.
 
 ---
 
