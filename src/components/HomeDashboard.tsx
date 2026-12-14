@@ -220,10 +220,10 @@ export default function HomeDashboard({
 
     // Direct YouTube Music client fallback
     try {
-      return await ytMusicGetCurated(query, limit);
-    } catch (err) {
-      return [];
-    }
+      const ytTracks = await ytMusicGetCurated(query, limit);
+      if (ytTracks.length > 0) return ytTracks;
+    } catch (err) {}
+    return catalog.slice(0, limit);
   };
 
   const fetchChartTracks = async (country: string, limit = 30) => {
@@ -239,10 +239,10 @@ export default function HomeDashboard({
 
     // Direct YouTube Music client fallback
     try {
-      return await ytMusicGetCharts(country, limit);
-    } catch (err) {
-      return [];
-    }
+      const ytTracks = await ytMusicGetCharts(country, limit);
+      if (ytTracks.length > 0) return ytTracks;
+    } catch (err) {}
+    return catalog.slice(0, limit);
   };
 
   const fetchPersonalizedTracks = async (options?: {
@@ -573,8 +573,11 @@ export default function HomeDashboard({
         try {
           const nmfRes = await aeroFetch("/api/new-releases-india");
           const nmfData = await nmfRes.json();
-          tracks = nmfData.success ? nmfData.tracks : [];
+          tracks = nmfData.success && nmfData.tracks?.length > 0 ? nmfData.tracks : [];
         } catch { tracks = []; }
+        if (tracks.length === 0) {
+          tracks = await fetchCuratedTracks("Trending Songs India", 30);
+        }
         break;
       case "nmf-release-radar":
       case "nmf-global":
@@ -584,8 +587,11 @@ export default function HomeDashboard({
         try {
           const grRes = await aeroFetch("/api/new-releases-global");
           const grData = await grRes.json();
-          tracks = grData.success ? grData.tracks : newReleases.slice(0, 30);
+          tracks = grData.success && grData.tracks?.length > 0 ? grData.tracks : newReleases.slice(0, 30);
         } catch { tracks = newReleases.slice(0, 30); }
+        if (tracks.length === 0) {
+          tracks = await fetchCuratedTracks("Latest Global Music Hits", 30);
+        }
         break;
       case "nmf-love-tamil":
         name = "Latest Love Tamil தமிழ்";
@@ -841,7 +847,7 @@ export default function HomeDashboard({
         name = "Release Radar";
         description = "Catch brand new fresh tracks from artists you love, compiled this morning.";
         coverUrl = "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&h=300&fit=crop";
-        tracks = newReleases.slice(0, 20);
+        tracks = newReleases.length > 0 ? newReleases.slice(0, 20) : await fetchCuratedTracks("Latest Songs New Releases", 20);
         break;
       case "genre-synthpop":
         name = "Synthpop Dreams";
@@ -862,6 +868,10 @@ export default function HomeDashboard({
         coverUrl = "https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=300&h=300&fit=crop";
         tracks = await fetchCuratedTracks("Soft Acoustic", 30);
         break;
+    }
+
+    if (tracks.length === 0) {
+      tracks = (newReleases.length > 0 ? newReleases : catalog).slice(0, 25);
     }
 
     const compiledPlaylist: Playlist = {
