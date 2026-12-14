@@ -47,6 +47,7 @@ export default function YoutubeStreamPlayer({
 }: YoutubeStreamPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<any>(null);
+  const loadedIframeVideoIdRef = useRef<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
   const [apiReady, setApiReady] = useState(false);
@@ -180,11 +181,13 @@ export default function YoutubeStreamPlayer({
     setStreamUrl(null);
     setStreamLoading(true);
 
+    let active = true;
     const controller = new AbortController();
 
-    aeroFetch(`/api/stream-url?id=${encodeURIComponent(videoId)}`)
+    aeroFetch(`/api/stream-url?id=${encodeURIComponent(videoId)}`, { signal: controller.signal })
       .then(r => r.json())
       .then(data => {
+        if (!active) return;
         if (data.success && data.url) {
           // Always use server proxied URL (data.url) which streams with proper audio/mp4 headers without 403 Forbidden!
           setStreamUrl(data.url);
@@ -195,6 +198,7 @@ export default function YoutubeStreamPlayer({
         setStreamLoading(false);
       })
       .catch(err => {
+        if (!active) return;
         if (err.name !== "AbortError") {
           console.warn("[AeroMusic] stream-url fetch error, falling back to YouTube IFrame:", err);
         }
@@ -203,6 +207,7 @@ export default function YoutubeStreamPlayer({
       });
 
     return () => {
+      active = false;
       controller.abort();
       setStreamUrl(null);
     };
@@ -273,10 +278,13 @@ export default function YoutubeStreamPlayer({
         // Just load new video if player already exists
         try {
           playerRef.current.unMute();
-          playerRef.current.loadVideoById({
-            videoId: videoId,
-            suggestedQuality: ytQuality
-          });
+          if (loadedIframeVideoIdRef.current !== videoId) {
+            loadedIframeVideoIdRef.current = videoId;
+            playerRef.current.loadVideoById({
+              videoId: videoId,
+              suggestedQuality: ytQuality
+            });
+          }
           if (isPlaying) {
             playerRef.current.playVideo();
           } else {
@@ -288,6 +296,8 @@ export default function YoutubeStreamPlayer({
         }
         return;
       }
+
+      loadedIframeVideoIdRef.current = videoId;
 
       // Create new player
       const placeholder = document.createElement("div");
@@ -312,8 +322,8 @@ export default function YoutubeStreamPlayer({
           rel: 0,
           showinfo: 0,
           iv_load_policy: 3,
-          origin: "https://www.youtube.com",
-          widget_referrer: "https://www.youtube.com",
+          origin: isCapacitor ? "https://www.youtube.com" : (typeof window !== "undefined" ? window.location.origin : undefined),
+          ...(isCapacitor ? { widget_referrer: "https://www.youtube.com" } : {}),
         },
         events: {
           onReady: (event: any) => {
@@ -351,11 +361,19 @@ export default function YoutubeStreamPlayer({
     return () => {
       // Don't destroy immediately to avoid flickering, let createPlayer re-use
     };
-  }, [apiReady, videoId, offlineAudioUrl]);
+  }, [apiReady, videoId, offlineAudioUrl, effectiveAudioUrl, streamLoading]);
 
   // Native audio path — used for BOTH offline files AND live stream URLs
   useEffect(() => {
-    if (!resolvedAudioUrl || !audioRef.current) return;
+    if (!audioRef.current) return;
+    if (!resolvedAudioUrl) {
+      audioRef.current.pause();
+      if (audioRef.current.src) {
+        audioRef.current.removeAttribute("src");
+        audioRef.current.load();
+      }
+      return;
+    }
 
     const audio = audioRef.current;
     const isLocalFile = !resolvedAudioUrl.startsWith("http") || resolvedAudioUrl.includes("localhost") || resolvedAudioUrl.includes("127.0.0.1") || resolvedAudioUrl.includes("192.168."); // local/offline support crossOrigin/EQ
@@ -434,6 +452,9 @@ export default function YoutubeStreamPlayer({
     const audio = audioRef.current;
     audio.volume = volume / 100;
     if (isPlaying) {
+      if (audioContextRef.current && audioContextRef.current.state === "suspended") {
+        audioContextRef.current.resume().catch(() => {});
+      }
       audio.play().catch(() => undefined);
     } else {
       audio.pause();
@@ -494,9 +515,9 @@ export default function YoutubeStreamPlayer({
     return () => clearInterval(watchdog);
   }, [effectiveAudioUrl]);
 
-  // Stall Recovery Watchdog: Monitors if playback has failed to emit audio after 4-10s
+  // Stall Recovery Watchdog: Monitors if playback has failed to emit audio after 6-12s
   useEffect(() => {
-    if (!isPlaying || !videoId) return;
+    if (!isPlaying || !videoId || streamLoading) return;
 
     let stallSeconds = 0;
     const interval = setInterval(() => {
@@ -525,27 +546,27 @@ export default function YoutubeStreamPlayer({
 
       stallSeconds++;
 
-      // At 4 seconds of silence/stall: if trying native streamUrl, failover to YouTube IFrame
-      if (stallSeconds === 4 && streamUrl) {
-        console.warn("[YoutubeStreamPlayer] Native stream stalled at 0:00 for 4s. Failing over to YouTube IFrame player...");
+      // At 6 seconds of silence/stall: if trying native streamUrl, failover to YouTube IFrame
+      if (stallSeconds === 6 && streamUrl) {
+        console.warn("[YoutubeStreamPlayer] Native stream stalled at 0:00 for 6s. Failing over to YouTube IFrame player...");
         setStreamUrl(null);
         return;
       }
 
-      // At 7 seconds: if on YouTube IFrame, attempt unmuting and playing
-      if (stallSeconds === 7) {
+      // At 8 seconds: if on YouTube IFrame, attempt unmuting and playing
+      if (stallSeconds === 8) {
         if (playerRef.current && typeof playerRef.current.playVideo === "function") {
           try {
-            console.warn("[YoutubeStreamPlayer] Stalled at 0:00 for 7s. Re-triggering play...");
+            console.warn("[YoutubeStreamPlayer] Stalled at 0:00 for 8s. Re-triggering play...");
             playerRef.current.unMute();
             playerRef.current.playVideo();
           } catch (_) {}
         }
       }
 
-      // At 10 seconds: if still stalled at 0:00, auto-advance so player never freezes permanently
-      if (stallSeconds >= 10) {
-        console.warn("[YoutubeStreamPlayer] Playback permanently stalled at 0:00 for 10s. Auto-advancing to next track.");
+      // At 12 seconds: if still stalled at 0:00, auto-advance so player never freezes permanently
+      if (stallSeconds >= 12) {
+        console.warn("[YoutubeStreamPlayer] Playback permanently stalled at 0:00 for 12s. Auto-advancing to next track.");
         stallSeconds = 0;
         if (onSongFinishedRef.current) {
           onSongFinishedRef.current();
@@ -554,7 +575,7 @@ export default function YoutubeStreamPlayer({
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [isPlaying, videoId, streamUrl]);
+  }, [isPlaying, videoId, streamUrl, streamLoading]);
 
   // Sync Volume states (YouTube IFrame fallback only)
   useEffect(() => {
