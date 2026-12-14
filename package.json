@@ -31,7 +31,6 @@
       "dist/**/*",
       "dist-server/**/*",
       "data/**/*",
-      "tools/**/*",
       "assets/**/*",
       "icon.png",
       "electron-main.cjs",
@@ -39,9 +38,6 @@
       "electron-preload.cjs"
     ],
     "asar": true,
-    "asarUnpack": [
-      "tools/**/*"
-    ],
     "extraResources": [
       {
         "from": "tools",
