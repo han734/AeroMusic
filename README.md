@@ -2,120 +2,52 @@
 
 # AeroMusic
 
-**A cross-platform music streaming and offline playback client for Windows, Android, and Web.**
-
-[![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Electron](https://img.shields.io/badge/Desktop-Electron_36-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
-[![Capacitor](https://img.shields.io/badge/Android-Capacitor_8-119EFF?style=flat-square&logo=capacitor&logoColor=white)](https://capacitorjs.com/)
-[![Express](https://img.shields.io/badge/Backend-Express_&_WebSocket-000000?style=flat-square&logo=express&logoColor=white)](https://expressjs.com/)
+**Your music, everywhere — ad-free streaming, offline downloads, live co-listening, and cross-device sync for Windows, Android, and Web.**
 
 </div>
 
 ---
 
-## Overview
+## Why AeroMusic?
 
-**AeroMusic** is a full-stack music player designed to deliver seamless audio streaming, offline downloads, and synchronized listening across desktop and mobile devices. It pairs a React + Tailwind CSS frontend with a Node.js/Express streaming backend, wrapped natively for **Windows** (Electron) and **Android** (Capacitor + native Java media service).
+AeroMusic brings together seamless music streaming, offline listening, and social features in one clean, fast app — whether you're at your desk on Windows, on the go with Android, or listening in your browser.
 
 ---
 
 ## Features
 
-- **Streaming & Audio Engine**
-  - Direct YouTube Music catalog integration (charts, new releases, regional playlists, artist profiles, and album views).
-  - Server-side stream extraction via `yt-dlp` with automatic fallback to Piped, Invidious, and the YouTube IFrame API.
-  - Built-in **5-Band Parametric Equalizer** (Web Audio API) with customizable presets.
+- **Stream Anything Instantly**
+  Discover trending charts, new releases, regional favorites, artist profiles, and full albums with fast search and smooth playback.
 
-- **Cross-Platform Native Experience**
-  - **Windows Desktop (Electron)**: Frameless-ready desktop client with taskbar thumbnail playback controls, local Express server, and **Discord Rich Presence** integration.
-  - **Android (Capacitor + Native Java Service)**: Standalone mobile playback with native `MediaNotificationService` foreground audio, lock-screen media controls, hardware back-button navigation, and automatic LAN server discovery.
-  - **Web**: Responsive 3-column desktop layout and compact portrait mobile player bar.
+- **True Offline Listening**
+  Download your favorite songs or entire playlists straight to your device to listen anywhere without an internet connection. You can also export playlists as M3U or ZIP files with full song metadata.
 
-- **Offline Downloads & Library Management**
-  - Download tracks or full playlists as MP3s with embedded ID3 metadata (Title, Artist, Album) and M3U/ZIP export.
-  - On-device offline storage for uninterrupted playback without an internet connection.
+- **Import Your Spotify Playlists**
+  Already have playlists on Spotify? Upload your exported `.csv` or `.json` playlist files (from Exportify or Soundiiz) and AeroMusic will automatically match and add your tracks to your library.
 
-- **Spotify Playlist Importer**
-  - Upload exported `.csv` (Exportify / Soundiiz) or `.json` playlists of any size and resolve tracks automatically onto your AeroMusic library.
+- **Co-Listening Rooms**
+  Listen together with friends in real time. Create or join a room to keep playback synced for everyone while chatting live.
 
-- **Social & Discovery**
-  - **Co-Listening Rooms**: Real-time WebSocket rooms for synchronized playback and live chat with friends.
-  - **Lyrics Explorer**: Synchronized lyrics view with multi-language translation support.
-  - **AI DJ & AeroWrapped**: Personalized track matching based on listening history and an interactive listening-stats summary.
+- **Lyrics & Multi-Language Translation**
+  View lyrics right inside the player and translate them into different languages on the fly.
 
-- **Multi-Device Account Sync**
-  - Persistent user profiles, playlists, liked songs, and listening stats backed by Supabase and GitHub Gist with local JSON fallback.
+- **AeroWrapped & AI DJ**
+  Explore your personal listening stats — top tracks, favorite artists, and genres — with **AeroWrapped**, or let the **AI DJ** queue up mixes tailored to your taste.
 
----
+- **5-Band Equalizer**
+  Customize your sound with a built-in 5-band equalizer to boost bass, sharpen vocals, or match your headphones.
 
-## Tech Stack
+- **Sync Across All Your Devices**
+  Sign in with your AeroMusic account to keep your playlists, liked songs, and listening history automatically synced between Windows, Android, and Web — or jump straight in using **Guest Mode**.
 
-| Layer | Technologies |
-| :--- | :--- |
-| **Frontend** | React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons, Motion |
-| **Backend** | Node.js, Express, `ws` (WebSockets), `esbuild`, `yt-dlp` / `@distube/ytdl-core` |
-| **Desktop** | Electron 36, `electron-builder` (NSIS Windows Installer), Discord RPC |
-| **Mobile** | Capacitor 8, Android SDK, Java (`MediaNotificationPlugin`, `MediaNotificationService`) |
-| **Storage / Sync** | Supabase REST API, GitHub Gist API, Local JSON & Capacitor Filesystem |
+- **Built for Desktop & Mobile**
+  - **Windows**: Taskbar mini playback controls and **Discord Rich Presence** to show what you're listening to.
+  - **Android**: Smooth background playback with lock-screen and notification media controls, plus a compact portrait player.
 
 ---
 
-## Getting Started
+## Available Platforms
 
-### Prerequisites
-
-- **Node.js** (v20+ recommended)
-- **npm**
-- *(Optional for local `yt-dlp` streaming/downloads)* `yt-dlp` and `ffmpeg` in `tools/bin/` or system `PATH`
-
-### 1. Clone & Install
-
-```bash
-git clone https://github.com/han734/AeroMusic.git
-cd AeroMusic
-npm install
-```
-
-### 2. Configure Environment
-
-Copy `.env.example` to `.env` and fill in any optional keys you use (such as `GEMINI_API_KEY`, `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SUPABASE_URL`, `SUPABASE_KEY`, `GITHUB_TOKEN`, `GIST_ID`):
-
-```bash
-cp .env.example .env
-```
-
-### 3. Run in Development
-
-```bash
-npm run dev
-```
-
-This starts the Express + Vite server on `http://localhost:3000`.
-
-### 4. Production Build & Start
-
-```bash
-npm run build
-npm start
-```
-
----
-
-## Project Structure
-
-```text
-├── android/                 # Capacitor Android project & native Java media notification service
-├── assets/                  # App icons and Windows taskbar thumbnail assets
-├── data/                    # Local JSON fallback storage (catalog, users, sessions, announcements)
-├── scripts/                 # Build and LAN endpoint configuration scripts
-├── src/
-│   ├── components/          # UI views (HomeDashboard, ExtendedPlayer, YoutubeStreamPlayer, etc.)
-│   ├── lib/                 # API client, YouTube resolver, ytMusicService, offlineStorage, AI recommendations
-│   ├── App.tsx              # Main application shell, state & playback orchestration
-│   └── types.ts             # Shared TypeScript interfaces
-├── electron-main.cjs        # Electron main process & taskbar controls
-├── electron-discord-rpc.cjs # Discord Rich Presence integration
-├── server.ts                # Express API, WebSocket co-listening server & stream proxy
-└── package.json             # Scripts, dependencies & electron-builder configuration
-```
+- **Windows** — Desktop app with taskbar controls, Discord Rich Presence, and offline library support.
+- **Android** — Mobile app with background playback, lock-screen controls, and standalone streaming.
+- **Web** — Stream directly from any modern browser with full account sync.
