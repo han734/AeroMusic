@@ -2,6 +2,8 @@ import { DEFAULT_API_ENDPOINT } from "./default_endpoint";
 
 // Client API Helper with dynamic server endpoint support for standalone APK/EXE builds.
 
+export const CLOUD_API_ENDPOINT = "https://aeromusic.onrender.com";
+
 // Returns the saved API base URL or defaults to the current origin
 export function getApiBaseUrl(): string {
   // 1. Check if running in Electron (where local Express backend server is running in-process)
@@ -18,15 +20,11 @@ export function getApiBaseUrl(): string {
     return "";
   }
 
-  // 2. Check localStorage for user-configured endpoint, purging stale Render URLs
+  // 2. Check localStorage for user-configured endpoint
   try {
     const saved = localStorage.getItem("aero-api-endpoint");
     if (saved) {
-      if (saved.includes("aeromusic.onrender.com")) {
-        localStorage.removeItem("aero-api-endpoint");
-      } else {
-        return saved;
-      }
+      return saved;
     }
   } catch (e) {
     // Ignore localStorage failures
@@ -44,10 +42,13 @@ export function getApiBaseUrl(): string {
     /Android|iPhone|iPad|iPod/i.test(window.navigator.userAgent)
   );
 
-  // 5. Default to configured endpoint if valid (and not obsolete Render URL)
+  // 5. Default to configured endpoint or cloud server for standalone mobile builds
   const endpointStr: string = DEFAULT_API_ENDPOINT;
-  if (endpointStr && !endpointStr.includes("aeromusic.onrender.com")) {
+  if (endpointStr) {
     return endpointStr;
+  }
+  if (isCapacitorOrMobile) {
+    return CLOUD_API_ENDPOINT;
   }
 
   // 6. If running in a standard desktop browser accessing localhost directly (not inside Android WebView)
@@ -164,6 +165,13 @@ export async function autoDiscoverLanServer(): Promise<string | null> {
           return liveServer;
         }
       }
+
+      // 4. Fallback to Render cloud server if no PC server is active on LAN
+      if (await probeEndpoint(CLOUD_API_ENDPOINT, 6000)) {
+        console.log(`[LAN Auto-Discovery] No local PC found; connected to cloud server: ${CLOUD_API_ENDPOINT}`);
+        saveApiBaseUrl(CLOUD_API_ENDPOINT);
+        return CLOUD_API_ENDPOINT;
+      }
     } catch (e) {
       console.warn("LAN Auto-Discovery encountered an error:", e);
     } finally {
@@ -229,8 +237,11 @@ export async function aeroFetch(endpoint: string, options: AeroFetchOptions = {}
     if (!timeoutMs) {
       if (endpoint.startsWith("/api/download") || endpoint.startsWith("/api/import")) {
         timeoutMs = 300000; // 5 minutes for bulk downloads and full-playlist imports
-      } else if (endpoint.startsWith("/api/resolve") || endpoint.startsWith("/api/stream-url") || endpoint.startsWith("/api/auth/")) {
-        timeoutMs = 25000; // 25s for stream/resolution/auth
+      } else if (endpoint.startsWith("/api/auth/")) {
+        const isLanIp = /^https?:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(fullUrl);
+        timeoutMs = isLanIp ? 6000 : 45000; // Fast LAN failover; generous timeout for Render cold wake
+      } else if (endpoint.startsWith("/api/resolve") || endpoint.startsWith("/api/stream-url")) {
+        timeoutMs = 25000; // 25s for stream/resolution
       } else {
         const isMobile = typeof window !== "undefined" && (!!(window as any).Capacitor || /Android|iPhone/i.test(navigator.userAgent));
         timeoutMs = isMobile ? 4000 : 8000; // Fast failover on mobile to prevent UI stalling

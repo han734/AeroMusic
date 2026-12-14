@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { User, Lock, Smile, LogIn, UserPlus, LogOut, CheckCircle, ShieldAlert, Camera, Upload } from "lucide-react";
-import { aeroFetch, getApiBaseUrl, saveApiBaseUrl, autoDiscoverLanServer } from "../lib/api";
+import { aeroFetch, getApiBaseUrl, saveApiBaseUrl, autoDiscoverLanServer, CLOUD_API_ENDPOINT } from "../lib/api";
 import { DEFAULT_API_ENDPOINT } from "../lib/default_endpoint";
 
 interface AuthPanelProps {
@@ -128,10 +128,14 @@ export default function AuthPanel({ currentUser, onLoginSuccess, onLogout, onCon
       try {
         response = await doAuthFetch();
       } catch (firstErr) {
-        // If connection failed (e.g. stale PC LAN IP), try auto-discovering the active server once and retry
+        // If connection failed (e.g. stale PC LAN IP or PC offline), try LAN discovery then Render cloud fallback
         const discovered = await autoDiscoverLanServer().catch(() => null);
         if (discovered) {
           setLocalEndpoint(discovered);
+          response = await doAuthFetch();
+        } else if (getApiBaseUrl() !== CLOUD_API_ENDPOINT) {
+          saveApiBaseUrl(CLOUD_API_ENDPOINT);
+          setLocalEndpoint(CLOUD_API_ENDPOINT);
           response = await doAuthFetch();
         } else {
           throw firstErr;
