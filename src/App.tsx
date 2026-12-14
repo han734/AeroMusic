@@ -1763,10 +1763,16 @@ export default function App() {
         const cachedId = localStorage.getItem(cacheKey);
         if (cachedId) {
           resolvedTrack.id = cachedId;
+          if (!resolvedTrack.thumbnail || resolvedTrack.thumbnail.includes("unsplash.com")) {
+            resolvedTrack.thumbnail = `https://i.ytimg.com/vi/${cachedId}/hqdefault.jpg`;
+          }
         } else {
           const videoId = await resolveBestYouTubeTrack(track.title, track.artist, track.duration);
           if (videoId) {
             resolvedTrack.id = videoId;
+            if (!resolvedTrack.thumbnail || resolvedTrack.thumbnail.includes("unsplash.com")) {
+              resolvedTrack.thumbnail = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+            }
             localStorage.setItem(cacheKey, videoId);
           }
         }

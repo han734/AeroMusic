@@ -65164,7 +65164,22 @@ function downloadTrackForOfflineCache(track) {
       const ytDlpDir = import_path.default.dirname(discoveredYtDlp);
       extraEnvPaths.push(ytDlpDir);
     }
+    const metadataArgs = discoveredFfmpeg ? ["--add-metadata", "--embed-thumbnail", "--convert-thumbnails", "jpg"] : ["--add-metadata"];
     const baseArgs = [
+      "--no-warnings",
+      "--no-playlist",
+      "--extract-audio",
+      "--audio-format",
+      "mp3",
+      "--audio-quality",
+      "0",
+      ...metadataArgs,
+      ...extraArgs,
+      "--output",
+      outputTemplate,
+      youtubeUrl
+    ];
+    const fallbackArgs = [
       "--no-warnings",
       "--no-playlist",
       "--extract-audio",
@@ -65180,6 +65195,7 @@ function downloadTrackForOfflineCache(track) {
     const candidates = [];
     if (discoveredYtDlp) {
       candidates.push({ command: discoveredYtDlp, args: baseArgs });
+      candidates.push({ command: discoveredYtDlp, args: fallbackArgs });
     }
     candidates.push(
       { command: "yt-dlp", args: baseArgs },
@@ -66467,8 +66483,8 @@ app.post("/api/import-tracks", async (req, res) => {
   }
   const resolvedTracks = [];
   let primaryPlaylistCover = "";
-  const maxEnrichCount = Math.min(inputTracks.length, 3);
-  const concurrencyLimit = 5;
+  const maxEnrichCount = Math.min(inputTracks.length, 25);
+  const concurrencyLimit = 8;
   for (let i = 0; i < inputTracks.length; i += concurrencyLimit) {
     const chunk = inputTracks.slice(i, i + concurrencyLimit);
     const chunkPromises = chunk.map(async (t, chunkIdx) => {
@@ -66506,7 +66522,7 @@ app.post("/api/import-tracks", async (req, res) => {
         primaryPlaylistCover = finalThumbnail;
       }
       if (!finalThumbnail) {
-        finalThumbnail = primaryPlaylistCover || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop";
+        finalThumbnail = "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop";
       }
       return {
         id: finalId || `spotify-imp-${Date.now()}-${globalIdx}`,

@@ -1290,7 +1290,19 @@ function downloadTrackForOfflineCache(track: any): Promise<{ success: boolean; o
       extraEnvPaths.push(ytDlpDir);
     }
 
+    const metadataArgs = discoveredFfmpeg ? ["--add-metadata", "--embed-thumbnail", "--convert-thumbnails", "jpg"] : ["--add-metadata"];
     const baseArgs = [
+      "--no-warnings",
+      "--no-playlist",
+      "--extract-audio",
+      "--audio-format", "mp3",
+      "--audio-quality", "0",
+      ...metadataArgs,
+      ...extraArgs,
+      "--output", outputTemplate,
+      youtubeUrl
+    ];
+    const fallbackArgs = [
       "--no-warnings",
       "--no-playlist",
       "--extract-audio",
@@ -1306,6 +1318,7 @@ function downloadTrackForOfflineCache(track: any): Promise<{ success: boolean; o
 
     if (discoveredYtDlp) {
       candidates.push({ command: discoveredYtDlp, args: baseArgs });
+      candidates.push({ command: discoveredYtDlp, args: fallbackArgs });
     }
 
     // System PATH fallbacks
@@ -2863,8 +2876,8 @@ app.post("/api/import-tracks", async (req, res) => {
   let primaryPlaylistCover = "";
 
   // Prioritize resolving top tracks for real album cover artwork, while streaming the rest lightning-fast
-  const maxEnrichCount = Math.min(inputTracks.length, 3);
-  const concurrencyLimit = 5;
+  const maxEnrichCount = Math.min(inputTracks.length, 25);
+  const concurrencyLimit = 8;
 
   for (let i = 0; i < inputTracks.length; i += concurrencyLimit) {
     const chunk = inputTracks.slice(i, i + concurrencyLimit);
@@ -2908,7 +2921,7 @@ app.post("/api/import-tracks", async (req, res) => {
       }
 
       if (!finalThumbnail) {
-        finalThumbnail = primaryPlaylistCover || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop";
+        finalThumbnail = "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop";
       }
 
       return {
