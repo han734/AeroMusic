@@ -12,8 +12,16 @@ tools/bin/*.exe
 tools/bin/*.dll
 !tools/bin/.gitkeep
 
-# Large Windows installers & local AI model weights (>100MB GitHub limit)
+# Large Windows installers, Android APKs & local AI model weights
 release/windows/*.exe
+release/android/*.apk
 models/
 preview_*.png
+
+# Private admin application files (local only)
+admin-fallback.html
+electron-admin-main.cjs
+electron-admin-preload.cjs
+electron-builder-admin.json
+public/admin.html
 
