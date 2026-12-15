@@ -910,7 +910,7 @@ export default function HomeDashboard({
   };
 
   return (
-    <div id="home-dashboard" className="flex-1 overflow-y-auto p-6 text-white bg-zinc-900 select-none relative custom-scrollbar animate-fade-in">
+    <div id="home-dashboard" className="flex-1 overflow-y-auto p-3.5 sm:p-5 md:p-6 text-white bg-zinc-950 md:bg-zinc-900 select-none relative custom-scrollbar animate-fade-in">
       
       {/* Immersive Dynamic Backdrop Glow (Apple Music Style) */}
       {currentTrack && (
@@ -926,13 +926,13 @@ export default function HomeDashboard({
       )}
 
       {/* Greetings Header & Filter Pills (Spotify/Apple Music Style) */}
-      <div className="mb-6 md:mb-8 shrink-0 relative z-10">
-        <h2 className="text-3xl font-extrabold tracking-tight font-sans">{getGreeting()}</h2>
-        <p className="text-zinc-400 text-xs mt-1">Welcome to your Premium music hub.</p>
+      <div className="mb-5 md:mb-8 shrink-0 relative z-10">
+        <h2 className="text-2xl md:text-3xl font-extrabold tracking-tight font-sans">{getGreeting()}</h2>
+        <p className="text-zinc-400 text-xs mt-0.5 md:mt-1">Welcome to your Premium music hub.</p>
 
         {/* Top Category Filter Pills */}
         {!selectedPlaylist && !showAllCategory && (
-          <div className="flex items-center gap-2 overflow-x-auto custom-scrollbar mt-4 pb-1">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar mt-3.5 md:mt-4 pb-1">
             {[
               { id: "all", label: "All" },
               { id: "music", label: "Music" },
@@ -1120,30 +1120,30 @@ export default function HomeDashboard({
         const currentHero = HERO_BANNERS[activeHeroIdx] || HERO_BANNERS[0];
         
         return (
-          <div className={`relative rounded-3xl overflow-hidden mb-8 bg-gradient-to-r ${currentHero.gradient} p-8 md:p-10 shadow-xl border border-white/5 transition-all duration-500 select-none group min-h-[220px] flex items-center`}>
-            <div className="relative z-10 max-w-xl pr-12">
-              <span className="bg-white/10 border border-white/15 text-white font-extrabold text-[9px] uppercase px-3 py-1 rounded-full font-mono tracking-widest">
+          <div className={`relative rounded-2xl md:rounded-3xl overflow-hidden mb-5 md:mb-8 bg-gradient-to-r ${currentHero.gradient} p-5 sm:p-7 md:p-10 shadow-xl border border-white/10 md:border-white/5 transition-all duration-500 select-none group min-h-[165px] md:min-h-[220px] flex items-center`}>
+            <div className="relative z-10 max-w-xl pr-4 md:pr-12">
+              <span className="bg-white/15 border border-white/20 text-white font-extrabold text-[9px] uppercase px-2.5 py-0.5 md:px-3 md:py-1 rounded-full font-mono tracking-widest">
                 {currentHero.tag}
               </span>
-              <h3 className="text-3xl md:text-4.5xl font-black tracking-tight mt-4 mb-2.5 text-white leading-none">
+              <h3 className="text-xl sm:text-2xl md:text-4.5xl font-black tracking-tight mt-2.5 md:mt-4 mb-1.5 md:mb-2.5 text-white leading-tight">
                 {currentHero.title}
               </h3>
-              <p className="text-white/70 text-xs md:text-sm mb-6 leading-relaxed max-w-lg">
+              <p className="text-white/75 text-xs md:text-sm mb-4 md:mb-6 leading-relaxed max-w-lg line-clamp-2 md:line-clamp-none">
                 {currentHero.description}
               </p>
               <div className="flex items-center gap-4">
                 <button
                   onClick={() => handleSelectCurated(currentHero.id)}
-                  className="bg-white hover:bg-zinc-100 text-black font-extrabold px-6 py-3 rounded-full flex items-center gap-2.5 transition transform active:scale-95 shadow cursor-pointer text-xs md:text-sm hover:scale-105"
+                  className="bg-white hover:bg-zinc-100 text-black font-extrabold px-5 py-2.5 md:px-6 md:py-3 rounded-full flex items-center gap-2 transition transform active:scale-95 shadow cursor-pointer text-xs md:text-sm hover:scale-105"
                 >
-                  <Play size={14} fill="black" />
+                  <Play size={13} fill="black" />
                   Play Now
                 </button>
               </div>
             </div>
 
             {/* Navigation Arrows */}
-            <div className="absolute right-6 bottom-6 flex items-center gap-3.5 z-20">
+            <div className="absolute right-4 bottom-4 md:right-6 md:bottom-6 flex items-center gap-2 md:gap-3.5 z-20">
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -1170,8 +1170,8 @@ export default function HomeDashboard({
 
       {/* Selected Playlist Header / Details */}
       {selectedPlaylist && (
-        <div className="flex flex-col md:flex-row items-end gap-6 mb-8 bg-zinc-800/10 p-6 rounded-2xl border border-zinc-800/30">
-          <div className="w-44 h-44 rounded-xl overflow-hidden shadow-2xl border border-zinc-700/20 bg-zinc-800 shrink-0">
+        <div className="flex flex-col md:flex-row items-center md:items-end text-center md:text-left gap-4 md:gap-6 mb-6 md:mb-8 bg-zinc-900/60 md:bg-zinc-800/10 p-4 md:p-6 rounded-2xl border border-white/[0.06] md:border-zinc-800/30">
+          <div className="w-36 h-36 md:w-44 md:h-44 rounded-2xl md:rounded-xl overflow-hidden shadow-2xl border border-white/10 md:border-zinc-700/20 bg-zinc-800 shrink-0">
             <img
               src={getPlaceholderUrl(selectedPlaylist.coverUrl || "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop")}
               alt={activePlaylistName}
@@ -1179,17 +1179,17 @@ export default function HomeDashboard({
               referrerPolicy="no-referrer"
             />
           </div>
-          <div className="flex-1">
-            <span className="text-xs font-mono font-bold text-violet-400 uppercase tracking-widest">
-              Playlist Companion
+          <div className="flex-1 min-w-0 w-full">
+            <span className="text-[10px] md:text-xs font-mono font-bold text-violet-400 uppercase tracking-widest">
+              Playlist
             </span>
-            <h3 className="text-4xl md:text-5xl font-extrabold tracking-tight mt-2 mb-3 text-white">
+            <h3 className="text-2xl sm:text-3xl md:text-5xl font-extrabold tracking-tight mt-1 md:mt-2 mb-2 md:mb-3 text-white break-words">
               {activePlaylistName}
             </h3>
-            <p className="text-zinc-400 text-sm leading-relaxed mb-4">
+            <p className="text-zinc-400 text-xs md:text-sm leading-relaxed mb-4 line-clamp-2 md:line-clamp-none">
               {activePlaylistDesc}
             </p>
-             <div className="flex flex-wrap items-center gap-4">
+             <div className="flex flex-wrap items-center justify-center md:justify-start gap-2.5 md:gap-4">
               {tracksToShow.length > 0 && (
                 <button
                   onClick={() => {
@@ -1214,7 +1214,7 @@ export default function HomeDashboard({
 
               {/* Export triggers */}
               {tracksToShow.length > 0 && (
-                <div className="flex items-center gap-2 border-l border-zinc-800 pl-4 ml-2">
+                <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 md:border-l md:border-zinc-800 md:pl-4 md:ml-2">
                   {onDownloadTracksBulk && (
                     <button
                       onClick={() => onDownloadTracksBulk(tracksToShow, activePlaylistName)}
@@ -2266,8 +2266,8 @@ export default function HomeDashboard({
 
       {/* Tracks Table */}
       {selectedPlaylist && (
-        <div className="bg-zinc-900/30 border border-zinc-800/40 rounded-xl overflow-hidden p-4 mt-6">
-          <h4 className="text-lg font-bold mb-4 font-sans text-zinc-200">
+        <div className="bg-zinc-900/40 md:bg-zinc-900/30 border border-white/[0.06] md:border-zinc-800/40 rounded-2xl md:rounded-xl overflow-hidden p-2.5 sm:p-4 mt-4 md:mt-6">
+          <h4 className="text-base md:text-lg font-bold mb-2.5 md:mb-4 px-1 font-sans text-zinc-200">
             Songs
           </h4>
 
@@ -2283,14 +2283,14 @@ export default function HomeDashboard({
           <table className="w-full text-left border-collapse text-zinc-300">
             <thead>
               <tr className="border-b border-zinc-800/60 text-zinc-500 text-xs font-mono font-bold tracking-wider uppercase">
-                <th className="py-3 px-3 text-center w-12">#</th>
-                <th className="py-3 px-2">Title</th>
+                <th className="py-3 px-3 text-center w-12 hidden sm:table-cell">#</th>
+                <th className="py-2.5 sm:py-3 px-2">Title</th>
                 <th className="py-3 px-2 hidden md:table-cell">Album</th>
                 <th className="py-3 px-2 hidden sm:table-cell">Genre</th>
-                <th className="py-3 px-3 text-center w-16">
+                <th className="py-3 px-3 text-center w-16 hidden sm:table-cell">
                   <Clock size={15} className="inline-block" />
                 </th>
-                <th className="py-3 px-3 text-center w-14"></th>
+                <th className="py-2.5 sm:py-3 px-2 sm:px-3 text-center w-14"></th>
               </tr>
             </thead>
             <tbody>
@@ -2310,7 +2310,7 @@ export default function HomeDashboard({
                     }`}
                   >
                     {/* Index / Play Hover */}
-                    <td className="py-3.5 px-3 text-center align-middle font-mono text-zinc-500 font-medium">
+                    <td className="py-3.5 px-3 text-center align-middle font-mono text-zinc-500 font-medium hidden sm:table-cell">
                       <span className="group-hover:hidden">{index + 1}</span>
                       <button
                         onClick={() => {
@@ -2388,13 +2388,13 @@ export default function HomeDashboard({
                     </td>
 
                     {/* Duration */}
-                    <td className="py-3.5 px-3 text-center align-middle font-mono text-zinc-500 text-xs">
+                    <td className="py-3.5 px-3 text-center align-middle font-mono text-zinc-500 text-xs hidden sm:table-cell">
                       {track.duration}
                     </td>
 
                     {/* Like / Actions */}
-                    <td className="py-3.5 px-3 text-center align-middle">
-                      <div className="flex items-center justify-center gap-3">
+                    <td className="py-3 px-2 sm:py-3.5 sm:px-3 text-center align-middle">
+                      <div className="flex items-center justify-center gap-2 sm:gap-3">
                         <button
                           onClick={() => onToggleLike(track)}
                           className={`transition cursor-pointer ${

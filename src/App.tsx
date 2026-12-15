@@ -2221,10 +2221,10 @@ export default function App() {
   }
 
   return (
-    <div className="h-screen w-screen bg-zinc-950 flex flex-col overflow-hidden text-white font-sans selection:bg-violet-500/30 animate-fade-in">
+    <div className="h-[100dvh] w-screen bg-zinc-950 flex flex-col overflow-hidden text-white font-sans selection:bg-violet-500/30 animate-fade-in">
       
       {/* Full Body Dashboard (Sidebar + Active tab) */}
-      <div className={`flex-1 flex min-h-0 overflow-hidden p-2 pb-0 gap-2 transition-all duration-500 ${
+      <div className={`flex-1 flex min-h-0 overflow-hidden p-0 md:p-2 md:pb-0 gap-0 md:gap-2 transition-all duration-500 ${
         isMiniPlayer ? "opacity-15 blur-lg pointer-events-none scale-[0.98]" : ""
       }`}>
         
@@ -2240,7 +2240,7 @@ export default function App() {
         />
 
         {/* Dynamic Display Panel */}
-        <main className="flex-1 bg-[#121212] border border-zinc-900/60 rounded-2xl overflow-hidden flex flex-col relative">
+        <main className="flex-1 bg-zinc-950 md:bg-[#121212] border-0 md:border md:border-zinc-900/60 rounded-none md:rounded-2xl overflow-hidden flex flex-col relative">
           
           <GlobalHeader
             activeTab={activeTab}

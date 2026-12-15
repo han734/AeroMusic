@@ -19,7 +19,7 @@ export default function MobileNav({
 }: MobileNavProps) {
   const [showMoreSheet, setShowMoreSheet] = useState(false);
 
-  const isMoreActive = ["lyrics", "listening-room", "wrapped", "spotify-import"].includes(activeTab);
+  const isMoreActive = ["lyrics", "listening-room", "wrapped", "spotify-import", "settings"].includes(activeTab);
 
   const handleSelectTab = (tab: string) => {
     setActiveTab(tab);
@@ -32,49 +32,61 @@ export default function MobileNav({
       {/* 4-Tab Streamlined Bottom Navigation Bar (Spotify / Apple Music Style) */}
       <nav
         id="mobile-bottom-nav"
-        className="md:hidden pb-safe pt-2 bg-zinc-950/95 backdrop-blur-2xl border-t border-white/10 grid grid-cols-4 px-2 select-none text-zinc-400 font-sans z-30 shrink-0 shadow-[0_-10px_25px_rgba(0,0,0,0.5)]"
+        className="md:hidden pb-safe pt-1.5 bg-zinc-950/95 backdrop-blur-2xl border-t border-white/[0.07] grid grid-cols-4 px-2 select-none text-zinc-400 font-sans z-30 shrink-0 shadow-[0_-10px_25px_rgba(0,0,0,0.45)]"
       >
         {/* Tab 1: Home */}
         <button
           onClick={() => handleSelectTab("home")}
-          className={`flex flex-col items-center justify-center gap-1 cursor-pointer transition py-1 ${
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer transition active:scale-95 py-1 relative ${
             activeTab === "home" && !selectedPlaylistId ? "text-violet-400 font-bold" : "hover:text-white"
           }`}
         >
-          <Home size={20} strokeWidth={activeTab === "home" && !selectedPlaylistId ? 2.5 : 2} />
+          {activeTab === "home" && !selectedPlaylistId && (
+            <span className="w-6 h-0.5 rounded-full bg-violet-400 mb-0.5" />
+          )}
+          <Home size={19} strokeWidth={activeTab === "home" && !selectedPlaylistId ? 2.5 : 2} />
           <span className="text-[10px] tracking-tight">Home</span>
         </button>
 
         {/* Tab 2: Search */}
         <button
           onClick={() => handleSelectTab("search")}
-          className={`flex flex-col items-center justify-center gap-1 cursor-pointer transition py-1 ${
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer transition active:scale-95 py-1 relative ${
             activeTab === "search" ? "text-violet-400 font-bold" : "hover:text-white"
           }`}
         >
-          <Search size={20} strokeWidth={activeTab === "search" ? 2.5 : 2} />
+          {activeTab === "search" && (
+            <span className="w-6 h-0.5 rounded-full bg-violet-400 mb-0.5" />
+          )}
+          <Search size={19} strokeWidth={activeTab === "search" ? 2.5 : 2} />
           <span className="text-[10px] tracking-tight">Search</span>
         </button>
 
         {/* Tab 3: Library */}
         <button
           onClick={() => handleSelectTab("library")}
-          className={`flex flex-col items-center justify-center gap-1 cursor-pointer transition py-1 ${
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer transition active:scale-95 py-1 relative ${
             activeTab === "library" ? "text-violet-400 font-bold" : "hover:text-white"
           }`}
         >
-          <FolderHeart size={20} strokeWidth={activeTab === "library" ? 2.5 : 2} />
+          {activeTab === "library" && (
+            <span className="w-6 h-0.5 rounded-full bg-violet-400 mb-0.5" />
+          )}
+          <FolderHeart size={19} strokeWidth={activeTab === "library" ? 2.5 : 2} />
           <span className="text-[10px] tracking-tight">Library</span>
         </button>
 
         {/* Tab 4: More / Explore (Sheet opener) */}
         <button
           onClick={() => setShowMoreSheet(true)}
-          className={`flex flex-col items-center justify-center gap-1 cursor-pointer transition py-1 ${
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer transition active:scale-95 py-1 relative ${
             isMoreActive ? "text-violet-400 font-bold" : "hover:text-white"
           }`}
         >
-          <MoreHorizontal size={20} strokeWidth={isMoreActive ? 2.5 : 2} />
+          {isMoreActive && (
+            <span className="w-6 h-0.5 rounded-full bg-violet-400 mb-0.5" />
+          )}
+          <MoreHorizontal size={19} strokeWidth={isMoreActive ? 2.5 : 2} />
           <span className="text-[10px] tracking-tight">Explore</span>
         </button>
       </nav>
@@ -86,18 +98,21 @@ export default function MobileNav({
           onClick={() => setShowMoreSheet(false)}
         >
           <div 
-            className="bg-zinc-900 border-t border-white/10 rounded-t-3xl p-5 pb-safe space-y-4 shadow-2xl animate-slide-up"
+            className="bg-zinc-900 border-t border-white/10 rounded-t-3xl px-5 pt-3 pb-5 pb-safe space-y-4 shadow-2xl animate-slide-up"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Grab Handle & Header */}
+            {/* Native Drag Handle Pill */}
+            <div className="w-10 h-1 rounded-full bg-zinc-700 mx-auto" />
+
+            {/* Header */}
             <div className="flex items-center justify-between pb-2 border-b border-white/5">
               <div className="flex items-center gap-2">
                 <span className="w-1.5 h-4 bg-violet-500 rounded-full" />
-                <h3 className="font-extrabold text-sm text-white uppercase tracking-wider">AeroMusic Features</h3>
+                <h3 className="font-extrabold text-sm text-white uppercase tracking-wider">Explore</h3>
               </div>
               <button 
                 onClick={() => setShowMoreSheet(false)}
-                className="w-8 h-8 rounded-full bg-zinc-800 flex items-center justify-center text-zinc-400 hover:text-white"
+                className="w-8 h-8 rounded-full bg-zinc-800 flex items-center justify-center text-zinc-400 hover:text-white active:scale-95"
               >
                 <X size={16} />
               </button>
@@ -158,7 +173,7 @@ export default function MobileNav({
 
               <button
                 onClick={() => handleSelectTab("spotify-import")}
-                className={`p-3.5 rounded-2xl flex items-center gap-3 transition cursor-pointer border text-left ${
+                className={`p-3.5 rounded-2xl flex items-center gap-3 transition cursor-pointer border text-left active:scale-[0.98] ${
                   activeTab === "spotify-import" 
                     ? "bg-violet-600/20 border-violet-500/50 text-white" 
                     : "bg-zinc-800/60 border-white/5 text-zinc-300 hover:bg-zinc-800"
@@ -170,6 +185,23 @@ export default function MobileNav({
                 <div>
                   <p className="font-bold text-xs">Spotify Import</p>
                   <p className="text-[10px] text-zinc-400">Transfer</p>
+                </div>
+              </button>
+
+              <button
+                onClick={() => handleSelectTab("settings")}
+                className={`col-span-2 p-3.5 rounded-2xl flex items-center gap-3 transition cursor-pointer border text-left active:scale-[0.98] ${
+                  activeTab === "settings" 
+                    ? "bg-violet-600/20 border-violet-500/50 text-white" 
+                    : "bg-zinc-800/60 border-white/5 text-zinc-300 hover:bg-zinc-800"
+                }`}
+              >
+                <div className="w-9 h-9 rounded-xl bg-zinc-700/40 text-zinc-300 flex items-center justify-center shrink-0">
+                  <Settings size={18} />
+                </div>
+                <div>
+                  <p className="font-bold text-xs">App & Audio Settings</p>
+                  <p className="text-[10px] text-zinc-400">Equalizer, Quality, Family Filter & Account</p>
                 </div>
               </button>
             </div>

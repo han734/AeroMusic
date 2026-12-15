@@ -33,19 +33,21 @@ export default function GlobalHeader({
   );
 
   return (
-    <header className="min-h-16 pt-safe bg-zinc-950/80 md:bg-transparent px-4 md:pl-6 md:pr-44 py-2.5 md:py-0 flex items-center justify-between shrink-0 relative z-50 backdrop-blur-xl md:backdrop-blur-none border-b border-zinc-900/50 md:border-none app-drag">
+    <header className="min-h-14 md:min-h-16 pt-safe bg-zinc-950/85 md:bg-transparent px-3.5 md:pl-6 md:pr-44 py-2 md:py-0 flex items-center justify-between gap-2 shrink-0 relative z-50 backdrop-blur-2xl md:backdrop-blur-none border-b border-white/[0.06] md:border-none app-drag">
       
       {/* Left: Navigation and Home (Desktop) OR Brand Logo (Mobile) */}
-      <div className="flex items-center gap-2 app-no-drag">
-        {/* Mobile Brand Logo when not in search */}
+      <div className="flex items-center gap-2 app-no-drag shrink-0">
+        {/* Mobile Brand Logo */}
         <div 
           onClick={() => setActiveTab("home")} 
           className="flex md:hidden items-center gap-2 cursor-pointer active:scale-95 transition"
         >
-          <div className="w-8 h-8 rounded-xl overflow-hidden flex items-center justify-center border border-zinc-800/80 shadow-md shadow-violet-500/10 shrink-0 bg-zinc-950">
+          <div className="w-8 h-8 rounded-xl overflow-hidden flex items-center justify-center border border-white/10 shadow-md shadow-violet-500/10 shrink-0 bg-zinc-950">
             <img src="/logo.png" className="w-full h-full object-cover scale-[1.02]" alt="AeroMusic Logo" />
           </div>
-          <span className="font-extrabold text-sm tracking-tight text-white">Aero<span className="text-violet-400">Music</span></span>
+          {activeTab !== "search" && (
+            <span className="font-extrabold text-sm tracking-tight text-white">Aero<span className="text-violet-400">Music</span></span>
+          )}
         </div>
 
         {/* Navigation Arrows (Desktop) */}
@@ -81,7 +83,7 @@ export default function GlobalHeader({
       </div>
 
       {/* Center: Search Bar (Always visible on Desktop, visible on Mobile when on search tab or screen allows) */}
-      <div className={`${activeTab === "search" ? "flex-1 ml-3 mr-2 md:mx-4" : "hidden md:block flex-1 max-w-md mx-4"} app-no-drag`}>
+      <div className={`${activeTab === "search" ? "flex-1 mx-1 md:mx-4" : "hidden md:block flex-1 max-w-md mx-4"} app-no-drag`}>
         <div className="relative flex items-center">
           <span className="absolute left-3.5 text-zinc-400 pointer-events-none">
             <Search size={15} />
@@ -111,24 +113,24 @@ export default function GlobalHeader({
       </div>
 
       {/* Right: Notifications, Members/Listening Room, Profile Avatar */}
-      <div className="flex items-center gap-3 app-no-drag">
+      <div className="flex items-center gap-2 md:gap-3 app-no-drag shrink-0">
         {/* Friends/Listening Room Activity Button */}
         <button
           onClick={() => setActiveTab("listening-room")}
-          className={`w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer relative ${
+          className={`w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer relative active:scale-95 ${
             activeTab === "listening-room"
               ? "bg-violet-600 text-white"
-              : "bg-zinc-900/60 hover:bg-zinc-800 text-zinc-350 hover:text-white border border-zinc-850/40"
-          }`}
+              : "bg-zinc-900/70 hover:bg-zinc-800 text-zinc-350 hover:text-white border border-white/10"
+          } ${activeTab === "search" ? "hidden md:flex" : "flex"}`}
           title="Listening Room"
         >
           <Users size={14} />
         </button>
 
-        {/* Notifications Bell */}
+        {/* Notifications Bell (Desktop) */}
         <button
           onClick={() => alert("You have no new updates or notifications.")}
-          className="w-8 h-8 rounded-full bg-zinc-900/60 hover:bg-zinc-800 text-zinc-350 hover:text-white flex items-center justify-center transition cursor-pointer border border-zinc-850/40"
+          className="hidden md:flex w-8 h-8 rounded-full bg-zinc-900/60 hover:bg-zinc-800 text-zinc-350 hover:text-white items-center justify-center transition cursor-pointer border border-zinc-850/40"
           title="What's New"
         >
           <Bell size={14} />
@@ -138,8 +140,8 @@ export default function GlobalHeader({
         <div className="relative">
           <button
             onClick={() => setShowProfileMenu(!showProfileMenu)}
-            className={`flex items-center gap-2 bg-zinc-900/60 hover:bg-zinc-800 border ${
-              privateSession ? "border-blue-500/50 hover:border-blue-400" : "border-zinc-850 hover:border-zinc-750"
+            className={`flex items-center gap-2 bg-zinc-900/70 hover:bg-zinc-800 border ${
+              privateSession ? "border-blue-500/50 hover:border-blue-400" : "border-white/10 hover:border-zinc-750"
             } p-1 rounded-full text-xs font-semibold cursor-pointer transition select-none hover:scale-105 active:scale-95`}
           >
             <div className="w-6 h-6 rounded-full overflow-hidden border border-zinc-750 bg-zinc-800 shrink-0 flex items-center justify-center text-sm relative">
@@ -164,7 +166,7 @@ export default function GlobalHeader({
                 Private
               </span>
             )}
-            <span className="text-[10px] text-zinc-500 font-bold tracking-tight pr-1">▼</span>
+            <span className="hidden md:inline text-[10px] text-zinc-500 font-bold tracking-tight pr-1">▼</span>
           </button>
 
           {showProfileMenu && (

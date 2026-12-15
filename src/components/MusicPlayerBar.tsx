@@ -363,15 +363,15 @@ export default function MusicPlayerBar({
       {/* ───────────────────────────────────────────────────────────────────────
           MOBILE LAYOUT (Floating Spotify-Style Compact miniplayer Card)
           ─────────────────────────────────────────────────────────────────────── */}
-      <div className="md:hidden flex flex-col w-full px-2 pt-1 pb-1">
+      <div className="md:hidden flex flex-col w-full px-2.5 pt-1 pb-1.5">
         {currentTrack ? (
           <div 
-            className="bg-zinc-900/95 border border-white/10 backdrop-blur-2xl rounded-2xl p-2 shadow-2xl shadow-black/60 flex items-center justify-between relative overflow-hidden cursor-pointer transition active:scale-[0.99]"
+            className="bg-zinc-900/95 border border-white/10 backdrop-blur-2xl rounded-2xl px-2.5 py-2 shadow-[0_8px_30px_rgba(0,0,0,0.65)] flex items-center justify-between relative overflow-hidden cursor-pointer transition active:scale-[0.99]"
             onClick={() => onToggleExtendedPlayer()}
           >
             {/* Left side: Artwork & Metadata */}
-            <div className="flex items-center gap-3 min-w-0 flex-1 overflow-hidden pr-2">
-              <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 border border-white/10 bg-zinc-800 shadow-md">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1 overflow-hidden pr-1.5">
+              <div className="w-11 h-11 rounded-xl overflow-hidden shrink-0 border border-white/10 bg-zinc-800 shadow-md">
                 <img
                   src={currentTrack.thumbnail}
                   alt={currentTrack.title}
@@ -380,7 +380,7 @@ export default function MusicPlayerBar({
                 />
               </div>
               <div className="min-w-0 flex-1 flex flex-col justify-center overflow-hidden">
-                <p className="text-[13px] font-bold text-white line-clamp-2 leading-snug tracking-tight break-words flex items-center gap-1.5">
+                <p className="text-[12.5px] font-bold text-white line-clamp-2 leading-tight tracking-tight break-words flex items-center gap-1">
                   <span className="min-w-0">{currentTrack.title}</span>
                   <ExplicitBadge track={currentTrack} />
                 </p>
@@ -391,27 +391,27 @@ export default function MusicPlayerBar({
             </div>
 
             {/* Right side: Touch Action Controls */}
-            <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
               <button
                 onClick={() => onToggleLike(currentTrack)}
-                className={`p-2 rounded-full transition active:scale-90 ${isLiked ? "text-violet-500" : "text-zinc-400 hover:text-white"}`}
+                className={`w-8 h-8 rounded-full flex items-center justify-center transition active:scale-90 ${isLiked ? "text-violet-500" : "text-zinc-400 hover:text-white"}`}
                 title="Like"
               >
-                <Heart size={18} fill={isLiked ? "currentColor" : "none"} />
+                <Heart size={16} fill={isLiked ? "currentColor" : "none"} />
               </button>
               <button
                 onClick={onPlayPauseToggle}
-                className="w-10 h-10 rounded-full bg-white hover:bg-zinc-100 text-black flex items-center justify-center shadow-lg transition active:scale-90"
+                className="w-9 h-9 rounded-full bg-white hover:bg-zinc-100 text-black flex items-center justify-center shadow-lg transition active:scale-90 mx-0.5"
                 title={isPlaying ? "Pause" : "Play"}
               >
-                {isPlaying ? <Pause size={17} fill="black" /> : <Play size={17} fill="black" className="ml-0.5" />}
+                {isPlaying ? <Pause size={15} fill="black" /> : <Play size={15} fill="black" className="ml-0.5" />}
               </button>
               <button
                 onClick={onNext}
-                className="p-2 rounded-full text-zinc-300 hover:text-white transition active:scale-90"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-zinc-300 hover:text-white transition active:scale-90"
                 title="Next track"
               >
-                <SkipForward size={18} />
+                <SkipForward size={16} />
               </button>
             </div>
 
