@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { Sliders, Volume2, Download, Zap, Radio, Layers, Check, RefreshCw, Link2, Sun, Moon, MessageSquare, Activity } from "lucide-react";
+import { Sliders, Volume2, Download, Zap, Radio, Layers, Check, RefreshCw, Link2, Sun, Moon, MessageSquare, Activity, Shield } from "lucide-react";
 import { getApiBaseUrl, saveApiBaseUrl, aeroFetch, autoDiscoverLanServer } from "../lib/api";
+import { getAllowExplicitContent, setAllowExplicitContent } from "../lib/contentFilter";
 import { SupportTicket } from "../types";
 import AuthPanel from "./AuthPanel";
 
@@ -112,6 +113,7 @@ export default function SettingsPanel({
     return localStorage.getItem("aero_discord_client_id") || "";
   });
   const [discordSaved, setDiscordSaved] = useState<boolean>(false);
+  const [allowExplicit, setAllowExplicit] = useState<boolean>(() => getAllowExplicitContent());
 
   const handleSaveDiscord = () => {
     localStorage.setItem("aero_discord_rpc_enabled", discordRpcEnabled ? "true" : "false");
@@ -286,6 +288,8 @@ export default function SettingsPanel({
     setCrossfade(4);
     setAudioQuality("high");
     setDownloadQuality("ultra");
+    setAllowExplicit(true);
+    setAllowExplicitContent(true);
 
     saveSetting("setting-eq-enabled", true);
     saveSetting("setting-eq-preset", "flat");
@@ -646,6 +650,50 @@ export default function SettingsPanel({
                   {audioQuality === item.id && <Check size={14} className="text-blue-400 stroke-[3]" />}
                 </button>
               ))}
+            </div>
+          </div>
+
+          <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-2xl p-5 backdrop-blur-sm shadow-xl">
+            <div className="flex items-center gap-3 pb-3 mb-4 border-b border-zinc-800/50">
+              <div className="p-2 bg-rose-500/10 rounded-lg text-rose-400">
+                <Shield size={18} />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white">Content &amp; Family Filter</h3>
+                <p className="text-[11px] text-zinc-400 mt-0.5">Control playback and recommendations for explicit tracks.</p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 bg-zinc-950/50 border border-zinc-850 rounded-xl p-3.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-zinc-100">Allow Explicit Content</span>
+                  <span className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-[3px] bg-zinc-700 text-zinc-200 text-[9px] font-black leading-none">E</span>
+                </div>
+                <p className="text-[10px] text-zinc-500 mt-1">
+                  {allowExplicit
+                    ? "Explicit songs are shown with an E badge and included in recommendations."
+                    : "Family-friendly mode: Explicit songs are hidden from search, playlists, and recommendations."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !allowExplicit;
+                  setAllowExplicit(next);
+                  setAllowExplicitContent(next);
+                }}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                  allowExplicit ? "bg-violet-500" : "bg-zinc-700"
+                }`}
+                aria-label="Toggle explicit content"
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                    allowExplicit ? "translate-x-5" : "translate-x-0"
+                  }`}
+                />
+              </button>
             </div>
           </div>
 

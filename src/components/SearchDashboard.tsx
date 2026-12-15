@@ -6,6 +6,8 @@ import {
 import { Track, AlbumSearchResult, ArtistSearchResult, TopSearchResult } from "../types";
 import { aeroFetch } from "../lib/api";
 import { ytMusicSearch } from "../lib/ytMusicService";
+import { useAllowExplicit, filterExplicitTracks, isTrackExplicit } from "../lib/contentFilter";
+import ExplicitBadge from "./ExplicitBadge";
 
 type SearchCategory = "all" | "tracks" | "albums" | "artists" | "profiles";
 
@@ -52,6 +54,7 @@ export default function SearchDashboard({
   const [userResults, setUserResults] = useState<any[]>([]);
   const [searched, setSearched] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const allowExplicit = useAllowExplicit();
 
   const handleSearch = async (queryToSearch: string) => {
     const q = queryToSearch || searchQuery;
@@ -285,7 +288,11 @@ export default function SearchDashboard({
     setActiveCategory("all");
   };
 
-  const hasAnyResults = results.length > 0 || albumResults.length > 0 || artistResults.length > 0 || userResults.length > 0;
+  const visibleResults = filterExplicitTracks(results, allowExplicit);
+  const visibleTopResult = topResult && (!allowExplicit && topResult.type === "track" && isTrackExplicit(topResult.item as Track))
+    ? null
+    : topResult;
+  const hasAnyResults = visibleResults.length > 0 || albumResults.length > 0 || artistResults.length > 0 || userResults.length > 0;
 
   return (
     <div id="search-dashboard" className="flex-1 overflow-y-auto p-6 text-white bg-zinc-900 select-none relative custom-scrollbar">
@@ -326,7 +333,7 @@ export default function SearchDashboard({
           >
             All
           </button>
-          {results.length > 0 && (
+          {visibleResults.length > 0 && (
             <button
               onClick={() => setActiveCategory("tracks")}
               className={`px-4 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap cursor-pointer ${
@@ -335,7 +342,7 @@ export default function SearchDashboard({
                   : "bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700/80 hover:text-white"
               }`}
             >
-              Songs ({results.length})
+              Songs ({visibleResults.length})
             </button>
           )}
           {albumResults.length > 0 && (
@@ -415,73 +422,74 @@ export default function SearchDashboard({
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                     
                     {/* Top Result Card */}
-                    {topResult && (
+                    {visibleTopResult && (
                       <div className="lg:col-span-5 flex flex-col h-full">
                         <div className="flex items-center justify-between mb-3">
                           <h4 className="text-lg font-extrabold text-white">Top Result</h4>
                         </div>
                         <div
                           onClick={() => {
-                            if (topResult.type === "album") {
-                              const alb = topResult.item as AlbumSearchResult;
+                            if (visibleTopResult.type === "album") {
+                              const alb = visibleTopResult.item as AlbumSearchResult;
                               onAlbumClick?.(alb.title, alb.artist, alb.thumbnail);
-                            } else if (topResult.type === "artist") {
-                              const art = topResult.item as ArtistSearchResult;
+                            } else if (visibleTopResult.type === "artist") {
+                              const art = visibleTopResult.item as ArtistSearchResult;
                               onArtistClick?.(art.name);
                             } else {
-                              const tr = topResult.item as Track;
-                              onTrackSelect(tr, results);
+                              const tr = visibleTopResult.item as Track;
+                              onTrackSelect(tr, visibleResults);
                             }
                           }}
                           className="bg-zinc-900/50 hover:bg-zinc-800/70 border border-zinc-800/60 hover:border-zinc-700/80 p-6 rounded-2xl flex flex-col justify-between flex-1 relative group cursor-pointer transition duration-300 shadow-xl"
                         >
                           <div className="flex flex-col gap-4">
                             <div className={`w-28 h-28 overflow-hidden shadow-2xl shrink-0 bg-zinc-800 border border-zinc-700/30 ${
-                              topResult.type === "artist" ? "rounded-full" : "rounded-xl"
+                              visibleTopResult.type === "artist" ? "rounded-full" : "rounded-xl"
                             }`}>
                               <img
-                                src={topResult.thumbnail || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop"}
-                                alt={topResult.title}
+                                src={visibleTopResult.thumbnail || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop"}
+                                alt={visibleTopResult.title}
                                 className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                                 referrerPolicy="no-referrer"
                               />
                             </div>
                             <div>
-                              <h3 className="text-2xl font-black text-white tracking-tight line-clamp-2 group-hover:text-violet-400 transition">
-                                {topResult.title}
+                              <h3 className="text-2xl font-black text-white tracking-tight line-clamp-2 group-hover:text-violet-400 transition flex items-center gap-2">
+                                <span>{visibleTopResult.title}</span>
+                                {visibleTopResult.type === "track" && <ExplicitBadge track={visibleTopResult.item as Track} />}
                               </h3>
                               <p className="text-zinc-400 text-sm mt-1.5 font-medium truncate">
-                                {topResult.subtitle}
+                                {visibleTopResult.subtitle}
                               </p>
                             </div>
                           </div>
 
                           <div className="flex items-center justify-between mt-6">
                             <span className="text-[10px] font-mono font-extrabold uppercase tracking-widest px-3 py-1 rounded-full bg-zinc-950/80 text-zinc-300 border border-zinc-800">
-                              {topResult.type}
+                              {visibleTopResult.type}
                             </span>
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
-                                if (topResult.type === "album") {
-                                  const alb = topResult.item as AlbumSearchResult;
+                                if (visibleTopResult.type === "album") {
+                                  const alb = visibleTopResult.item as AlbumSearchResult;
                                   onAlbumClick?.(alb.title, alb.artist, alb.thumbnail);
-                                } else if (topResult.type === "artist") {
-                                  const art = topResult.item as ArtistSearchResult;
+                                } else if (visibleTopResult.type === "artist") {
+                                  const art = visibleTopResult.item as ArtistSearchResult;
                                   onArtistClick?.(art.name);
                                 } else {
-                                  const tr = topResult.item as Track;
+                                  const tr = visibleTopResult.item as Track;
                                   if (currentTrack?.id === tr.id) {
                                     onPlayPauseToggle();
                                   } else {
-                                    onTrackSelect(tr, results);
+                                    onTrackSelect(tr, visibleResults);
                                   }
                                 }
                               }}
                               className="w-12 h-12 rounded-full bg-violet-600 hover:bg-violet-500 shadow-2xl shadow-violet-900/40 flex items-center justify-center text-white transform transition duration-200 hover:scale-105 active:scale-95 cursor-pointer"
-                              title={topResult.type === "track" && currentTrack?.id === topResult.id && isPlaying ? "Pause" : "Play"}
+                              title={visibleTopResult.type === "track" && currentTrack?.id === visibleTopResult.id && isPlaying ? "Pause" : "Play"}
                             >
-                              {topResult.type === "track" && currentTrack?.id === topResult.id && isPlaying ? (
+                              {visibleTopResult.type === "track" && currentTrack?.id === visibleTopResult.id && isPlaying ? (
                                 <Pause size={20} fill="white" />
                               ) : (
                                 <Play size={20} fill="white" className="ml-0.5" />
@@ -493,11 +501,11 @@ export default function SearchDashboard({
                     )}
 
                     {/* Songs Section (Top 4 tracks) */}
-                    {results.length > 0 && (
-                      <div className={`${topResult ? "lg:col-span-7" : "lg:col-span-12"} flex flex-col`}>
+                    {visibleResults.length > 0 && (
+                      <div className={`${visibleTopResult ? "lg:col-span-7" : "lg:col-span-12"} flex flex-col`}>
                         <div className="flex items-center justify-between mb-3">
                           <h4 className="text-lg font-extrabold text-white">Songs</h4>
-                          {results.length > 4 && (
+                          {visibleResults.length > 4 && (
                             <button
                               onClick={() => setActiveCategory("tracks")}
                               className="text-xs font-semibold text-zinc-400 hover:text-white transition flex items-center gap-1 cursor-pointer"
@@ -508,7 +516,7 @@ export default function SearchDashboard({
                           )}
                         </div>
                         <div className="bg-zinc-900/30 border border-zinc-800/40 rounded-2xl p-2.5 flex flex-col gap-1">
-                          {results.slice(0, 4).map((track, idx) => (
+                          {visibleResults.slice(0, 4).map((track, idx) => (
                             <TrackRow
                               key={track.id + "-" + idx}
                               track={track}
@@ -516,7 +524,7 @@ export default function SearchDashboard({
                               isPlaying={isPlaying}
                               liked={isTrackLiked(track)}
                               isDownloaded={downloadedTracks.some((t) => t.id === track.id)}
-                              onSelect={() => onTrackSelect(track, results)}
+                              onSelect={() => onTrackSelect(track, visibleResults)}
                               onPlayPause={onPlayPauseToggle}
                               onToggleLike={() => onToggleLike(track)}
                               onDownload={() => onDownloadTrack(track)}
@@ -615,7 +623,7 @@ export default function SearchDashboard({
               {activeCategory === "tracks" && (
                 <div className="bg-zinc-900/40 border border-zinc-800/40 rounded-2xl p-5 shadow">
                   <div className="flex items-center justify-between mb-4">
-                    <h4 className="text-xl font-extrabold text-white">All Songs ({results.length})</h4>
+                    <h4 className="text-xl font-extrabold text-white">All Songs ({visibleResults.length})</h4>
                     <button
                       onClick={handleClear}
                       className="text-xs text-zinc-500 hover:text-white transition font-semibold"
@@ -624,7 +632,7 @@ export default function SearchDashboard({
                     </button>
                   </div>
                   <div className="flex flex-col gap-1">
-                    {results.map((track, idx) => (
+                    {visibleResults.map((track, idx) => (
                       <TrackRow
                         key={track.id + "-" + idx}
                         track={track}
@@ -632,7 +640,7 @@ export default function SearchDashboard({
                         isPlaying={isPlaying}
                         liked={isTrackLiked(track)}
                         isDownloaded={downloadedTracks.some((t) => t.id === track.id)}
-                        onSelect={() => onTrackSelect(track, results)}
+                        onSelect={() => onTrackSelect(track, visibleResults)}
                         onPlayPause={onPlayPauseToggle}
                         onToggleLike={() => onToggleLike(track)}
                         onDownload={() => onDownloadTrack(track)}
@@ -904,12 +912,13 @@ function TrackRow({
       {/* Metadata */}
       <div className="flex-1 min-w-0 pr-1">
         <p
-          className={`font-semibold cursor-pointer hover:underline text-sm line-clamp-2 leading-snug break-words ${
+          className={`font-semibold cursor-pointer hover:underline text-sm line-clamp-2 leading-snug break-words flex items-center gap-1.5 ${
             isSelected ? "text-violet-400" : "text-white"
           }`}
           onClick={onSelect}
         >
-          {track.title}
+          <span className="min-w-0">{track.title}</span>
+          <ExplicitBadge track={track} />
         </p>
         <p className="text-zinc-500 text-xs truncate mt-0.5">
           <span 

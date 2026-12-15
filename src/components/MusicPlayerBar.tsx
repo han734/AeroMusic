@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Volume2, VolumeX, Heart, Music, Tv, Video, Loader2, ListMusic, Download, Check, Minimize2, Maximize2, FileText, Share2 } from "lucide-react";
 import { Track } from "../types";
+import ExplicitBadge from "./ExplicitBadge";
 
 interface MusicPlayerBarProps {
   currentTrack: Track | null;
@@ -114,11 +115,12 @@ export default function MusicPlayerBar({
               </div>
               <div className="min-w-0 flex-1">
                 <p 
-                  className="text-sm font-semibold line-clamp-2 leading-snug hover:text-violet-400 hover:underline cursor-pointer break-words" 
+                  className="text-sm font-semibold line-clamp-2 leading-snug hover:text-violet-400 hover:underline cursor-pointer break-words flex items-center gap-1.5" 
                   onClick={() => onToggleExtendedPlayer()}
                   title="Expand to Fullscreen View"
                 >
-                  {currentTrack.title}
+                  <span className="min-w-0">{currentTrack.title}</span>
+                  <ExplicitBadge track={currentTrack} />
                 </p>
                 <p 
                   className="text-zinc-400 text-xs truncate hover:text-zinc-200 cursor-pointer mt-0.5" 
@@ -378,8 +380,9 @@ export default function MusicPlayerBar({
                 />
               </div>
               <div className="min-w-0 flex-1 flex flex-col justify-center overflow-hidden">
-                <p className="text-[13px] font-bold text-white line-clamp-2 leading-snug tracking-tight break-words">
-                  {currentTrack.title}
+                <p className="text-[13px] font-bold text-white line-clamp-2 leading-snug tracking-tight break-words flex items-center gap-1.5">
+                  <span className="min-w-0">{currentTrack.title}</span>
+                  <ExplicitBadge track={currentTrack} />
                 </p>
                 <p className="text-zinc-400 text-[11px] truncate font-medium mt-0.5">
                   {currentTrack.artist}

@@ -14,6 +14,23 @@ export interface YtMusicTrack {
   duration: string;
   genre: string;
   trackNumber?: number;
+  isExplicit?: boolean;
+}
+
+function hasExplicitBadge(renderer: any, title = ""): boolean {
+  const badgeLists = [renderer?.badges, renderer?.subtitleBadges];
+  for (const list of badgeLists) {
+    if (Array.isArray(list)) {
+      for (const b of list) {
+        const iconType = b?.musicInlineBadgeRenderer?.icon?.iconType;
+        const label = b?.musicInlineBadgeRenderer?.accessibilityData?.accessibilityData?.label || "";
+        if (iconType === "MUSIC_EXPLICIT_BADGE" || /explicit/i.test(label)) {
+          return true;
+        }
+      }
+    }
+  }
+  return /[\(\[]\s*explicit\s*[\)\]]/i.test(title);
 }
 
 export interface YtMusicAlbum {
@@ -203,6 +220,7 @@ export async function ytMusicSearchSongs(query: string, limit = 25): Promise<YtM
           thumbnail,
           duration,
           genre: "Music",
+          isExplicit: hasExplicitBadge(r, title),
         });
 
         if (tracks.length >= limit) break;
@@ -379,6 +397,7 @@ export async function ytMusicSearch(query: string): Promise<YtMusicSearchResult>
               thumbnail: thumb,
               duration: durPart.trim(),
               genre: "Music",
+              isExplicit: hasExplicitBadge(card, cardTitle),
             };
             break;
           }
@@ -441,6 +460,7 @@ export async function ytMusicGetTrackRadio(videoId: string, limit = 25): Promise
         thumbnail,
         duration,
         genre: "Music",
+        isExplicit: hasExplicitBadge(r, title),
       });
 
       if (tracks.length >= limit) break;
@@ -527,6 +547,7 @@ export async function ytMusicGetAlbumTracks(
           duration: duration.trim(),
           genre: "Music",
           trackNumber: i + 1,
+          isExplicit: hasExplicitBadge(r, title),
         });
       }
 

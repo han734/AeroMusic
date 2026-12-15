@@ -5,6 +5,8 @@ import { Track, Playlist } from "../types";
 import { aeroFetch, saveApiBaseUrl, getPlaceholderUrl, getApiBaseUrl } from "../lib/api";
 import { getUserListeningProfile, getDaylistMeta, getDailyMixMeta } from "../lib/recommendationEngine";
 import { ytMusicGetCurated, ytMusicGetCharts, ytMusicSearchSongs, ytMusicGetTrackRadio } from "../lib/ytMusicService";
+import { useAllowExplicit, filterExplicitTracks } from "../lib/contentFilter";
+import ExplicitBadge from "./ExplicitBadge";
 import AuthPanel from "./AuthPanel";
 
 interface EQSliders {
@@ -71,6 +73,7 @@ export default function HomeDashboard({
   onLogout,
 }: HomeDashboardProps) {
   const [exploreTab, setExploreTab] = useState<"charts" | "artists" | "genres" | "languages" | "suggestions">("charts");
+  const allowExplicit = useAllowExplicit();
   const [isExportingZip, setIsExportingZip] = useState<string | null>(null);
   const [activeHeroIdx, setActiveHeroIdx] = useState(0);
   const [showAllCategory, setShowAllCategory] = useState<string | null>(null);
@@ -266,12 +269,13 @@ export default function HomeDashboard({
           playlistType: opts.playlistType || "default",
           vibe: opts.vibe,
           seedQuery: opts.seedQuery,
-          limit: opts.limit || 30
+          limit: opts.limit || 30,
+          allowExplicit
         })
       });
       const data = await res.json();
       if (data.success && data.tracks && data.tracks.length > 0) {
-        return data.tracks;
+        return filterExplicitTracks(data.tracks, allowExplicit);
       }
     } catch (e) {
       console.warn("Failed to fetch personalized tracks from server:", e);
@@ -282,10 +286,10 @@ export default function HomeDashboard({
       const opts = typeof options === "number" ? { limit: options } : options || {};
       if (currentTrack?.id) {
         const radio = await ytMusicGetTrackRadio(currentTrack.id, opts.limit || 30);
-        if (radio.length > 0) return radio;
+        if (radio.length > 0) return filterExplicitTracks(radio, allowExplicit);
       }
       const query = opts.seedQuery || (listeningProfile.topArtists[0] ? `${listeningProfile.topArtists[0]} songs` : "Top Trending Hits");
-      return await ytMusicSearchSongs(query, opts.limit || 30);
+      return filterExplicitTracks(await ytMusicSearchSongs(query, opts.limit || 30), allowExplicit);
     } catch (err) {
       return [];
     }
@@ -892,13 +896,14 @@ export default function HomeDashboard({
     ? selectedPlaylist.description 
     : "The most played tracks on AeroMusic, fresh off the charts.";
   
-  const tracksToShow = selectedPlaylist 
+  const rawTracksToShow = selectedPlaylist 
     ? (selectedPlaylist.id === "liked-songs" 
         ? likedTracks 
         : (selectedPlaylist.id === "downloaded-songs" 
             ? downloadedTracks 
             : selectedPlaylist.tracks)) 
     : catalog;
+  const tracksToShow = filterExplicitTracks(rawTracksToShow, allowExplicit);
 
   const isTrackLiked = (track: Track) => {
     return likedTracks.some((t) => t.id === track.id);
@@ -2338,12 +2343,13 @@ export default function HomeDashboard({
                         </div>
                         <div className="min-w-0 flex-1 pr-1">
                           <p
-                            className={`font-semibold cursor-pointer line-clamp-2 leading-snug break-words ${
+                            className={`font-semibold cursor-pointer line-clamp-2 leading-snug break-words flex items-center gap-1.5 ${
                               isSelected ? "text-violet-400" : "text-white"
                             }`}
                             onClick={() => onTrackSelect(track, tracksToShow)}
                           >
-                            {track.title}
+                            <span className="min-w-0">{track.title}</span>
+                            <ExplicitBadge track={track} />
                           </p>
                           <p className="text-zinc-500 text-xs truncate">
                             <span 

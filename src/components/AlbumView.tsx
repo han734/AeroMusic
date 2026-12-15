@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { Play, Loader2, Heart, Download, Check, ChevronLeft, Music, Clock } from "lucide-react";
 import { Track } from "../types";
+import { useAllowExplicit, filterExplicitTracks } from "../lib/contentFilter";
+import ExplicitBadge from "./ExplicitBadge";
 import { aeroFetch } from "../lib/api";
 import { ytMusicGetAlbumTracks } from "../lib/ytMusicService";
 
@@ -40,6 +42,7 @@ export default function AlbumView({
   onAlbumClick
 }: AlbumViewProps) {
   const [loading, setLoading] = useState(true);
+  const allowExplicit = useAllowExplicit();
   const [albumData, setAlbumData] = useState<{
     albumName: string;
     artistName: string;
@@ -268,7 +271,7 @@ export default function AlbumView({
                 </tr>
               </thead>
               <tbody>
-                {albumData.tracks.map((track, idx) => {
+                {(allowExplicit ? albumData.tracks : filterExplicitTracks(albumData.tracks, allowExplicit)).map((track, idx) => {
                   const isLiked = likedTracks.some(t => t.id === track.id);
                   const isDownloaded = downloadedTracks.some(t => t.id === track.id);
 
@@ -291,9 +294,10 @@ export default function AlbumView({
                         <div className="min-w-0 flex-1 pr-1">
                           <p 
                             onClick={() => onTrackSelect(track, albumData.tracks)}
-                            className="text-sm font-semibold text-zinc-200 line-clamp-2 leading-snug break-words cursor-pointer hover:text-white transition"
+                            className="text-sm font-semibold text-zinc-200 line-clamp-2 leading-snug break-words cursor-pointer hover:text-white transition flex items-center gap-1.5"
                           >
-                            {track.title}
+                            <span className="min-w-0">{track.title}</span>
+                            <ExplicitBadge track={track} />
                           </p>
                           <p 
                             onClick={() => onArtistClick(track.artist)}

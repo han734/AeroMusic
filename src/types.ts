@@ -8,6 +8,7 @@ export interface Track {
   genre: string;
   offlineReady?: boolean;
   offlineFile?: string;
+  isExplicit?: boolean;
 }
 
 export interface AlbumSearchResult {

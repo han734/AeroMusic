@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { Play, Pause, SkipBack, SkipForward, Minimize2, Shuffle, Repeat, Heart, Check, Download, Volume2, VolumeX, Music, Languages, Loader2, ListMusic, Sparkles, Tv, ChevronDown, Share2 } from "lucide-react";
 import { Track } from "../types";
 import { aeroFetch } from "../lib/api";
+import ExplicitBadge from "./ExplicitBadge";
 
 interface ExtendedPlayerProps {
   currentTrack: Track | null;
@@ -521,8 +522,9 @@ export default function ExtendedPlayer({
 
           {/* Track details header */}
           <div className="text-center w-full max-w-md shrink-0 px-4">
-            <h1 className="text-lg sm:text-xl md:text-2xl font-black tracking-tight leading-snug line-clamp-3 break-words text-zinc-100">
-              {currentTrack.title}
+            <h1 className="text-lg sm:text-xl md:text-2xl font-black tracking-tight leading-snug line-clamp-3 break-words text-zinc-100 flex items-center justify-center gap-2">
+              <span>{currentTrack.title}</span>
+              <ExplicitBadge track={currentTrack} />
             </h1>
             <p 
               className="text-xs md:text-sm text-zinc-400 font-semibold mt-1.5 hover:underline cursor-pointer line-clamp-1"

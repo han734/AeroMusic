@@ -1880,7 +1880,8 @@ app.post("/api/recommendations/personalized", async (req, res) => {
     playlistType = "default",
     vibe,
     seedQuery,
-    limit
+    limit,
+    allowExplicit = true
   } = req.body;
   const limitVal = parseInt((limit as string) || "30", 10);
   
@@ -1898,6 +1899,7 @@ app.post("/api/recommendations/personalized", async (req, res) => {
   const addCandidates = (tracks: any[], allowLikedRecent = true) => {
     for (const t of tracks) {
       if (!t || !t.id || !t.title) continue;
+      if (allowExplicit === false && (t.isExplicit === true || /[\(\[]\s*explicit\s*[\)\]]/i.test(t.title))) continue;
       const k = cleanKey(t);
       if (!allowLikedRecent && (likedKeys.has(k) || recentKeys.has(k))) {
         continue;

@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { Play, Sparkles, Loader2, Check, Music } from "lucide-react";
 import { Track } from "../types";
+import { useAllowExplicit, filterExplicitTracks } from "../lib/contentFilter";
+import ExplicitBadge from "./ExplicitBadge";
 import { aeroFetch } from "../lib/api";
 import { ytMusicGetArtistProfile } from "../lib/ytMusicService";
 
@@ -32,6 +34,7 @@ export default function ArtistProfile({
   onAlbumClick
 }: ArtistProfileProps) {
   const [loading, setLoading] = useState(true);
+  const allowExplicit = useAllowExplicit();
   const [profile, setProfile] = useState<{
     artistName: string;
     artistImageUrl: string;
@@ -187,7 +190,7 @@ export default function ArtistProfile({
           <h2 className="text-lg font-bold text-white tracking-tight">Popular Tracks</h2>
           <div className="space-y-1">
             {profile.popularTracks.length > 0 ? (
-              profile.popularTracks.map((track, idx) => {
+              filterExplicitTracks(profile.popularTracks, allowExplicit).map((track, idx) => {
                 const isLiked = likedTracks.some(t => t.id === track.id);
                 const isDownloaded = downloadedTracks.some(t => t.id === track.id);
 
@@ -212,8 +215,9 @@ export default function ArtistProfile({
                       </div>
 
                       <div className="min-w-0 flex-1 pr-1">
-                        <p className="text-sm font-semibold text-zinc-200 line-clamp-2 leading-snug break-words group-hover:text-white transition">
-                          {track.title}
+                        <p className="text-sm font-semibold text-zinc-200 line-clamp-2 leading-snug break-words group-hover:text-white transition flex items-center gap-1.5">
+                          <span className="min-w-0">{track.title}</span>
+                          <ExplicitBadge track={track} />
                         </p>
                         <button 
                           onClick={() => onAlbumClick(track.album, track.artist, track.thumbnail)}

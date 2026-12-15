@@ -63766,6 +63766,21 @@ var import_ytdl_core = __toESM(require_lib3(), 1);
 // src/lib/ytMusicService.ts
 var import_core = __toESM(require_index_cjs(), 1);
 var MediaNotification = (0, import_core.registerPlugin)("MediaNotification");
+function hasExplicitBadge(renderer, title = "") {
+  const badgeLists = [renderer?.badges, renderer?.subtitleBadges];
+  for (const list of badgeLists) {
+    if (Array.isArray(list)) {
+      for (const b of list) {
+        const iconType = b?.musicInlineBadgeRenderer?.icon?.iconType;
+        const label = b?.musicInlineBadgeRenderer?.accessibilityData?.accessibilityData?.label || "";
+        if (iconType === "MUSIC_EXPLICIT_BADGE" || /explicit/i.test(label)) {
+          return true;
+        }
+      }
+    }
+  }
+  return /[\(\[]\s*explicit\s*[\)\]]/i.test(title);
+}
 var DEFAULT_THUMBNAIL = "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop";
 var YT_FILTER_SONGS = "EgWKAQIIAWoSEAUQDhAJEAMQBBAKEBUQEBAR";
 var YT_FILTER_ALBUMS = "EgWKAQIYAWoSEAUQDhAJEAMQBBAKEBUQEBAR";
@@ -63876,7 +63891,8 @@ async function ytMusicSearchSongs(query, limit = 25) {
           album,
           thumbnail,
           duration,
-          genre: "Music"
+          genre: "Music",
+          isExplicit: hasExplicitBadge(r, title)
         });
         if (tracks.length >= limit) break;
       }
@@ -64001,7 +64017,8 @@ async function ytMusicSearch(query) {
               album: cardTitle,
               thumbnail: thumb,
               duration: durPart.trim(),
-              genre: "Music"
+              genre: "Music",
+              isExplicit: hasExplicitBadge(card, cardTitle)
             };
             break;
           }
@@ -64047,7 +64064,8 @@ async function ytMusicGetTrackRadio(videoId, limit = 25) {
         album: title,
         thumbnail,
         duration,
-        genre: "Music"
+        genre: "Music",
+        isExplicit: hasExplicitBadge(r, title)
       });
       if (tracks.length >= limit) break;
     }
@@ -64107,7 +64125,8 @@ async function ytMusicGetAlbumTracks(albumName, artistName = "", albumBrowseId =
           thumbnail: albumThumb,
           duration: duration.trim(),
           genre: "Music",
-          trackNumber: i + 1
+          trackNumber: i + 1,
+          isExplicit: hasExplicitBadge(r, title)
         });
       }
       if (tracks.length > 0) return tracks;
@@ -65660,7 +65679,8 @@ app.post("/api/recommendations/personalized", async (req, res) => {
     playlistType = "default",
     vibe,
     seedQuery,
-    limit
+    limit,
+    allowExplicit = true
   } = req.body;
   const limitVal = parseInt(limit || "30", 10);
   let candidates = [];
@@ -65673,6 +65693,7 @@ app.post("/api/recommendations/personalized", async (req, res) => {
   const addCandidates = (tracks, allowLikedRecent = true) => {
     for (const t of tracks) {
       if (!t || !t.id || !t.title) continue;
+      if (allowExplicit === false && (t.isExplicit === true || /[\(\[]\s*explicit\s*[\)\]]/i.test(t.title))) continue;
       const k = cleanKey(t);
       if (!allowLikedRecent && (likedKeys.has(k) || recentKeys.has(k))) {
         continue;
