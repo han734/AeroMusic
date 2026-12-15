@@ -1140,6 +1140,7 @@ function findYtDlpBinary(): string | null {
 
     // 4. Custom directory override
     process.env.YT_DLP_DIR || '',
+    !isWindows ? '/tmp' : '',
   ].filter(Boolean) as string[];
 
   // Explicit env var pointing directly to executable
@@ -1449,6 +1450,39 @@ async function getInvidiousStreamUrl(videoId: string): Promise<{ url: string; mi
   }
 }
 
+let linuxYtDlpDownloadPromise: Promise<string | null> | null = null;
+
+async function ensureLinuxYtDlp(): Promise<string | null> {
+  const existing = findYtDlpBinary();
+  if (existing) return existing;
+  if (process.platform !== 'linux') return null;
+
+  if (!linuxYtDlpDownloadPromise) {
+    linuxYtDlpDownloadPromise = (async () => {
+      const targetPath = '/tmp/yt-dlp';
+      try {
+        console.log('[yt-dlp] Downloading Linux yt-dlp binary for cloud stream extraction...');
+        const res = await fetch('https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux', {
+          signal: AbortSignal.timeout(30000),
+          redirect: 'follow',
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length < 1_000_000) throw new Error('Downloaded binary too small');
+        fs.writeFileSync(targetPath, buf);
+        fs.chmodSync(targetPath, 0o755);
+        console.log('[yt-dlp] Linux binary ready at /tmp/yt-dlp');
+        return targetPath;
+      } catch (e: any) {
+        console.warn('[yt-dlp] Linux binary bootstrap failed:', e?.message || e);
+        linuxYtDlpDownloadPromise = null;
+        return null;
+      }
+    })();
+  }
+  return linuxYtDlpDownloadPromise;
+}
+
 async function getYtStreamUrl(videoId: string): Promise<{ url: string; mimeType: string } | null> {
   const cached = streamUrlCache.get(videoId);
   if (cached && cached.expiresAt > Date.now() + 60_000) {
@@ -1456,7 +1490,7 @@ async function getYtStreamUrl(videoId: string): Promise<{ url: string; mimeType:
   }
 
   // 1. Primary extractor: Bundled or system yt-dlp binary (fastest, supports YouTube cipher updates)
-  const ytDlpPath = findYtDlpBinary();
+  const ytDlpPath = findYtDlpBinary() || (process.platform === 'linux' ? await ensureLinuxYtDlp() : null);
   if (ytDlpPath) {
     try {
       const execResult = await new Promise<{ url: string; mimeType: string; expiresAt: number } | null>((resolve) => {
