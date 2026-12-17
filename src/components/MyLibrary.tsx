@@ -20,6 +20,8 @@ import { Track, Playlist } from "../types";
 import PlaylistCover from "./PlaylistCover";
 import JSZip from "jszip";
 import { getApiBaseUrl } from "../lib/api";
+import { useAllowExplicit, filterExplicitTracks } from "../lib/contentFilter";
+import ExplicitBadge from "./ExplicitBadge";
 
 // Dummy MP3 builder for export convenience from within the library
 function generateDummyMp3Bytes(title: string, artist: string, album: string): Uint8Array {
@@ -121,16 +123,20 @@ export default function MyLibrary({
   onDeleteDownloadedTrack,
   onDeleteDownloadedTracksBulk,
 }: MyLibraryProps) {
+  const allowExplicit = useAllowExplicit();
   const [activeSubTab, setActiveSubTab] = useState<"all" | "liked" | "playlists" | "downloaded" | "downloaded-playlists">("all");
   const [likedSearch, setLikedSearch] = useState("");
   const [playlistSearch, setPlaylistSearch] = useState("");
   const [downloadedSearch, setDownloadedSearch] = useState("");
   const [downloadedPlaylistSearch, setDownloadedPlaylistSearch] = useState("");
 
-  const filteredLiked = likedTracks.filter(
-    (t) =>
-      t.title.toLowerCase().includes(likedSearch.toLowerCase()) ||
-      t.artist.toLowerCase().includes(likedSearch.toLowerCase())
+  const filteredLiked = filterExplicitTracks(
+    likedTracks.filter(
+      (t) =>
+        t.title.toLowerCase().includes(likedSearch.toLowerCase()) ||
+        t.artist.toLowerCase().includes(likedSearch.toLowerCase())
+    ),
+    allowExplicit
   );
 
   const filteredPlaylists = playlists.filter(
@@ -141,10 +147,13 @@ export default function MyLibrary({
       )
   );
 
-  const filteredDownloaded = downloadedTracks.filter(
-    (t) =>
-      t.title.toLowerCase().includes(downloadedSearch.toLowerCase()) ||
-      t.artist.toLowerCase().includes(downloadedSearch.toLowerCase())
+  const filteredDownloaded = filterExplicitTracks(
+    downloadedTracks.filter(
+      (t) =>
+        t.title.toLowerCase().includes(downloadedSearch.toLowerCase()) ||
+        t.artist.toLowerCase().includes(downloadedSearch.toLowerCase())
+    ),
+    allowExplicit
   );
 
   const [isExportingZip, setIsExportingZip] = useState<string | null>(null);
@@ -653,8 +662,9 @@ export default function MyLibrary({
 
                         {/* Text info */}
                         <div className="min-w-0 flex-1 pr-1">
-                          <p className={`text-xs font-bold line-clamp-2 leading-snug break-words ${isCurrent ? "text-violet-400" : "text-zinc-200"}`}>
-                            {track.title}
+                          <p className={`text-xs font-bold line-clamp-2 leading-snug break-words flex items-center gap-1.5 ${isCurrent ? "text-violet-400" : "text-zinc-200"}`}>
+                            <span className="min-w-0">{track.title}</span>
+                            <ExplicitBadge track={track} />
                           </p>
                           <p className="text-[10px] text-zinc-500 truncate mt-0.5">
                             <span 
@@ -989,8 +999,9 @@ export default function MyLibrary({
 
                         {/* Text info */}
                         <div className="min-w-0 flex-1 pr-1">
-                          <p className={`text-xs font-bold line-clamp-2 leading-snug break-words ${isCurrent ? "text-violet-400" : "text-zinc-200"}`}>
-                            {track.title}
+                          <p className={`text-xs font-bold line-clamp-2 leading-snug break-words flex items-center gap-1.5 ${isCurrent ? "text-violet-400" : "text-zinc-200"}`}>
+                            <span className="min-w-0">{track.title}</span>
+                            <ExplicitBadge track={track} />
                           </p>
                           <p className="text-[10px] text-zinc-500 truncate mt-0.5">
                             <span>{track.artist}</span> • <span className="font-mono">{track.duration}</span>

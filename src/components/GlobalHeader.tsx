@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { Home, Search, Bell, Users, ExternalLink, Lock, Unlock, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { useAllowExplicit, setAllowExplicitContent } from "../lib/contentFilter";
 
 interface GlobalHeaderProps {
   activeTab: string;
@@ -27,6 +28,7 @@ export default function GlobalHeader({
   onSupportClick,
 }: GlobalHeaderProps) {
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const allowExplicit = useAllowExplicit();
   const isElectron = typeof window !== "undefined" && (
     window.navigator.userAgent.toLowerCase().includes("electron") ||
     !!(window as any).electronAPI
@@ -244,6 +246,26 @@ export default function GlobalHeader({
                   ) : (
                     <Unlock size={12} className="text-zinc-500" />
                   )}
+                </button>
+
+                {/* Explicit content toggle */}
+                <button
+                  onClick={() => setAllowExplicitContent(!allowExplicit)}
+                  className="w-full text-left px-4 py-2.5 hover:bg-white/10 flex items-center justify-between transition cursor-pointer"
+                >
+                  <div className="flex items-center gap-2">
+                    <span>Explicit content</span>
+                    <span className={`inline-flex items-center justify-center w-3.5 h-3.5 rounded-[3px] text-[9px] font-black leading-none ${
+                      allowExplicit ? "bg-zinc-600 text-white" : "bg-zinc-900 text-zinc-500 line-through"
+                    }`}>
+                      E
+                    </span>
+                  </div>
+                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                    allowExplicit ? "bg-violet-500/20 text-violet-300" : "bg-emerald-500/20 text-emerald-300"
+                  }`}>
+                    {allowExplicit ? "Allowed" : "Filtered"}
+                  </span>
                 </button>
 
                 {/* Settings */}
