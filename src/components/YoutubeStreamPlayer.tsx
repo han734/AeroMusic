@@ -99,11 +99,19 @@ export default function YoutubeStreamPlayer({
   const onSongFinishedRef = useRef(onSongFinished);
   const onProgressRef = useRef(onProgress);
   const onReadyRef = useRef(onReady);
-  // Keep isPlayingRef and userPausedRef strictly synchronous on every render
+  // Keep refs strictly synchronous on every render so async YT callbacks never see stale state
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
   const userPausedRef = useRef(!isPlaying);
   userPausedRef.current = !isPlaying;
+  const effectiveAudioUrlRef = useRef(effectiveAudioUrl);
+  effectiveAudioUrlRef.current = effectiveAudioUrl;
+  const streamLoadingRef = useRef(streamLoading);
+  streamLoadingRef.current = streamLoading;
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
+  const videoIdRef = useRef(videoId);
+  videoIdRef.current = videoId;
 
   useEffect(() => {
     onSongFinishedRef.current = onSongFinished;
@@ -154,6 +162,26 @@ export default function YoutubeStreamPlayer({
     return () => {
       active = false;
     };
+  }, [videoId]);
+
+  // Immediately silence both audio engines whenever videoId changes so old tracks never overlap or linger
+  useEffect(() => {
+    if (audioRef.current) {
+      try {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+        audioRef.current.removeAttribute("src");
+        audioRef.current.load();
+      } catch (_) {}
+    }
+    if (playerRef.current) {
+      try {
+        if (typeof playerRef.current.mute === "function") playerRef.current.mute();
+        if (typeof playerRef.current.stopVideo === "function") playerRef.current.stopVideo();
+        else if (typeof playerRef.current.pauseVideo === "function") playerRef.current.pauseVideo();
+      } catch (_) {}
+    }
+    loadedIframeVideoIdRef.current = null;
   }, [videoId]);
 
   // ---------------------------------------------------------------------------
@@ -252,9 +280,13 @@ export default function YoutubeStreamPlayer({
   // Initialize Player (YouTube IFrame fallback only)
   useEffect(() => {
     if (effectiveAudioUrl || streamLoading) {
-      // Pause any active YouTube iframe when switching to native audio or waiting for stream URL
-      if (playerRef.current && typeof playerRef.current.pauseVideo === "function") {
-        try { playerRef.current.pauseVideo(); } catch (e) {}
+      // Stop and mute any active YouTube iframe when switching to native audio or waiting for stream URL
+      if (playerRef.current) {
+        try {
+          if (typeof playerRef.current.mute === "function") playerRef.current.mute();
+          if (typeof playerRef.current.stopVideo === "function") playerRef.current.stopVideo();
+          else if (typeof playerRef.current.pauseVideo === "function") playerRef.current.pauseVideo();
+        } catch (e) {}
       }
       return;
     }
@@ -327,9 +359,12 @@ export default function YoutubeStreamPlayer({
         events: {
           onReady: (event: any) => {
             try {
-              event.target.unMute();
-              event.target.setVolume(volume);
-              if (isPlaying) {
+              if (effectiveAudioUrlRef.current || streamLoadingRef.current || !isPlayingRef.current) {
+                event.target.mute();
+                event.target.pauseVideo();
+              } else {
+                event.target.unMute();
+                event.target.setVolume(volumeRef.current);
                 event.target.playVideo();
               }
             } catch (_) {}
@@ -337,13 +372,23 @@ export default function YoutubeStreamPlayer({
           },
           onStateChange: (event: any) => {
             // YT.PlayerState values: ENDED=0, PLAYING=1, PAUSED=2, BUFFERING=3
+            if (effectiveAudioUrlRef.current || streamLoadingRef.current) {
+              if (event.data === 1 || event.data === 3) {
+                try {
+                  event.target.mute();
+                  event.target.pauseVideo();
+                } catch (_) {}
+              }
+              return;
+            }
             if (event.data === 0) {
               // Track ended — advance to next
               if (onSongFinishedRef.current) onSongFinishedRef.current();
             }
           },
           onError: (event: any) => {
-            console.warn("[YoutubeStreamPlayer] YouTube Player Error:", event.data, "for video:", videoId);
+            if (effectiveAudioUrlRef.current || streamLoadingRef.current) return;
+            console.warn("[YoutubeStreamPlayer] YouTube Player Error:", event.data, "for video:", videoIdRef.current);
             // Error 101/150 (not embeddable), 100 (removed/private), 2/5 (invalid)
             if (onSongFinishedRef.current) {
               setTimeout(() => {

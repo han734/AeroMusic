@@ -1674,7 +1674,10 @@ export default function App() {
     return context.findIndex((t) => isTrackMatch(t, track));
   }, [isTrackMatch]);
 
+  const trackSelectionSeqRef = useRef(0);
+
   const handleTrackSelect = useCallback(async (track: Track, context: Track[]) => {
+    const selectionSeq = ++trackSelectionSeqRef.current;
     // Record listening pattern history and play statistics
     if (track) {
       try {
@@ -1758,6 +1761,11 @@ export default function App() {
       track.id.startsWith("saavn-") ||
       track.id.startsWith("deezer-")
     ) {
+      // Immediately pause the outgoing track while resolving the new track so it doesn't keep playing
+      const cacheKeyPre = `resolved-yt-v7-${track.id}`;
+      if (!localStorage.getItem(cacheKeyPre)) {
+        setIsPlaying(false);
+      }
       try {
         const cacheKey = `resolved-yt-v7-${track.id}`;
         const cachedId = localStorage.getItem(cacheKey);
@@ -1768,6 +1776,7 @@ export default function App() {
           }
         } else {
           const videoId = await resolveBestYouTubeTrack(track.title, track.artist, track.duration);
+          if (trackSelectionSeqRef.current !== selectionSeq) return;
           if (videoId) {
             resolvedTrack.id = videoId;
             if (!resolvedTrack.thumbnail || resolvedTrack.thumbnail.includes("unsplash.com")) {
@@ -1780,6 +1789,8 @@ export default function App() {
         console.error("Error resolving track stream:", err);
       }
     }
+
+    if (trackSelectionSeqRef.current !== selectionSeq) return;
 
     // Safety guard: if resolution failed to find a valid YouTube ID, do not pass invalid IDs to the player
     const isStillUnresolved =
