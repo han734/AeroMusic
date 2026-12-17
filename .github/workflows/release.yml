@@ -34,11 +34,33 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path "tools/bin" -Force | Out-Null
           Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "tools/bin/yt-dlp.exe"
-          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile "$env:TEMP/ffmpeg.zip"
-          Expand-Archive -Path "$env:TEMP/ffmpeg.zip" -DestinationPath "$env:TEMP/ffmpeg_ext" -Force
-          $binDir = Get-ChildItem -Path "$env:TEMP/ffmpeg_ext" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1 -ExpandProperty DirectoryName
-          Copy-Item "$binDir/ffmpeg.exe" "tools/bin/ffmpeg.exe" -Force
-          Copy-Item "$binDir/ffprobe.exe" "tools/bin/ffprobe.exe" -Force
+          $ffmpegUrls = @(
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+          )
+          $downloaded = $false
+          foreach ($url in $ffmpegUrls) {
+            try {
+              Write-Host "Downloading ffmpeg from $url ..."
+              Invoke-WebRequest -Uri $url -OutFile "$env:TEMP/ffmpeg.zip" -TimeoutSec 120
+              $downloaded = $true
+              break
+            } catch {
+              Write-Warning "Failed to download from $url : $_"
+            }
+          }
+          if ($downloaded) {
+            Expand-Archive -Path "$env:TEMP/ffmpeg.zip" -DestinationPath "$env:TEMP/ffmpeg_ext" -Force
+            $binDir = Get-ChildItem -Path "$env:TEMP/ffmpeg_ext" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1 -ExpandProperty DirectoryName
+            Copy-Item "$binDir/ffmpeg.exe" "tools/bin/ffmpeg.exe" -Force
+            Copy-Item "$binDir/ffprobe.exe" "tools/bin/ffprobe.exe" -Force
+          } else {
+            choco install ffmpeg -y --no-progress
+            $ffmpegPath = (Get-Command ffmpeg.exe).Source
+            $ffprobePath = (Get-Command ffprobe.exe).Source
+            Copy-Item $ffmpegPath "tools/bin/ffmpeg.exe" -Force
+            Copy-Item $ffprobePath "tools/bin/ffprobe.exe" -Force
+          }
 
       - name: Build web & server bundle
         run: npm run build
