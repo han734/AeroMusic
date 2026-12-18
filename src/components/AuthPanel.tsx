@@ -128,12 +128,8 @@ export default function AuthPanel({ currentUser, onLoginSuccess, onLogout, onCon
       try {
         response = await doAuthFetch();
       } catch (firstErr) {
-        // If connection failed (e.g. stale PC LAN IP or PC offline), try LAN discovery then Render cloud fallback
-        const discovered = await autoDiscoverLanServer().catch(() => null);
-        if (discovered) {
-          setLocalEndpoint(discovered);
-          response = await doAuthFetch();
-        } else if (getApiBaseUrl() !== CLOUD_API_ENDPOINT) {
+        // If a custom/stale LAN IP failed, switch directly to the production HTTPS cloud endpoint and retry once
+        if (getApiBaseUrl() !== CLOUD_API_ENDPOINT) {
           saveApiBaseUrl(CLOUD_API_ENDPOINT);
           setLocalEndpoint(CLOUD_API_ENDPOINT);
           response = await doAuthFetch();
@@ -519,7 +515,7 @@ export default function AuthPanel({ currentUser, onLoginSuccess, onLogout, onCon
                   type="text"
                   value={localEndpoint}
                   onChange={(e) => setLocalEndpoint(e.target.value)}
-                  placeholder="e.g. http://192.168.1.100:3000"
+                  placeholder="https://aeromusic.onrender.com"
                   className="flex-1 bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1 text-[11px] text-zinc-300 font-mono focus:outline-none focus:border-violet-500/40"
                 />
                 <button

@@ -774,7 +774,7 @@ export default function SettingsPanel({
                     type="text"
                     value={apiEndpoint}
                     onChange={(e) => setApiEndpoint(e.target.value)}
-                    placeholder="e.g. http://192.168.1.100:3000"
+                    placeholder="https://aeromusic.onrender.com (Cloud Default)"
                     className="w-full bg-zinc-950 border border-zinc-850 rounded-xl py-2.5 pl-3 pr-10 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-violet-500 font-mono transition"
                   />
                   <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-zinc-600">
@@ -801,11 +801,9 @@ export default function SettingsPanel({
               </div>
 
               <div className="p-3 bg-zinc-950/60 border border-zinc-900 rounded-xl text-[10px] text-zinc-500 leading-relaxed font-medium">
-                <span className="font-bold text-zinc-400 block mb-1">How to sync:</span>
-                1. Run <code className="text-violet-400 font-mono">AeroMusic.exe</code> on your PC.<br />
-                2. Find your PC's IP address (e.g. <code className="text-zinc-400 font-mono">192.168.1.100</code>).<br />
-                3. Paste the URL here: <code className="text-zinc-400 font-mono">http://[PC_IP]:3000</code>.<br />
-                4. Tap Save. Ensure both devices are on the same network.
+                <span className="font-bold text-zinc-400 block mb-1">Cloud &amp; Optional PC Sync:</span>
+                By default, Android uses the production HTTPS cloud server (<code className="text-violet-400 font-mono">https://aeromusic.onrender.com</code>) for accounts &amp; sync while streaming audio directly on-device.<br />
+                To optionally connect to your own PC server instead, run <code className="text-zinc-300 font-mono">AeroMusic.exe</code> and enter <code className="text-zinc-400 font-mono">http://[PC_IP]:3000</code>.
               </div>
             </div>
           </div>
