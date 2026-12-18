@@ -38,7 +38,12 @@ export function getApiBaseUrl(): string {
     return "http://localhost:3000";
   }
 
-  // 4. Check if running on Android/iOS Capacitor or mobile WebView
+  // 4. Same-origin optimization when browsing the hosted web app directly (avoids CORS preflight overhead)
+  if (typeof window !== "undefined" && window.location.origin === CLOUD_API_ENDPOINT) {
+    return "";
+  }
+
+  // 5. Check if running on Android/iOS Capacitor or mobile WebView
   const isCapacitorOrMobile = typeof window !== "undefined" && (
     !!(window as any).Capacitor ||
     window.location.protocol === "file:" ||

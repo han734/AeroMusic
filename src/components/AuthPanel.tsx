@@ -531,6 +531,28 @@ export default function AuthPanel({ currentUser, onLoginSuccess, onLogout, onCon
               </p>
             </div>
           )}
+
+          {/* Direct Native App Downloads for Web Visitors */}
+          {typeof window !== "undefined" && !(window as any).electronAPI && !(window as any).Capacitor && (
+            <div className="pt-2 border-t border-zinc-800/50 flex items-center justify-center gap-2 text-[11px]">
+              <a
+                href="https://github.com/han734/AeroMusic/releases/download/Initial-release/AeroMusicInstaller.exe"
+                target="_blank"
+                rel="noreferrer"
+                className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white font-semibold transition"
+              >
+                Windows (.exe)
+              </a>
+              <a
+                href="https://github.com/han734/AeroMusic/releases/download/Initial-release/AeroMusic.apk"
+                target="_blank"
+                rel="noreferrer"
+                className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white font-semibold transition"
+              >
+                Android (.apk)
+              </a>
+            </div>
+          )}
         </div>
       </form>
     </div>
