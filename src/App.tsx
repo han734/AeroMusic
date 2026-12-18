@@ -1624,6 +1624,7 @@ export default function App() {
   useEffect(() => {
     if (!isPlaying || !currentTrack) return;
     const interval = setInterval(() => {
+      if (progressRef.current <= 0) return; // Don't count buffered/stalled 0:00 time
       try {
         const statsKey = currentUser?.username ? `aero-listening-stats_${currentUser.username}` : "aero-listening-stats_guest";
         const statsJson = localStorage.getItem(statsKey) || (!currentUser ? localStorage.getItem("aero-listening-stats") : null);
@@ -1729,11 +1730,16 @@ export default function App() {
         }
         stats.songPlays[sId].count = (stats.songPlays[sId].count || 0) + 1;
 
-        const artist = track.artist || "Unknown Artist";
-        stats.artistPlays[artist] = (stats.artistPlays[artist] || 0) + 1;
+        const rawArtist = (track.artist || "").trim();
+        if (rawArtist && rawArtist !== "Unknown Artist") {
+          const splitArtists = rawArtist.split(/\s*(?:;|,|&|\bfeat\.?\b|\bft\.?\b)\s*/i).map((a) => a.trim()).filter(Boolean);
+          for (const a of (splitArtists.length > 0 ? splitArtists : [rawArtist])) {
+            stats.artistPlays[a] = (stats.artistPlays[a] || 0) + 1;
+          }
+        }
 
-        if (track.genre) {
-          const genre = track.genre;
+        if (track.genre && !["music", "audio track", "unknown"].includes(track.genre.toLowerCase().trim())) {
+          const genre = track.genre.trim();
           stats.genrePlays[genre] = (stats.genrePlays[genre] || 0) + 1;
         }
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { Sparkles, Play, Award, Disc, User, Music, Share2, Clock, Check } from "lucide-react";
+import { Sparkles, Play, Pause, Award, Disc, User, Music, Share2, Clock, Check } from "lucide-react";
 import { Track, ListeningStats, UserProfile } from "../types";
+import { getPlaceholderUrl } from "../lib/api";
 
 interface AeroWrappedProps {
   onTrackSelect: (track: Track, context: Track[]) => void;
@@ -22,13 +23,30 @@ export default function AeroWrapped({
   const [stats, setStats] = useState<ListeningStats | null>(null);
   const [copied, setCopied] = useState(false);
 
-  // Load stats from localStorage scoped to the logged-in user account
+  // Load stats from localStorage scoped to the logged-in user account, with cloud profile fallback
   const loadStats = () => {
     try {
       const key = currentUser?.username ? `aero-listening-stats_${currentUser.username}` : "aero-listening-stats_guest";
       const statsJson = localStorage.getItem(key) || (!currentUser ? localStorage.getItem("aero-listening-stats") : null);
-      if (statsJson) {
-        setStats(JSON.parse(statsJson));
+      const localStats: ListeningStats | null = statsJson ? JSON.parse(statsJson) : null;
+      const cloudStats: ListeningStats | null = currentUser?.listeningStats || null;
+
+      if (localStats && cloudStats) {
+        const useCloudDuration = (cloudStats.totalDuration || 0) > (localStats.totalDuration || 0);
+        setStats({
+          totalDuration: useCloudDuration ? cloudStats.totalDuration : localStats.totalDuration,
+          songPlays: { ...(cloudStats.songPlays || {}), ...(localStats.songPlays || {}) },
+          artistPlays: { ...(cloudStats.artistPlays || {}), ...(localStats.artistPlays || {}) },
+          genrePlays: { ...(cloudStats.genrePlays || {}), ...(localStats.genrePlays || {}) },
+        });
+      } else if (localStats || cloudStats) {
+        const src = (localStats || cloudStats)!;
+        setStats({
+          totalDuration: src.totalDuration || 0,
+          songPlays: src.songPlays || {},
+          artistPlays: src.artistPlays || {},
+          genrePlays: src.genrePlays || {},
+        });
       } else {
         setStats(null);
       }
@@ -42,64 +60,95 @@ export default function AeroWrapped({
     // Poll stats every 2 seconds to make it truly real-time
     const interval = setInterval(loadStats, 2000);
     return () => clearInterval(interval);
-  }, [currentUser?.username]);
+  }, [currentUser?.username, currentUser?.listeningStats]);
 
-  const totalMinutes = stats ? Math.floor(stats.totalDuration / 60) : 0;
-  const totalSecondsRemainder = stats ? Math.floor(stats.totalDuration % 60) : 0;
+  const totalSec = Math.max(0, Math.floor(stats?.totalDuration || 0));
+  const totalHours = Math.floor(totalSec / 3600);
+  const totalMinutes = Math.floor((totalSec % 3600) / 60);
+  const totalSecondsRemainder = totalSec % 60;
 
-  // Compute top songs
-  const topSongs = stats
+  // Compute top songs safely
+  const topSongs = stats?.songPlays
     ? Object.values(stats.songPlays)
-        .sort((a, b) => b.count - a.count)
+        .filter((s) => s && s.title && (s.count || 0) > 0)
+        .sort((a, b) => (b.count || 0) - (a.count || 0))
         .slice(0, 5)
     : [];
 
-  // Compute top artists
-  const topArtists = stats
+  // Compute top artists safely
+  const topArtists = stats?.artistPlays
     ? Object.entries(stats.artistPlays)
+        .filter(([name, count]) => name && name !== "Unknown Artist" && (count || 0) > 0)
         .map(([name, count]) => ({ name, count }))
         .sort((a, b) => b.count - a.count)
         .slice(0, 5)
     : [];
 
-  // Compute top genres/languages
-  const topGenres = stats
+  // Compute top genres/languages safely (hide generic "Music" placeholder if real genres exist)
+  const allGenres = stats?.genrePlays
     ? Object.entries(stats.genrePlays)
+        .filter(([name, count]) => name && (count || 0) > 0)
         .map(([name, count]) => ({ name, count }))
         .sort((a, b) => b.count - a.count)
-        .slice(0, 5)
     : [];
+  const specificGenres = allGenres.filter((g) => !["music", "audio track", "unknown"].includes(g.name.toLowerCase()));
+  const topGenres = (specificGenres.length > 0 ? specificGenres : allGenres).slice(0, 5);
 
   const maxGenreCount = topGenres.length > 0 ? topGenres[0].count : 1;
 
-  // Handle playing a top song directly from the stats page
+  // Handle playing or toggling a top song directly from the stats page
   const handlePlaySong = (song: any) => {
-    const trackObj: Track = {
-      id: song.id,
-      title: song.title,
-      artist: song.artist,
-      album: song.album || "Unknown Album",
-      thumbnail: song.thumbnail || "",
-      duration: song.duration || "3:00",
-      genre: song.genre || "Music"
-    };
-    onTrackSelect(trackObj, [trackObj]);
+    if (currentTrack && currentTrack.id === song.id) {
+      onPlayPauseToggle();
+      return;
+    }
+    const queueTracks: Track[] = topSongs.map((s) => ({
+      id: s.id,
+      title: s.title,
+      artist: s.artist,
+      album: s.album || "Unknown Album",
+      thumbnail: s.thumbnail || "",
+      duration: (s as any).duration || "3:00",
+      genre: s.genre || "Music"
+    }));
+    const target = queueTracks.find((t) => t.id === song.id) || queueTracks[0];
+    if (target) {
+      onTrackSelect(target, queueTracks);
+    }
   };
 
-  const handleCopyStats = () => {
+  const handleCopyStats = async () => {
     if (!stats) return;
     const topSongText = topSongs.length > 0 ? `🎵 Top Song: ${topSongs[0].title} by ${topSongs[0].artist}` : "";
     const topArtistText = topArtists.length > 0 ? `🎙️ Top Artist: ${topArtists[0].name}` : "";
     const topGenreText = topGenres.length > 0 ? `🎧 Top Language/Genre: ${topGenres[0].name}` : "";
-    
+    const timeLabel = totalHours > 0 ? `${totalHours}h ${totalMinutes}m ${totalSecondsRemainder}s` : `${totalMinutes}m ${totalSecondsRemainder}s`;
+
     const userTitle = currentUser?.username ? `${currentUser.username}'s` : "My";
-    const textToCopy = `✨ ${userTitle} AeroWrapped Stats ✨\n⏱️ Listened for ${totalMinutes}m ${totalSecondsRemainder}s\n${topSongText}\n${topArtistText}\n${topGenreText}\nListen on AeroMusic! 🚀`;
-    navigator.clipboard.writeText(textToCopy);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    const textToCopy = `✨ ${userTitle} AeroWrapped Stats ✨\n⏱️ Listened for ${timeLabel}\n${topSongText}\n${topArtistText}\n${topGenreText}\nListen on AeroMusic! 🚀`.replace(/\n{2,}/g, "\n");
+
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(textToCopy);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = textToCopy;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (e) {
+      console.warn("Copy stats failed:", e);
+    }
   };
 
-  const hasStats = stats && (stats.totalDuration > 0 || Object.keys(stats.songPlays).length > 0);
+  const hasStats = Boolean(stats && ((stats.totalDuration || 0) > 0 || Object.keys(stats.songPlays || {}).length > 0));
 
   if (!hasStats) {
     return (
@@ -124,7 +173,7 @@ export default function AeroWrapped({
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 mb-8">
         <div>
           <div className="flex items-center gap-2 text-violet-400 font-mono text-xs font-bold tracking-widest uppercase mb-1">
-            <Sparkles size={14} className="animate-spin animate-duration-3000" />
+            <Sparkles size={14} className="animate-pulse" />
             <span>Real-time Listening Insights</span>
           </div>
           <h2 className="text-3xl font-black text-white tracking-tight">
@@ -163,9 +212,15 @@ export default function AeroWrapped({
               <Clock size={20} />
             </div>
             <span className="text-xs font-mono font-bold tracking-wider opacity-85 uppercase">Listening Time</span>
-            <div className="text-5xl font-black tracking-tight mt-2 flex items-baseline gap-1">
+            <div className="text-4xl sm:text-5xl font-black tracking-tight mt-2 flex items-baseline gap-1 flex-wrap">
+              {totalHours > 0 && (
+                <>
+                  <span>{totalHours}</span>
+                  <span className="text-lg font-medium opacity-85 mr-1">h</span>
+                </>
+              )}
               <span>{totalMinutes}</span>
-              <span className="text-lg font-medium opacity-85">m</span>
+              <span className="text-lg font-medium opacity-85 mr-1">m</span>
               <span>{totalSecondsRemainder}</span>
               <span className="text-lg font-medium opacity-85">s</span>
             </div>
@@ -195,8 +250,8 @@ export default function AeroWrapped({
                     <span className="w-5 text-center text-xs font-mono font-bold text-zinc-500">
                       #{idx + 1}
                     </span>
-                    <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 border border-zinc-800">
-                      <img src={song.thumbnail} alt="" className="w-full h-full object-cover" />
+                    <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 border border-zinc-800 bg-zinc-900">
+                      <img src={getPlaceholderUrl(song.thumbnail)} alt={song.title} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                     </div>
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-white truncate">{song.title}</p>
@@ -210,9 +265,9 @@ export default function AeroWrapped({
                     <button
                       onClick={() => handlePlaySong(song)}
                       className="w-8 h-8 rounded-full bg-white text-black flex items-center justify-center shadow opacity-90 hover:opacity-100 hover:scale-105 active:scale-95 transition cursor-pointer"
-                      title="Play Song Now"
+                      title={isCurrent && isPlaying ? "Pause" : "Play Song Now"}
                     >
-                      <Play size={13} fill="black" className="ml-0.5" />
+                      {isCurrent && isPlaying ? <Pause size={13} fill="black" /> : <Play size={13} fill="black" className="ml-0.5" />}
                     </button>
                   </div>
                 </div>
