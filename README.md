@@ -16,28 +16,28 @@
 
 ## Why AeroMusic?
 
-AeroMusic gives you clean, ad-free music streaming with instant track transitions, cross-device account sync, and social listening. Stream directly in your browser on the **Web Player**, or download the **Windows** or **Android** app to unlock the complete experience.
+AeroMusic gives you clean, ad-free music streaming, offline listening, and social features in one fast experience across Web, Windows, and Android.
 
 ---
 
 ## Features
 
-- **Stream Anything Instantly (Web + Apps)**
+- **Stream Anything Instantly**
   Discover trending global & regional charts, new releases, artist profiles, and full albums with fast search, gapless queue preloading, and smooth playback.
 
-- **True Offline Listening & Real MP3/M3U Exports (App Exclusive)**
+- **True Offline Listening & Real MP3/M3U Exports**
   Download your favorite songs or entire playlists straight to your device to listen anywhere without internet. Export playlists as playable M3U files or ZIP bundles with real audio files and metadata.
 
-- **Live Synced Lyrics & 14-Language Translation (App Exclusive)**
+- **Live Synced Lyrics & 14-Language Translation**
   Follow time-synced lyrics right inside the player and translate them on the fly into 14+ languages—including English, Hindi, Tamil, Telugu, Malayalam, Spanish, French, Japanese, Korean, and more—while staying synced with the song.
 
-- **Co-Listening Rooms (App Exclusive)**
+- **Co-Listening Rooms**
   Listen together with friends in real time. Create or join a room with a simple code to keep playback synced for everyone while chatting live.
 
-- **Import Your Spotify Playlists (App Exclusive)**
+- **Import Your Spotify Playlists**
   Bring your Spotify playlists via link, `.csv`, or `.json` export (Exportify / Soundiiz) and AeroMusic will automatically match tracks and album artwork into your library.
 
-- **AeroWrapped Insights (App Exclusive)**
+- **AeroWrapped Insights**
   Explore your real-time listening stats—total listening time, top songs, favorite artists, and genres—and share your sound profile in one click.
 
 - **Family-Friendly Mode & Explicit (`E`) Filter**
@@ -51,7 +51,7 @@ AeroMusic gives you clean, ad-free music streaming with instant track transition
 ## Available Platforms
 
 - **Web Player** — Instant ad-free music streaming right in your browser. ([Open aeromusic.onrender.com](https://aeromusic.onrender.com))
-- **Windows** — Desktop app with taskbar controls, Discord Rich Presence, offline MP3 library, and all app-exclusive features. ([Download AeroMusicInstaller.exe](https://github.com/han734/AeroMusic/releases/download/Initial-release/AeroMusicInstaller.exe))
-- **Android** — Sleek, compact mobile app with background & lock-screen controls, on-device offline storage, and all app-exclusive features. ([Download AeroMusic.apk](https://github.com/han734/AeroMusic/releases/download/Initial-release/AeroMusic.apk))
+- **Windows** — Desktop app with taskbar controls, Discord Rich Presence, and offline MP3 library support. ([Download AeroMusicInstaller.exe](https://github.com/han734/AeroMusic/releases/download/Initial-release/AeroMusicInstaller.exe))
+- **Android** — Sleek, compact mobile app with background & lock-screen controls and on-device offline storage. ([Download AeroMusic.apk](https://github.com/han734/AeroMusic/releases/download/Initial-release/AeroMusic.apk))
 
 See all release assets on the [Initial-release page](https://github.com/han734/AeroMusic/releases/tag/Initial-release).
