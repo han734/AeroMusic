@@ -4,7 +4,7 @@ import {
   Play, Pause, Heart, Loader2, Download, Check, ChevronRight, Layers 
 } from "lucide-react";
 import { Track, AlbumSearchResult, ArtistSearchResult, TopSearchResult } from "../types";
-import { aeroFetch } from "../lib/api";
+import { aeroFetch, getPlaceholderUrl } from "../lib/api";
 import { ytMusicSearch } from "../lib/ytMusicService";
 import { useAllowExplicit, filterExplicitTracks, isTrackExplicit } from "../lib/contentFilter";
 import ExplicitBadge from "./ExplicitBadge";
@@ -55,6 +55,46 @@ export default function SearchDashboard({
   const [searched, setSearched] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const allowExplicit = useAllowExplicit();
+  const [browseCovers, setBrowseCovers] = useState<Record<string, string>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("aero-ytm-browse-covers") || "{}");
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    const items = [
+      { id: "Pop Hits", query: "Pop Hits" },
+      { id: "Hip Hop", query: "Hip Hop" },
+      { id: "Bollywood Hits", query: "Bollywood Hits" },
+      { id: "Tamil Hits", query: "Tamil Hits" },
+      { id: "Telugu Hits", query: "Telugu Hits" },
+      { id: "Rock Classics", query: "Rock Classics" },
+      { id: "Lofi Study Beats", query: "Lofi Study Beats" },
+      { id: "EDM Festival Hits", query: "EDM Festival Hits" },
+      { id: "K-Pop Essentials", query: "K-Pop Essentials" },
+      { id: "Workout Motivation EDM", query: "Workout Motivation EDM" },
+      { id: "Soft Acoustic", query: "Soft Acoustic" },
+      { id: "Malayalam Hits", query: "Malayalam Hits" },
+    ];
+    aeroFetch("/api/playlist-covers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items }),
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data?.success && data?.covers && Object.keys(data.covers).length > 0) {
+          setBrowseCovers((prev) => {
+            const next = { ...prev, ...data.covers };
+            try { localStorage.setItem("aero-ytm-browse-covers", JSON.stringify(next)); } catch {}
+            return next;
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const handleSearch = async (queryToSearch: string) => {
     const q = queryToSearch || searchQuery;
@@ -447,7 +487,7 @@ export default function SearchDashboard({
                               visibleTopResult.type === "artist" ? "rounded-full" : "rounded-xl"
                             }`}>
                               <img
-                                src={visibleTopResult.thumbnail || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop"}
+                                src={getPlaceholderUrl(visibleTopResult.thumbnail || "")}
                                 alt={visibleTopResult.title}
                                 className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                                 referrerPolicy="no-referrer"
@@ -749,73 +789,61 @@ export default function SearchDashboard({
                 name: "Pop Hits",
                 query: "Pop Hits",
                 gradient: "from-pink-600 to-rose-700",
-                image: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=200&h=200&fit=crop"
               },
               {
                 name: "Hip-Hop & Rap",
                 query: "Hip Hop",
                 gradient: "from-amber-600 to-orange-800",
-                image: "https://images.unsplash.com/photo-1501386761578-eac5c94b800a?w=200&h=200&fit=crop"
               },
               {
                 name: "Bollywood",
                 query: "Bollywood Hits",
                 gradient: "from-red-600 to-orange-600",
-                image: "https://images.unsplash.com/photo-1524492412937-b28074a5d7da?w=200&h=200&fit=crop"
               },
               {
                 name: "Tamil Kollywood",
                 query: "Tamil Hits",
                 gradient: "from-indigo-600 to-blue-800",
-                image: "https://images.unsplash.com/photo-1608976328267-e673d3ec06ce?w=200&h=200&fit=crop"
               },
               {
                 name: "Telugu Cinema",
                 query: "Telugu Hits",
                 gradient: "from-emerald-600 to-teal-800",
-                image: "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=200&h=200&fit=crop"
               },
               {
                 name: "Rock Classics",
                 query: "Rock Classics",
                 gradient: "from-stone-700 to-zinc-900",
-                image: "https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=200&h=200&fit=crop"
               },
               {
                 name: "Midnight Lo-Fi",
                 query: "Lofi Study Beats",
                 gradient: "from-purple-800 to-indigo-900",
-                image: "https://images.unsplash.com/photo-1494232410401-ad00d5433cfa?w=200&h=200&fit=crop"
               },
               {
                 name: "EDM & Dance",
                 query: "EDM Festival Hits",
                 gradient: "from-cyan-600 to-blue-700",
-                image: "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=200&h=200&fit=crop"
               },
               {
                 name: "K-Pop",
                 query: "K-Pop Essentials",
                 gradient: "from-violet-600 to-fuchsia-700",
-                image: "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=200&h=200&fit=crop"
               },
               {
                 name: "Workout & Gym",
                 query: "Workout Motivation EDM",
                 gradient: "from-red-700 to-rose-900",
-                image: "https://images.unsplash.com/photo-1476480862126-209bfaa8edc8?w=200&h=200&fit=crop"
               },
               {
                 name: "Acoustic & Chill",
                 query: "Soft Acoustic",
                 gradient: "from-teal-700 to-green-900",
-                image: "https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=200&h=200&fit=crop"
               },
               {
                 name: "Malayalam Hits",
                 query: "Malayalam Hits",
                 gradient: "from-yellow-700 to-amber-900",
-                image: "https://images.unsplash.com/photo-1528459801416-a9e53bbf4e17?w=200&h=200&fit=crop"
               }
             ].map((tile) => (
               <div
@@ -831,7 +859,7 @@ export default function SearchDashboard({
                 </h5>
                 <div className="absolute -right-3 -bottom-3 w-16 h-16 sm:w-20 sm:h-20 rounded-md overflow-hidden shadow-2xl transform rotate-[25deg] group-hover:rotate-[20deg] group-hover:scale-110 transition-transform duration-300 pointer-events-none">
                   <img
-                    src={tile.image}
+                    src={getPlaceholderUrl(browseCovers[tile.query] || "")}
                     alt={tile.name}
                     className="w-full h-full object-cover"
                     referrerPolicy="no-referrer"
@@ -997,7 +1025,7 @@ function AlbumCard({
     >
       <div className="w-full aspect-square rounded-xl overflow-hidden bg-zinc-800 shadow-md relative group-hover:shadow-violet-950/30">
         <img
-          src={album.thumbnail || "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop"}
+          src={getPlaceholderUrl(album.thumbnail || "")}
           alt={album.title}
           className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
           referrerPolicy="no-referrer"

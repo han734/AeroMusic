@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { Track, Playlist } from "../types";
 import PlaylistCover from "./PlaylistCover";
+import JSZip from "jszip";
+import { getPlaceholderUrl } from "../lib/api";
 import { exportPlaylistAsM3U, exportPlaylistAsZIP } from "../lib/exportUtils";
 import { useAllowExplicit, filterExplicitTracks } from "../lib/contentFilter";
 import ExplicitBadge from "./ExplicitBadge";
@@ -181,7 +183,7 @@ export default function MyLibrary({
       name: newPlaylistName.trim(),
       description: newPlaylistDesc.trim() || "Custom playlist created in Library",
       tracks: [],
-      coverUrl: newPlaylistCover.trim() || "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop"
+      coverUrl: newPlaylistCover.trim() || ""
     };
 
     onAddPlaylist(newPl);
@@ -300,7 +302,7 @@ export default function MyLibrary({
                 <label className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">Artwork Image URL (Optional)</label>
                 <input
                   type="url"
-                  placeholder="https://images.unsplash.com/... or blank for default"
+                  placeholder="https://... or leave blank for default cover"
                   value={newPlaylistCover}
                   onChange={(e) => setNewPlaylistCover(e.target.value)}
                   className="w-full bg-zinc-800/80 border border-zinc-700 rounded-lg px-3.5 py-2 text-sm text-white focus:outline-none focus:border-violet-500 transition"

@@ -1,5 +1,6 @@
 import { Home, Search, Sparkles, Music, Heart, Plus, ListMusic, Headphones, Link2, Download, Settings, Radio, FolderHeart } from "lucide-react";
 import { Playlist } from "../types";
+import { getPlaceholderUrl } from "../lib/api";
 
 interface SidebarProps {
   activeTab: string;
@@ -178,7 +179,7 @@ export default function Sidebar({
                 name: "Liked Songs",
                 description: "Your absolute favorite premium tracks, synced.",
                 tracks: [],
-                coverUrl: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop"
+                coverUrl: ""
               };
               onSelectPlaylist(likedPlaylist);
             }}
@@ -206,7 +207,7 @@ export default function Sidebar({
                 name: "Downloaded Songs",
                 description: "Your offline tracks stored directly on your device.",
                 tracks: [],
-                coverUrl: "https://images.unsplash.com/photo-1487180142328-054b783fc471?w=300&h=300&fit=crop"
+                coverUrl: ""
               };
               onSelectPlaylist(downloadedPlaylist);
             }}
@@ -241,7 +242,7 @@ export default function Sidebar({
               >
                 <div className="w-10 h-10 rounded-lg bg-zinc-800 overflow-hidden shadow border border-zinc-700/30">
                   <img
-                    src={pl.coverUrl || "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=100&h=100&fit=crop"}
+                    src={getPlaceholderUrl(pl.coverUrl || pl.tracks[0]?.thumbnail || "")}
                     alt={pl.name}
                     className="w-full h-full object-cover"
                     referrerPolicy="no-referrer"

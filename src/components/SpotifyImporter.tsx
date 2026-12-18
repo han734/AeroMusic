@@ -327,7 +327,7 @@ export default function SpotifyImporter({
           }
         } catch (netErr) {
           // Offline / standalone fallback: build playable playlist directly from locally parsed metadata
-          const fallbackCover = parsedTracks.find((t) => t.thumbnail)?.thumbnail || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop";
+          const fallbackCover = parsedTracks.find((t) => t.thumbnail)?.thumbnail || "";
           const stamp = Date.now();
           const localTracks: Track[] = parsedTracks.map((t, idx) => ({
             id: `spotify-imp-${stamp}-${idx}`,

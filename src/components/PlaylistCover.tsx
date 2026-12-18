@@ -17,7 +17,7 @@ export default function PlaylistCover({ playlist, className = "w-full h-full obj
         {tracks.slice(0, 4).map((track, idx) => (
           <img
             key={`${track.id}-${idx}`}
-            src={getPlaceholderUrl(track.thumbnail || "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=100")}
+            src={getPlaceholderUrl(track.thumbnail || "")}
             alt=""
             className="w-full h-full object-cover"
             referrerPolicy="no-referrer"
@@ -28,7 +28,7 @@ export default function PlaylistCover({ playlist, className = "w-full h-full obj
   }
   
   // Fallback to coverUrl or the first track's thumbnail
-  const fallbackSrc = playlist.coverUrl || (tracks[0]?.thumbnail) || "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop";
+  const fallbackSrc = playlist.coverUrl || (tracks[0]?.thumbnail) || "";
   return (
     <img
       src={getPlaceholderUrl(fallbackSrc)}

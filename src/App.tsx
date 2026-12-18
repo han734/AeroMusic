@@ -1327,7 +1327,7 @@ export default function App() {
         name: sourceName,
         description: "Downloaded playlist for offline listening",
         tracks: downloadedTracksList,
-        coverUrl: "https://images.unsplash.com/photo-1493225451194-26733c5679ab?w=400&h=400&fit=crop"
+        coverUrl: downloadedTracksList[0]?.thumbnail || ""
       };
 
       setDownloadedPlaylists(prev => {

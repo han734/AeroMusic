@@ -77,6 +77,67 @@ export default function HomeDashboard({
   const [isExportingZip, setIsExportingZip] = useState<string | null>(null);
   const [activeHeroIdx, setActiveHeroIdx] = useState(0);
   const [showAllCategory, setShowAllCategory] = useState<string | null>(null);
+  const [playlistCovers, setPlaylistCovers] = useState<Record<string, string>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("aero-ytm-playlist-covers") || "{}");
+    } catch {
+      return {};
+    }
+  });
+
+  const getCuratedCover = (id: string, fallback = "") =>
+    playlistCovers[id] || getPlaceholderUrl(fallback);
+
+  useEffect(() => {
+    const items = [
+      { id: "nmf-india", query: "New Music Friday India" },
+      { id: "nmf-global", query: "New Music Friday Global" },
+      { id: "made-release-radar", query: "Release Radar New Songs" },
+      { id: "chart-india", query: "Top 50 India Trending" },
+      { id: "chart-billboard", query: "Billboard Hot 100" },
+      { id: "chart-viral", query: "Viral 50 Global Hits" },
+      { id: "daylist", query: "Trending Mix 2026" },
+      { id: "discover-weekly", query: "Indie Pop Discover" },
+      { id: "made-daily-mix-1", query: "Daily Mix Pop Hits" },
+      { id: "made-daily-mix-2", query: "Daily Mix Bollywood" },
+      { id: "genre-synthpop", query: "Synthwave Retro Hits" },
+      { id: "genre-lofi", query: "Lofi Hip Hop Beats" },
+      { id: "genre-indie", query: "Indie Rock Essentials" },
+      { id: "genre-electronic", query: "Electronic Dance Music" },
+      { id: "mood-chill", query: "Chill Acoustic Vibes" },
+      { id: "mood-workout", query: "Workout Gym Motivation" },
+      { id: "mood-party", query: "Party Dance Hits" },
+      { id: "mood-focus", query: "Deep Focus Instrumental" },
+      { id: "mood-sleep", query: "Ambient Sleep Music" },
+      { id: "mood-drive", query: "Night Drive Synthpop" },
+      { id: "mood-romance", query: "Romantic Love Songs" },
+      { id: "mood-sad", query: "Sad Acoustic Ballads" },
+      { id: "reg-tamil", query: "Tamil Kollywood Hits" },
+      { id: "reg-hindi", query: "Bollywood Hindi Hits" },
+      { id: "reg-punjabi", query: "Punjabi Pop Hits" },
+      { id: "reg-telugu", query: "Telugu Cinema Hits" },
+      { id: "reg-malayalam", query: "Malayalam Melody Hits" },
+      { id: "reg-kpop", query: "K-Pop Top Hits" },
+      { id: "reg-jpop", query: "J-Pop Anime Hits" },
+      { id: "reg-latin", query: "Latin Reggaeton Hits" },
+    ];
+    aeroFetch("/api/playlist-covers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items }),
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data?.success && data?.covers && Object.keys(data.covers).length > 0) {
+          setPlaylistCovers((prev) => {
+            const next = { ...prev, ...data.covers };
+            try { localStorage.setItem("aero-ytm-playlist-covers", JSON.stringify(next)); } catch {}
+            return next;
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
   const [enrichedCovers, setEnrichedCovers] = useState<Record<string, string>>({});
 
   const [showProfileMenu, setShowProfileMenu] = useState(false);
@@ -498,20 +559,20 @@ export default function HomeDashboard({
   const handleSelectCurated = async (id: string) => {
     let name = "Curated Selection";
     let description = "Expertly mixed and calibrated sounds.";
-    let coverUrl = "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300";
+    let coverUrl = getCuratedCover(id);
     let tracks: Track[] = [];
 
     switch (id) {
       case "friday-new-releases":
         name = "Friday New Releases";
         description = "The top 50 new music releases, updated fresh every Friday.";
-        coverUrl = newReleases[0]?.thumbnail || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300";
+        coverUrl = newReleases[0]?.thumbnail || "";
         tracks = newReleases;
         break;
       case "nmf-india":
         name = "New Music Friday India";
         description = "The absolute latest and hottest new music releases from across India — Bollywood, Punjabi, Tamil, and more.";
-        coverUrl = "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300";
+        coverUrl = getCuratedCover(id);
         try {
           const nmfRes = await aeroFetch("/api/new-releases-india");
           const nmfData = await nmfRes.json();
@@ -525,7 +586,7 @@ export default function HomeDashboard({
       case "nmf-global":
         name = "Release Radar";
         description = "The freshest global releases — top songs from US, UK, Australia and Canada right now.";
-        coverUrl = "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300";
+        coverUrl = getCuratedCover(id);
         try {
           const grRes = await aeroFetch("/api/new-releases-global");
           const grData = await grRes.json();
@@ -538,101 +599,101 @@ export default function HomeDashboard({
       case "nmf-love-tamil":
         name = "Latest Love Tamil தமிழ்";
         description = "The ultimate romance compilation featuring the newest love tracks from Kollywood.";
-        coverUrl = "https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Tamil Love", 30);
         break;
       case "nmf-tamil":
         name = "Latest Tamil தமிழ்";
         description = "Fresh sounds and new releases from Kollywood, straight off the mixing board.";
-        coverUrl = "https://images.unsplash.com/photo-1608976328267-e673d3ec06ce?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Tamil Hits", 35);
         break;
       case "nmf-malayalam":
         name = "Latest Malayalam";
         description = "Freshly compiled Malayalam cinema hits, indie discoveries, and melodic tunes.";
-        coverUrl = "https://images.unsplash.com/photo-1528459801416-a9e53bbf4e17?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Malayalam Hits", 30);
         break;
       case "daylist":
         name = daylistMeta.title;
         description = daylistMeta.description;
-        coverUrl = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchPersonalizedTracks({ playlistType: "daylist", limit: 35 });
         break;
       case "mix-hype":
         name = "Hype Motivation Mix";
         description = `High energy, pulse-pounding tracks featuring ${listeningProfile.topArtists[0] || "top artists"} and workout rhythms.`;
-        coverUrl = "https://images.unsplash.com/photo-1517838277536-f5f99be501cd?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchPersonalizedTracks({ playlistType: "vibe-mix", vibe: "hype", limit: 30 });
         break;
       case "mix-quiet":
         name = "Quiet Mix";
         description = `Relaxing acoustic tunes, down-tempos, and soft lofi beats matching your listening taste.`;
-        coverUrl = "https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchPersonalizedTracks({ playlistType: "vibe-mix", vibe: "quiet", limit: 30 });
         break;
       case "mix-workout":
         name = "Fun Workout Mix";
         description = `Uplifting dance, tempo hits, and energetic beats inspired by your favorite artists.`;
-        coverUrl = "https://images.unsplash.com/photo-1507838153414-b4b713384a76?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchPersonalizedTracks({ playlistType: "vibe-mix", vibe: "workout", limit: 30 });
         break;
       case "mix-soft":
         name = "Soft Mix";
         description = `A gentle soundtrack of warm acoustics and quiet vocals aligned with your mood.`;
-        coverUrl = "https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchPersonalizedTracks({ playlistType: "vibe-mix", vibe: "soft", limit: 30 });
         break;
       case "global-top-50":
         name = "Global Top 50";
         description = "Your weekly guide to the most played songs in the world.";
-        coverUrl = "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchChartTracks("us", 50);
         break;
       case "global-viral-50":
       case "chart-viral":
         name = "Viral 50 - Global";
         description = "The most shared and talked-about tracks on the planet.";
-        coverUrl = "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&h=300&fit=crop";
+        coverUrl = getCuratedCover(id);
         const tempTracks = await fetchChartTracks("us", 40);
         tracks = [...tempTracks].reverse();
         break;
       case "aero-top-20":
         name = "Aero Premium Top 20";
         description = "Listen to the tracks delivering the absolute highest bit depths and soundstage.";
-        coverUrl = "https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=300&h=300&fit=crop";
+        coverUrl = getCuratedCover(id);
         tracks = catalog.slice(0, 20);
         break;
       case "country-usa":
       case "chart-billboard":
         name = "Top Songs - United States";
         description = "Billboard chart leaders, stadium anthems, and the current sounds of America.";
-        coverUrl = "https://images.unsplash.com/photo-1501386761578-eac5c94b800a?w=300&h=300&fit=crop";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchChartTracks("us", 30);
         break;
       case "country-uk":
         name = "Top Songs - United Kingdom";
         description = "Indie hits, rock legends, and electronic beats leading the charts in the UK.";
-        coverUrl = "https://images.unsplash.com/photo-1513829096999-4978602297f7?w=300&h=300&fit=crop";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchChartTracks("gb", 30);
         break;
       case "country-india":
       case "chart-india":
         name = "Top Songs - India";
         description = "Desi chart leaders, Bollywood tunes, and regional hits.";
-        coverUrl = "https://images.unsplash.com/photo-1524492412937-b28074a5d7da?w=300&h=300&fit=crop";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchChartTracks("in", 30);
         break;
       case "country-japan":
         name = "Top Songs - Japan";
         description = "Vibrant synth chords, vintage drum loops, and Tokyo night driving soundscapes.";
-        coverUrl = "https://images.unsplash.com/photo-1540959733332-eab4deceeaf7?w=300&h=300&fit=crop";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchChartTracks("jp", 30);
         break;
       case "country-france":
         name = "Top Songs - France";
         description = "Chic Paris house, energetic synthesizers, and French Riviera beats.";
-        coverUrl = "https://images.unsplash.com/photo-1502602898657-3e91760cbb34?w=300&h=300&fit=crop";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchChartTracks("fr", 30);
         break;
 
@@ -640,43 +701,43 @@ export default function HomeDashboard({
       case "artist-taylor-swift":
         name = "Taylor Swift Essentials";
         description = "The absolute best of Taylor Swift, spanning her entire discography from country to synthpop.";
-        coverUrl = "https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Taylor Swift", 30);
         break;
       case "artist-billie-eilish":
         name = "Billie Eilish Essentials";
         description = "Immersive and atmospheric masterpieces from the iconic Billie Eilish.";
-        coverUrl = "https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Billie Eilish", 30);
         break;
       case "artist-sabrina-carpenter":
         name = "Sabrina Carpenter Essentials";
         description = "Sparkling pop hooks and vocal performances by Sabrina Carpenter.";
-        coverUrl = "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Sabrina Carpenter", 30);
         break;
       case "artist-bts":
         name = "BTS Gold Collection";
         description = "The global K-Pop phenomenon's most popular tracks and record-breaking hits.";
-        coverUrl = "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("BTS", 30);
         break;
       case "artist-arijit-singh":
         name = "Best of Arijit Singh";
         description = "Beautiful Indian love ballads and soulful vocal performances from Arijit Singh.";
-        coverUrl = "https://images.unsplash.com/photo-1524492412937-b28074a5d7da?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Arijit Singh", 30);
         break;
       case "artist-queen":
         name = "Queen Rock Anthems";
         description = "Classic rock masterpieces and stadium anthems from Freddie Mercury and Queen.";
-        coverUrl = "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Queen", 30);
         break;
       case "artist-yoasobi":
         name = "YOASOBI Essentials";
         description = "Vibrant J-Pop songs and fast-tempo anime themes from the dynamic duo YOASOBI.";
-        coverUrl = "https://images.unsplash.com/photo-1540959733332-eab4deceeaf7?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("YOASOBI", 30);
         break;
 
@@ -684,31 +745,31 @@ export default function HomeDashboard({
       case "genre-pop":
         name = "Pop Hits";
         description = "Top pop anthems and high-energy radio chart leaders.";
-        coverUrl = "https://images.unsplash.com/photo-1507838153414-b4b713384a76?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Pop Hits", 30);
         break;
       case "genre-rock":
         name = "Rock Legends";
         description = "Driving guitars, heavy drums, and legendary rock-and-roll anthems.";
-        coverUrl = "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Rock Classics", 30);
         break;
       case "genre-hiphop":
         name = "Hip-Hop & Rap";
         description = "Hard beats, rich bass, and top flows from the rap charts.";
-        coverUrl = "https://images.unsplash.com/photo-1501386761578-eac5c94b800a?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Hip Hop", 30);
         break;
       case "genre-edm":
         name = "Electronic Dance (EDM)";
         description = "Pulsating synths, festival drops, and progressive house rhythms.";
-        coverUrl = "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("EDM", 30);
         break;
       case "genre-lofi":
         name = "Midnight Lo-Fi";
         description = "Relax, study, or wind down with dusty beats, smooth jazz chords, and cozy vinyl crackles.";
-        coverUrl = "https://images.unsplash.com/photo-1494232410401-ad00d5433cfa?w=300&h=300&fit=crop";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Lofi Beats", 30);
         break;
 
@@ -716,52 +777,52 @@ export default function HomeDashboard({
       case "lang-english":
         name = "Global English Hits";
         description = "The hottest English pop, rock, and urban hits leading the Billboard charts.";
-        coverUrl = "https://images.unsplash.com/photo-1487180142328-054b783fc471?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Billboard Hits", 30);
         break;
       case "lang-spanish":
         name = "Spanish & Latin Vibes";
         description = "Reggaeton, salsa, and latin pop rhythms that are taking over the world.";
-        coverUrl = "https://images.unsplash.com/photo-1511379938547-c1f69419868d?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Latin Hits", 30);
         break;
       case "lang-kpop":
         name = "K-Pop Spotlight";
         description = "The most popular tracks and high-energy choreographic hits from Seoul.";
-        coverUrl = "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("K-Pop", 30);
         break;
       case "lang-jpop":
         name = "J-Pop & Anime Classics";
         description = "Energetic anime openings, vocaloid themes, and city pop driving tracks.";
-        coverUrl = "https://images.unsplash.com/photo-1540959733332-eab4deceeaf7?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("J-Pop", 30);
         break;
       case "lang-hindi":
       case "latest-hindi":
         name = "Hindi & Bollywood Anthems";
         description = "Top romantic ballads, cinematic tracks, and Indian pop classics.";
-        coverUrl = "https://images.unsplash.com/photo-1524492412937-b28074a5d7da?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Bollywood Hits", 30);
         break;
       case "lang-tamil":
       case "latest-tamil":
         name = "Tamil Top Hits";
         description = "Latest Kollywood hits, romantic numbers, and high-energy Tamil beats.";
-        coverUrl = "https://images.unsplash.com/photo-1608976328267-e673d3ec06ce?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Tamil Hits", 30);
         break;
       case "lang-telugu":
         name = "Telugu Top Hits";
         description = "Billboard hits, commercial blockbusters, and melodious Telugu tracks.";
-        coverUrl = "https://images.unsplash.com/photo-1528459801416-a9e53bbf4e17?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Telugu Hits", 30);
         break;
       case "lang-malayalam":
       case "latest-malayalam":
         name = "Malayalam Top Hits";
         description = "Symphonic melodies, indie tracks, and popular cinema scores from Kerala.";
-        coverUrl = "https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=300";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Malayalam Hits", 30);
         break;
 
@@ -770,44 +831,44 @@ export default function HomeDashboard({
       case "discover-weekly":
         name = "Discover Weekly";
         description = `Fresh discoveries and hidden gems tailored to your affinity for ${listeningProfile.topArtists.slice(0, 2).join(", ") || "music"} and ${listeningProfile.topGenres[0] || "your favorites"}.`;
-        coverUrl = "https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&h=300&fit=crop";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchPersonalizedTracks({ playlistType: "discover-weekly", limit: 30 });
         break;
       case "made-daily-mix-1":
         name = dailyMixMeta.mix1.title;
         description = dailyMixMeta.mix1.description;
-        coverUrl = "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300&h=300&fit=crop";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchPersonalizedTracks({ playlistType: "daily-mix-1", limit: 25 });
         break;
       case "made-daily-mix-2":
         name = dailyMixMeta.mix2.title;
         description = dailyMixMeta.mix2.description;
-        coverUrl = "https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&h=300&fit=crop";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchPersonalizedTracks({ playlistType: "daily-mix-2", limit: 25 });
         break;
       case "made-release-radar":
         name = "Release Radar";
         description = "Catch brand new fresh tracks from artists you love, compiled this morning.";
-        coverUrl = "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&h=300&fit=crop";
+        coverUrl = getCuratedCover(id);
         tracks = newReleases.length > 0 ? newReleases.slice(0, 20) : await fetchCuratedTracks("Latest Songs New Releases", 20);
         break;
       case "genre-synthpop":
         name = "Synthpop Dreams";
         description = "Synthesizers, driving beats, and atmospheric neon soundscapes curated for your auditory journey.";
-        coverUrl = "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Synthpop Electronic", 30);
         break;
 
       case "genre-workout":
         name = "Power Run Beats";
         description = "High-bpm electronic anthems and heavy basslines to power up your workout routines.";
-        coverUrl = "https://images.unsplash.com/photo-1476480862126-209bfaa8edc8?w=300&h=300&fit=crop";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Workout EDM", 30);
         break;
       case "genre-acoustic":
         name = "Acoustic Sunsets";
         description = "Warm acoustic guitars, gentle vocals, and peaceful folk tunes to brighten your day.";
-        coverUrl = "https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=300&h=300&fit=crop";
+        coverUrl = getCuratedCover(id);
         tracks = await fetchCuratedTracks("Soft Acoustic", 30);
         break;
     }
@@ -942,7 +1003,7 @@ export default function HomeDashboard({
                 id: "liked-songs",
                 name: "Liked Songs",
                 type: "special-liked",
-                image: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop",
+                image: "",
                 badgeGradient: "from-indigo-600 to-purple-600",
                 icon: Heart,
                 tracksCount: likedTracks.length,
@@ -955,7 +1016,7 @@ export default function HomeDashboard({
                       name: "Liked Songs",
                       description: "Your absolute favorite premium tracks, synced.",
                       tracks: [],
-                      coverUrl: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop"
+                      coverUrl: ""
                     };
                     onSelectPlaylist(likedPl);
                   }
@@ -966,7 +1027,7 @@ export default function HomeDashboard({
                     name: "Liked Songs",
                     description: "Your absolute favorite premium tracks, synced.",
                     tracks: [],
-                    coverUrl: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop"
+                    coverUrl: ""
                   };
                   onSelectPlaylist(likedPl);
                 }
@@ -974,7 +1035,7 @@ export default function HomeDashboard({
               {
                 id: "chart-india",
                 name: "Top 50 India",
-                image: "https://images.unsplash.com/photo-1524492412937-b28074a5d7da?w=300&h=300&fit=crop",
+                image: "",
                 badgeGradient: "from-emerald-600 to-teal-800",
                 onPlay: () => handleSelectCurated("chart-india"),
                 onClick: () => handleSelectCurated("chart-india")
@@ -982,7 +1043,7 @@ export default function HomeDashboard({
               {
                 id: "chart-billboard",
                 name: "Billboard Hot 100",
-                image: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop",
+                image: "",
                 badgeGradient: "from-blue-600 to-indigo-800",
                 onPlay: () => handleSelectCurated("chart-billboard"),
                 onClick: () => handleSelectCurated("chart-billboard")
@@ -990,7 +1051,7 @@ export default function HomeDashboard({
               {
                 id: "daylist",
                 name: "daylist",
-                image: "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=300&h=300&fit=crop",
+                image: "",
                 badgeGradient: "from-amber-600 to-orange-700",
                 onPlay: () => handleSelectCurated("daylist"),
                 onClick: () => handleSelectCurated("daylist")
@@ -998,7 +1059,7 @@ export default function HomeDashboard({
               {
                 id: "discover-weekly",
                 name: "Discover Weekly",
-                image: "https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&h=300&fit=crop",
+                image: "",
                 badgeGradient: "from-purple-700 to-pink-700",
                 onPlay: () => handleSelectCurated("discover-weekly"),
                 onClick: () => handleSelectCurated("discover-weekly")
@@ -1006,7 +1067,7 @@ export default function HomeDashboard({
               {
                 id: "nmf-india",
                 name: "New Music Friday",
-                image: "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300&h=300&fit=crop",
+                image: "",
                 badgeGradient: "from-rose-600 to-red-800",
                 onPlay: () => handleSelectCurated("nmf-india"),
                 onClick: () => handleSelectCurated("nmf-india")
@@ -1064,7 +1125,7 @@ export default function HomeDashboard({
             title: "Synthpop Dreams",
             description: "Synthesizers, driving beats, and atmospheric neon soundscapes curated for your auditory journey.",
             gradient: "from-violet-850 to-teal-950",
-            image: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=400"
+            image: ""
           },
           {
             id: "genre-lofi",
@@ -1072,7 +1133,7 @@ export default function HomeDashboard({
             title: "Midnight Lo-Fi",
             description: "Relax, study, or wind down with dusty beats, smooth jazz chords, and cozy vinyl crackles.",
             gradient: "from-amber-950 via-orange-950 to-stone-900",
-            image: "https://images.unsplash.com/photo-1494232410401-ad00d5433cfa?w=400"
+            image: ""
           },
           {
             id: "genre-workout",
@@ -1080,7 +1141,7 @@ export default function HomeDashboard({
             title: "Power Run Beats",
             description: "High-bpm electronic anthems and heavy basslines to power up your workout routines.",
             gradient: "from-rose-950 to-indigo-950",
-            image: "https://images.unsplash.com/photo-1476480862126-209bfaa8edc8?w=400"
+            image: ""
           },
           {
             id: "genre-acoustic",
@@ -1088,7 +1149,7 @@ export default function HomeDashboard({
             title: "Acoustic Sunsets",
             description: "Warm acoustic guitars, gentle vocals, and peaceful folk tunes to brighten your day.",
             gradient: "from-emerald-950 to-stone-950",
-            image: "https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=400"
+            image: ""
           }
         ];
         
@@ -1148,7 +1209,7 @@ export default function HomeDashboard({
         <div className="flex flex-col md:flex-row items-center md:items-end text-center md:text-left gap-4 md:gap-6 mb-6 md:mb-8 bg-zinc-900/60 md:bg-zinc-800/10 p-4 md:p-6 rounded-2xl border border-white/[0.06] md:border-zinc-800/30">
           <div className="w-36 h-36 md:w-44 md:h-44 rounded-2xl md:rounded-xl overflow-hidden shadow-2xl border border-white/10 md:border-zinc-700/20 bg-zinc-800 shrink-0">
             <img
-              src={getPlaceholderUrl(selectedPlaylist.coverUrl || "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop")}
+              src={getPlaceholderUrl(selectedPlaylist.coverUrl || "")}
               alt={activePlaylistName}
               className="w-full h-full object-cover"
               referrerPolicy="no-referrer"
@@ -1255,7 +1316,7 @@ export default function HomeDashboard({
                 {/* NMF India */}
                 <div onClick={() => { handleSelectCurated("nmf-india"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
-                    <img src="https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300&q=80" alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
+                    <img src={getCuratedCover("nmf-india")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
                   <h5 className="font-extrabold text-sm truncate">New Music Friday India</h5>
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">Fresh releases from Indian artists.</p>
@@ -1263,7 +1324,7 @@ export default function HomeDashboard({
                 {/* NMF Global */}
                 <div onClick={() => { handleSelectCurated("nmf-global"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
-                    <img src="https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&q=80" alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
+                    <img src={getCuratedCover("nmf-global")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
                   <h5 className="font-extrabold text-sm truncate">New Music Friday Global</h5>
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">The biggest tracks in the world right now.</p>
@@ -1271,7 +1332,7 @@ export default function HomeDashboard({
                 {/* Release Radar */}
                 <div onClick={() => { handleSelectCurated("made-release-radar"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
-                    <img src="https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=350&fit=crop" alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
+                    <img src={getCuratedCover("made-release-radar")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
                   <h5 className="font-extrabold text-sm truncate">Release Radar</h5>
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">Fresh music from artists you follow.</p>
@@ -1329,7 +1390,7 @@ export default function HomeDashboard({
                 {/* Daily Mix 1 */}
                 <div onClick={() => { handleSelectCurated("made-daily-mix-1"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
-                    <img src="https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=300&h=300&fit=crop" alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
+                    <img src={getCuratedCover("made-daily-mix-1")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
                   <h5 className="font-extrabold text-sm truncate">{dailyMixMeta.mix1.title}</h5>
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">{dailyMixMeta.mix1.description}</p>
@@ -1337,7 +1398,7 @@ export default function HomeDashboard({
                 {/* Daily Mix 2 */}
                 <div onClick={() => { handleSelectCurated("made-daily-mix-2"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
-                    <img src="https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&h=300&fit=crop" alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
+                    <img src={getCuratedCover("made-daily-mix-2")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
                   <h5 className="font-extrabold text-sm truncate">{dailyMixMeta.mix2.title}</h5>
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">{dailyMixMeta.mix2.description}</p>
@@ -1345,7 +1406,7 @@ export default function HomeDashboard({
                 {/* Synthpop Dreams */}
                 <div onClick={() => { handleSelectCurated("genre-synthpop"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
-                    <img src="https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop" alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
+                    <img src={getCuratedCover("genre-synthpop")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
                   <h5 className="font-extrabold text-sm truncate">Synthpop Dreams</h5>
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">Retro synths, neon pads, driving basslines.</p>
@@ -1353,7 +1414,7 @@ export default function HomeDashboard({
                 {/* Midnight Lo-Fi */}
                 <div onClick={() => { handleSelectCurated("genre-lofi"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
-                    <img src="https://images.unsplash.com/photo-1494232410401-ad00d5433cfa?w=300&h=300&fit=crop" alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
+                    <img src={getCuratedCover("genre-lofi")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
                   <h5 className="font-extrabold text-sm truncate">Midnight Lo-Fi</h5>
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">Dusty beats and smooth jazz chords.</p>
@@ -1361,7 +1422,7 @@ export default function HomeDashboard({
                 {/* Power Run */}
                 <div onClick={() => { handleSelectCurated("genre-workout"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
-                    <img src="https://images.unsplash.com/photo-1476480862126-209bfaa8edc8?w=300&h=300&fit=crop" alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
+                    <img src={getCuratedCover("genre-workout")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
                   <h5 className="font-extrabold text-sm truncate">Power Run Beats</h5>
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">High-bpm workout electronic tracks.</p>
@@ -1369,7 +1430,7 @@ export default function HomeDashboard({
                 {/* Acoustic sunsets */}
                 <div onClick={() => { handleSelectCurated("genre-acoustic"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
-                    <img src="https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=300&h=300&fit=crop" alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
+                    <img src={getCuratedCover("genre-acoustic")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
                   <h5 className="font-extrabold text-sm truncate">Acoustic Sunsets</h5>
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">Gentle acoustic guitars and peaceful folk tunes.</p>
@@ -1431,7 +1492,7 @@ export default function HomeDashboard({
               >
                 <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                   <img 
-                    src="https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300&q=80" 
+                    src={getCuratedCover("nmf-india")} 
                     alt="New Music Friday India" 
                     className="w-full h-full object-cover group-hover:scale-105 transition duration-500" 
                     referrerPolicy="no-referrer"
@@ -1451,7 +1512,7 @@ export default function HomeDashboard({
               >
                 <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                   <img 
-                    src="https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&q=80" 
+                    src={getCuratedCover("nmf-release-radar")} 
                     alt="Release Radar" 
                     className="w-full h-full object-cover group-hover:scale-105 transition duration-500" 
                     referrerPolicy="no-referrer"
@@ -1471,7 +1532,7 @@ export default function HomeDashboard({
               >
                 <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                   <img 
-                    src="https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=300&q=80" 
+                    src={getCuratedCover("nmf-love-tamil")} 
                     alt="Latest Love Tamil" 
                     className="w-full h-full object-cover group-hover:scale-105 transition duration-500" 
                     referrerPolicy="no-referrer"
@@ -1491,7 +1552,7 @@ export default function HomeDashboard({
               >
                 <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                   <img 
-                    src="https://images.unsplash.com/photo-1608976328267-e673d3ec06ce?w=300&q=80" 
+                    src={getCuratedCover("nmf-tamil")} 
                     alt="Latest Tamil" 
                     className="w-full h-full object-cover group-hover:scale-105 transition duration-500" 
                     referrerPolicy="no-referrer"
@@ -1511,7 +1572,7 @@ export default function HomeDashboard({
               >
                 <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                   <img 
-                    src="https://images.unsplash.com/photo-1528459801416-a9e53bbf4e17?w=300&q=80" 
+                    src={getCuratedCover("nmf-malayalam")} 
                     alt="Latest Malayalam" 
                     className="w-full h-full object-cover group-hover:scale-105 transition duration-500" 
                     referrerPolicy="no-referrer"
@@ -1567,7 +1628,7 @@ export default function HomeDashboard({
               >
                 <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                   <img 
-                    src="https://images.unsplash.com/photo-1517838277536-f5f99be501cd?w=300&q=80" 
+                    src={getCuratedCover("mix-hype")} 
                     alt="Hype Motivation Mix" 
                     className="w-full h-full object-cover group-hover:scale-105 transition duration-500" 
                     referrerPolicy="no-referrer"
@@ -1589,7 +1650,7 @@ export default function HomeDashboard({
               >
                 <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                   <img 
-                    src="https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&q=80" 
+                    src={getCuratedCover("mix-quiet")} 
                     alt="Quiet Mix" 
                     className="w-full h-full object-cover group-hover:scale-105 transition duration-500" 
                     referrerPolicy="no-referrer"
@@ -1611,7 +1672,7 @@ export default function HomeDashboard({
               >
                 <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                   <img 
-                    src="https://images.unsplash.com/photo-1507838153414-b4b713384a76?w=300&q=80" 
+                    src={getCuratedCover("mix-workout")} 
                     alt="Fun Workout Mix" 
                     className="w-full h-full object-cover group-hover:scale-105 transition duration-500" 
                     referrerPolicy="no-referrer"
@@ -1633,7 +1694,7 @@ export default function HomeDashboard({
               >
                 <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                   <img 
-                    src="https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=300&q=80" 
+                    src={getCuratedCover("mix-soft")} 
                     alt="Soft Mix" 
                     className="w-full h-full object-cover group-hover:scale-105 transition duration-500" 
                     referrerPolicy="no-referrer"
@@ -1723,7 +1784,7 @@ export default function HomeDashboard({
                   >
                     <div className="aspect-square rounded-xl overflow-hidden bg-zinc-800 mb-3 relative">
                       <img
-                        src="https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop"
+                        src={getCuratedCover("global-top-50")}
                         alt="Global Top 50"
                         className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                         referrerPolicy="no-referrer"
@@ -1750,7 +1811,7 @@ export default function HomeDashboard({
                   >
                     <div className="aspect-square rounded-xl overflow-hidden bg-zinc-800 mb-3 relative">
                       <img
-                        src="https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&h=300&fit=crop"
+                        src={getCuratedCover("global-viral-50")}
                         alt="Viral 50"
                         className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                         referrerPolicy="no-referrer"
@@ -1777,7 +1838,7 @@ export default function HomeDashboard({
                   >
                     <div className="aspect-square rounded-xl overflow-hidden bg-zinc-800 mb-3 relative">
                       <img
-                        src="https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=300&h=300&fit=crop"
+                        src={getCuratedCover("aero-top-20")}
                         alt="Aero Top"
                         className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                         referrerPolicy="no-referrer"
@@ -1808,7 +1869,7 @@ export default function HomeDashboard({
                       className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group text-center"
                     >
                       <div className="w-14 h-14 mx-auto bg-zinc-800 rounded-full overflow-hidden mb-3 relative group-hover:scale-105 transition duration-300 shadow-lg">
-                        <img src="https://images.unsplash.com/photo-1501386761578-eac5c94b800a?w=150&h=150&fit=crop" alt="USA" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                        <img src={getCuratedCover("country-usa")} alt="USA" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                       </div>
                       <h5 className="font-bold text-xs truncate text-zinc-100 group-hover:text-violet-400 transition">United States</h5>
                       <span className="text-[9px] font-mono text-violet-400 font-bold bg-violet-500/10 px-2 py-0.5 rounded-full inline-block mt-1">USA #1</span>
@@ -1820,7 +1881,7 @@ export default function HomeDashboard({
                       className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group text-center"
                     >
                       <div className="w-14 h-14 mx-auto bg-zinc-800 rounded-full overflow-hidden mb-3 relative group-hover:scale-105 transition duration-300 shadow-lg">
-                        <img src="https://images.unsplash.com/photo-1513829096999-4978602297f7?w=150&h=150&fit=crop" alt="UK" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                        <img src={getCuratedCover("country-uk")} alt="UK" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                       </div>
                       <h5 className="font-bold text-xs truncate text-zinc-100 group-hover:text-violet-400 transition">United Kingdom</h5>
                       <span className="text-[9px] font-mono text-amber-400 font-bold bg-amber-500/10 px-2 py-0.5 rounded-full inline-block mt-1">UK Top 30</span>
@@ -1832,7 +1893,7 @@ export default function HomeDashboard({
                       className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group text-center"
                     >
                       <div className="w-14 h-14 mx-auto bg-zinc-800 rounded-full overflow-hidden mb-3 relative group-hover:scale-105 transition duration-300 shadow-lg">
-                        <img src="https://images.unsplash.com/photo-1524492412937-b28074a5d7da?w=150&h=150&fit=crop" alt="India" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                        <img src={getCuratedCover("country-india")} alt="India" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                       </div>
                       <h5 className="font-bold text-xs truncate text-zinc-100 group-hover:text-violet-400 transition">India</h5>
                       <span className="text-[9px] font-mono text-cyan-400 font-bold bg-cyan-500/10 px-2 py-0.5 rounded-full inline-block mt-1">Monsoon Pop</span>
@@ -1844,7 +1905,7 @@ export default function HomeDashboard({
                       className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group text-center"
                     >
                       <div className="w-14 h-14 mx-auto bg-zinc-800 rounded-full overflow-hidden mb-3 relative group-hover:scale-105 transition duration-300 shadow-lg">
-                        <img src="https://images.unsplash.com/photo-1540959733332-eab4deceeaf7?w=150&h=150&fit=crop" alt="Japan" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                        <img src={getCuratedCover("country-japan")} alt="Japan" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                       </div>
                       <h5 className="font-bold text-xs truncate text-zinc-100 group-hover:text-violet-400 transition">Japan</h5>
                       <span className="text-[9px] font-mono text-pink-400 font-bold bg-pink-500/10 px-2 py-0.5 rounded-full inline-block mt-1">J-Pop Hits</span>
@@ -1856,7 +1917,7 @@ export default function HomeDashboard({
                       className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group text-center"
                     >
                       <div className="w-14 h-14 mx-auto bg-zinc-800 rounded-full overflow-hidden mb-3 relative group-hover:scale-105 transition duration-300 shadow-lg">
-                        <img src="https://images.unsplash.com/photo-1502602898657-3e91760cbb34?w=150&h=150&fit=crop" alt="France" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                        <img src={getCuratedCover("country-france")} alt="France" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                       </div>
                       <h5 className="font-bold text-xs truncate text-zinc-100 group-hover:text-violet-400 transition">France</h5>
                       <span className="text-[9px] font-mono text-purple-400 font-bold bg-purple-500/10 px-2 py-0.5 rounded-full inline-block mt-1">French House</span>
@@ -1875,7 +1936,7 @@ export default function HomeDashboard({
                   className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group text-center"
                 >
                   <div className="aspect-square rounded-full overflow-hidden bg-zinc-800 mb-3 relative group-hover:scale-105 transition duration-300">
-                    <img src="https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=200" alt="Taylor Swift" className="w-full h-full object-cover" />
+                    <img src={getCuratedCover("artist-taylor-swift")} alt="Taylor Swift" className="w-full h-full object-cover" />
                   </div>
                   <h5 className="font-bold text-xs text-zinc-100 group-hover:text-violet-400 transition">Taylor Swift</h5>
                   <p className="text-[10px] text-zinc-500 mt-1">Essentials</p>
@@ -1887,7 +1948,7 @@ export default function HomeDashboard({
                   className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group text-center"
                 >
                   <div className="aspect-square rounded-full overflow-hidden bg-zinc-800 mb-3 relative group-hover:scale-105 transition duration-300">
-                    <img src="https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=200" alt="Billie Eilish" className="w-full h-full object-cover" />
+                    <img src={getCuratedCover("artist-billie-eilish")} alt="Billie Eilish" className="w-full h-full object-cover" />
                   </div>
                   <h5 className="font-bold text-xs text-zinc-100 group-hover:text-violet-400 transition">Billie Eilish</h5>
                   <p className="text-[10px] text-zinc-500 mt-1">Alt-Pop Gold</p>
@@ -1899,7 +1960,7 @@ export default function HomeDashboard({
                   className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group text-center"
                 >
                   <div className="aspect-square rounded-full overflow-hidden bg-zinc-800 mb-3 relative group-hover:scale-105 transition duration-300">
-                    <img src="https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=200" alt="Sabrina Carpenter" className="w-full h-full object-cover" />
+                    <img src={getCuratedCover("artist-sabrina-carpenter")} alt="Sabrina Carpenter" className="w-full h-full object-cover" />
                   </div>
                   <h5 className="font-bold text-xs text-zinc-100 group-hover:text-violet-400 transition">Sabrina Carpenter</h5>
                   <p className="text-[10px] text-zinc-500 mt-1">Pop Hits</p>
@@ -1911,7 +1972,7 @@ export default function HomeDashboard({
                   className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group text-center"
                 >
                   <div className="aspect-square rounded-full overflow-hidden bg-zinc-800 mb-3 relative group-hover:scale-105 transition duration-300">
-                    <img src="https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=200" alt="BTS" className="w-full h-full object-cover" />
+                    <img src={getCuratedCover("artist-bts")} alt="BTS" className="w-full h-full object-cover" />
                   </div>
                   <h5 className="font-bold text-xs text-zinc-100 group-hover:text-violet-400 transition">BTS</h5>
                   <p className="text-[10px] text-zinc-500 mt-1">K-Pop Legends</p>
@@ -1923,7 +1984,7 @@ export default function HomeDashboard({
                   className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group text-center"
                 >
                   <div className="aspect-square rounded-full overflow-hidden bg-zinc-800 mb-3 relative group-hover:scale-105 transition duration-300">
-                    <img src="https://images.unsplash.com/photo-1524492412937-b28074a5d7da?w=200" alt="Arijit Singh" className="w-full h-full object-cover" />
+                    <img src={getCuratedCover("artist-arijit-singh")} alt="Arijit Singh" className="w-full h-full object-cover" />
                   </div>
                   <h5 className="font-bold text-xs text-zinc-100 group-hover:text-violet-400 transition">Arijit Singh</h5>
                   <p className="text-[10px] text-zinc-500 mt-1">Bollywood Soul</p>
@@ -1935,7 +1996,7 @@ export default function HomeDashboard({
                   className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group text-center"
                 >
                   <div className="aspect-square rounded-full overflow-hidden bg-zinc-800 mb-3 relative group-hover:scale-105 transition duration-300">
-                    <img src="https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=200" alt="Queen" className="w-full h-full object-cover" />
+                    <img src={getCuratedCover("artist-queen")} alt="Queen" className="w-full h-full object-cover" />
                   </div>
                   <h5 className="font-bold text-xs text-zinc-100 group-hover:text-violet-400 transition">Queen</h5>
                   <p className="text-[10px] text-zinc-500 mt-1">Classic Rock</p>
@@ -1947,7 +2008,7 @@ export default function HomeDashboard({
                   className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group text-center"
                 >
                   <div className="aspect-square rounded-full overflow-hidden bg-zinc-800 mb-3 relative group-hover:scale-105 transition duration-300">
-                    <img src="https://images.unsplash.com/photo-1540959733332-eab4deceeaf7?w=200" alt="YOASOBI" className="w-full h-full object-cover" />
+                    <img src={getCuratedCover("artist-yoasobi")} alt="YOASOBI" className="w-full h-full object-cover" />
                   </div>
                   <h5 className="font-bold text-xs text-zinc-100 group-hover:text-violet-400 transition">YOASOBI</h5>
                   <p className="text-[10px] text-zinc-500 mt-1">J-Pop Anthems</p>
@@ -2029,7 +2090,7 @@ export default function HomeDashboard({
                   className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group relative overflow-hidden"
                 >
                   <div className="aspect-[4/3] rounded-xl overflow-hidden bg-zinc-800 mb-3 relative">
-                    <img src="https://images.unsplash.com/photo-1487180142328-054b783fc471?w=300" alt="English" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                    <img src={getCuratedCover("lang-english")} alt="English" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
                   </div>
                   <h5 className="font-bold text-sm text-zinc-100 group-hover:text-violet-400 transition">English Hits</h5>
                   <p className="text-[11px] text-zinc-500 mt-1">Billboard Hot 100 leaders</p>
@@ -2041,7 +2102,7 @@ export default function HomeDashboard({
                   className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group relative overflow-hidden"
                 >
                   <div className="aspect-[4/3] rounded-xl overflow-hidden bg-zinc-800 mb-3 relative">
-                    <img src="https://images.unsplash.com/photo-1511379938547-c1f69419868d?w=300" alt="Spanish" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                    <img src={getCuratedCover("lang-spanish")} alt="Spanish" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
                   </div>
                   <h5 className="font-bold text-sm text-zinc-100 group-hover:text-violet-400 transition">Spanish / Latin</h5>
                   <p className="text-[11px] text-zinc-500 mt-1">Reggaeton & Latin rhythms</p>
@@ -2053,7 +2114,7 @@ export default function HomeDashboard({
                   className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group relative overflow-hidden"
                 >
                   <div className="aspect-[4/3] rounded-xl overflow-hidden bg-zinc-800 mb-3 relative">
-                    <img src="https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300" alt="K-Pop" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                    <img src={getCuratedCover("lang-kpop")} alt="K-Pop" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
                   </div>
                   <h5 className="font-bold text-sm text-zinc-100 group-hover:text-violet-400 transition">K-Pop Spotlight</h5>
                   <p className="text-[11px] text-zinc-500 mt-1">Hits straight from Seoul</p>
@@ -2065,7 +2126,7 @@ export default function HomeDashboard({
                   className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group relative overflow-hidden"
                 >
                   <div className="aspect-[4/3] rounded-xl overflow-hidden bg-zinc-800 mb-3 relative">
-                    <img src="https://images.unsplash.com/photo-1540959733332-eab4deceeaf7?w=300" alt="J-Pop" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                    <img src={getCuratedCover("lang-jpop")} alt="J-Pop" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
                   </div>
                   <h5 className="font-bold text-sm text-zinc-100 group-hover:text-violet-400 transition">J-Pop & Anime</h5>
                   <p className="text-[11px] text-zinc-500 mt-1">Japanese charts & Osts</p>
@@ -2077,7 +2138,7 @@ export default function HomeDashboard({
                   className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group relative overflow-hidden"
                 >
                   <div className="aspect-[4/3] rounded-xl overflow-hidden bg-zinc-800 mb-3 relative">
-                    <img src="https://images.unsplash.com/photo-1524492412937-b28074a5d7da?w=300" alt="Hindi" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                    <img src={getCuratedCover("lang-hindi")} alt="Hindi" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
                   </div>
                   <h5 className="font-bold text-sm text-zinc-100 group-hover:text-violet-400 transition">Hindi & Bollywood</h5>
                   <p className="text-[11px] text-zinc-500 mt-1">Romantic cinema anthems</p>
@@ -2089,7 +2150,7 @@ export default function HomeDashboard({
                   className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group relative overflow-hidden"
                 >
                   <div className="aspect-[4/3] rounded-xl overflow-hidden bg-zinc-800 mb-3 relative">
-                    <img src="https://images.unsplash.com/photo-1608976328267-e673d3ec06ce?w=300" alt="Tamil" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                    <img src={getCuratedCover("lang-tamil")} alt="Tamil" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
                   </div>
                   <h5 className="font-bold text-sm text-zinc-100 group-hover:text-violet-400 transition">Tamil Hits</h5>
                   <p className="text-[11px] text-zinc-500 mt-1">Kollywood top melodies</p>
@@ -2101,7 +2162,7 @@ export default function HomeDashboard({
                   className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group relative overflow-hidden"
                 >
                   <div className="aspect-[4/3] rounded-xl overflow-hidden bg-zinc-800 mb-3 relative">
-                    <img src="https://images.unsplash.com/photo-1528459801416-a9e53bbf4e17?w=300" alt="Telugu" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                    <img src={getCuratedCover("lang-telugu")} alt="Telugu" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
                   </div>
                   <h5 className="font-bold text-sm text-zinc-100 group-hover:text-violet-400 transition">Telugu Hits</h5>
                   <p className="text-[11px] text-zinc-500 mt-1">Tollywood chartbusters</p>
@@ -2113,7 +2174,7 @@ export default function HomeDashboard({
                   className="bg-zinc-900/40 hover:bg-zinc-800/40 rounded-2xl p-4 cursor-pointer transition-all duration-300 border border-zinc-800/30 hover:border-zinc-700/50 group relative overflow-hidden"
                 >
                   <div className="aspect-[4/3] rounded-xl overflow-hidden bg-zinc-800 mb-3 relative">
-                    <img src="https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=300" alt="Malayalam" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                    <img src={getCuratedCover("lang-malayalam")} alt="Malayalam" className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
                   </div>
                   <h5 className="font-bold text-sm text-zinc-100 group-hover:text-violet-400 transition">Malayalam Hits</h5>
                   <p className="text-[11px] text-zinc-500 mt-1">Kerala melodies & indie</p>
@@ -2131,7 +2192,7 @@ export default function HomeDashboard({
                 >
                   <div className="aspect-square rounded-xl overflow-hidden bg-zinc-800 mb-3 relative">
                     <img
-                      src="https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&h=300&fit=crop"
+                      src={getCuratedCover("made-discover-weekly")}
                       alt="Discover Weekly"
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                       referrerPolicy="no-referrer"
@@ -2160,7 +2221,7 @@ export default function HomeDashboard({
                 >
                   <div className="aspect-square rounded-xl overflow-hidden bg-zinc-800 mb-3 relative">
                     <img
-                      src="https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300&h=300&fit=crop"
+                      src={getCuratedCover("made-daily-mix-1")}
                       alt="Daily Mix 1"
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                       referrerPolicy="no-referrer"
@@ -2187,7 +2248,7 @@ export default function HomeDashboard({
                 >
                   <div className="aspect-square rounded-xl overflow-hidden bg-zinc-800 mb-3 relative">
                     <img
-                      src="https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=300&h=300&fit=crop"
+                      src={getCuratedCover("made-daily-mix-2")}
                       alt="Daily Mix 2"
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                       referrerPolicy="no-referrer"
@@ -2214,7 +2275,7 @@ export default function HomeDashboard({
                 >
                   <div className="aspect-square rounded-xl overflow-hidden bg-zinc-800 mb-3 relative">
                     <img
-                      src="https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&h=300&fit=crop"
+                      src={getCuratedCover("made-release-radar")}
                       alt="Release Radar"
                       className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                       referrerPolicy="no-referrer"
@@ -2521,7 +2582,7 @@ export default function HomeDashboard({
                     <div key={pl.id} className="flex items-center justify-between p-2.5 rounded-lg bg-zinc-800/20 hover:bg-zinc-800/40 transition">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="w-6 h-6 rounded overflow-hidden shrink-0 bg-zinc-800">
-                          <img src={getPlaceholderUrl(pl.coverUrl || "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=50")} alt={pl.name} className="w-full h-full object-cover" />
+                          <img src={getPlaceholderUrl(pl.coverUrl || "")} alt={pl.name} className="w-full h-full object-cover" />
                         </div>
                         <div className="min-w-0">
                           <p className="text-xs font-bold text-zinc-300 truncate">{pl.name}</p>

@@ -57,7 +57,7 @@ export interface YtMusicSearchResult {
   topResult?: YtMusicTrack;
 }
 
-const DEFAULT_THUMBNAIL = "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop";
+const DEFAULT_THUMBNAIL = "";
 
 // Verified YouTube Music Innertube Filter Chips (Params)
 export const YT_FILTER_SONGS = "EgWKAQIIAWoSEAUQDhAJEAMQBBAKEBUQEBAR";

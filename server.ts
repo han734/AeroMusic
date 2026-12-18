@@ -136,7 +136,7 @@ function loadLocalSongs() {
       title: b.title,
       artist: b.artist,
       album: b.album,
-      thumbnail: "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
+      thumbnail: `https://i.ytimg.com/vi/${b.id}/hqdefault.jpg`,
       duration: b.duration,
       genre: b.genre
     });
@@ -310,18 +310,7 @@ function generateDynamicTrack(title: string, artist: string, genreHint?: string)
   const index = Math.abs(hash) % youtubePool.length;
   const matchedId = youtubePool[index];
   
-  // Unsplash themed cover pool
-  const coverPool = [
-    "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-    "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300&h=300&fit=crop",
-    "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop",
-    "https://images.unsplash.com/photo-1507838153414-b4b713384a76?w=300&h=300&fit=crop",
-    "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&h=300&fit=crop",
-    "https://images.unsplash.com/photo-1498038432885-c6f3f1b912ee?w=300&h=300&fit=crop",
-    "https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=300&h=300&fit=crop",
-    "https://images.unsplash.com/photo-1501386761578-eac5c94b800a?w=300&h=300&fit=crop"
-  ];
-  const coverIndex = Math.abs(hash) % coverPool.length;
+  // Cover art uses matched YouTube thumbnail directly (no stock photos)
   
   const mins = 2 + (Math.abs(hash) % 3);
   const secs = String(Math.abs(hash) % 60).padStart(2, "0");
@@ -332,7 +321,7 @@ function generateDynamicTrack(title: string, artist: string, genreHint?: string)
     title: cleanTitle,
     artist: cleanArtist,
     album: genreHint ? `${genreHint} Masterclass` : `${cleanTitle} (Single)`,
-    thumbnail: coverPool[coverIndex],
+    thumbnail: `https://i.ytimg.com/vi/${matchedId}/hqdefault.jpg`,
     duration: duration,
     genre: genreHint || "Pop / Acoustic"
   };
@@ -410,6 +399,44 @@ app.get("/api/curated", async (req, res) => {
     s.genre?.toLowerCase().includes(q.toLowerCase())
   );
   res.json({ success: true, tracks: filtered.slice(0, limitVal) });
+});
+
+const playlistCoverCache = new Map<string, { url: string; cachedAt: number }>();
+
+app.post("/api/playlist-covers", async (req, res) => {
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  const covers: Record<string, string> = {};
+  const toFetch: Array<{ id: string; query: string }> = [];
+
+  for (const item of items.slice(0, 40)) {
+    const id = String(item?.id || "").trim();
+    const query = String(item?.query || "").trim();
+    if (!id || !query) continue;
+    const cached = playlistCoverCache.get(id);
+    if (cached && Date.now() - cached.cachedAt < 6 * 3600_000) {
+      if (cached.url) covers[id] = cached.url;
+    } else {
+      toFetch.push({ id, query });
+    }
+  }
+
+  for (let i = 0; i < toFetch.length; i += 6) {
+    const batch = toFetch.slice(i, i + 6);
+    await Promise.all(
+      batch.map(async ({ id, query }) => {
+        try {
+          const songs = await ytMusicSearchSongs(query, 1);
+          const url = songs?.[0]?.thumbnail || "";
+          if (url) {
+            covers[id] = url;
+            playlistCoverCache.set(id, { url, cachedAt: Date.now() });
+          }
+        } catch {}
+      })
+    );
+  }
+
+  res.json({ success: true, covers });
 });
 
 // 2. Search Music — Multi-entity search via YouTube Music (Tracks, Albums, Artists, Top Result)
@@ -2952,7 +2979,7 @@ app.post("/api/import-tracks", async (req, res) => {
           title: "Unknown Track",
           artist: "Unknown Artist",
           album: "Spotify Import",
-          thumbnail: primaryPlaylistCover || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop",
+          thumbnail: primaryPlaylistCover || "",
           duration: "3:30",
           genre: "Music",
         };
@@ -2981,7 +3008,7 @@ app.post("/api/import-tracks", async (req, res) => {
       }
 
       if (!finalThumbnail) {
-        finalThumbnail = "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop";
+        finalThumbnail = "";
       }
 
       return {
