@@ -139,7 +139,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [isOfflineMode, setIsOfflineMode] = useState<boolean>(false);
   const [explicitLogout, setExplicitLogout] = useState<boolean>(false);
-  const [showWebAuth, setShowWebAuth] = useState<boolean>(false);
+  const [showLandingPage, setShowLandingPage] = useState<boolean>(false);
 
   // Support complaint box & two-way ticket communication states
   const [showSupportModal, setShowSupportModal] = useState<boolean>(false);
@@ -1503,24 +1503,6 @@ export default function App() {
       const token = localStorage.getItem("aero-session-token");
       if (!token) {
         setIsRestoringSession(false);
-        // On native mobile builds, if user hasn't explicitly logged in, auto-enter Guest/offline mode
-        // so the app launches instantly without being blocked by an endpoint configuration prompt!
-        if (isMobileNative) {
-          const cached = localStorage.getItem("aero-cached-profile");
-          if (cached) {
-            try {
-              const parsed = JSON.parse(cached);
-              setCurrentUser(parsed);
-              if (parsed.playlists) setPlaylists(parsed.playlists);
-              if (parsed.likedTracks) setLikedTracks(parsed.likedTracks);
-            } catch (e) {
-              setCurrentUser(offlineGuestUser);
-            }
-          } else {
-            setCurrentUser(offlineGuestUser);
-          }
-          setIsOfflineMode(true);
-        }
         return;
       }
 
@@ -2250,41 +2232,42 @@ export default function App() {
   }
 
   if (!currentUser && !isOfflineMode) {
-    const isMobileNative = typeof window !== "undefined" && (
-      !!(window as any).Capacitor ||
-      window.location.protocol === "file:" ||
-      /Android/i.test(navigator.userAgent)
-    );
-    if (isMobileNative && !explicitLogout) {
-      setCurrentUser(offlineGuestUser);
-      setIsOfflineMode(true);
-      return null;
-    }
-    if (!isMobileNative && !isElectron && !showWebAuth && !explicitLogout) {
+    if (!isElectron && !Capacitor.isNativePlatform() && showLandingPage) {
       return (
         <LandingPage
           onLaunchWebPlayer={() => {
             setCurrentUser(offlineGuestUser);
             setIsOfflineMode(true);
           }}
-          onSignIn={() => setShowWebAuth(true)}
+          onSignIn={() => setShowLandingPage(false)}
         />
       );
     }
     return (
-      <div className="h-screen w-screen bg-zinc-950 flex items-center justify-center p-4 select-none relative overflow-hidden text-white font-sans">
-        <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-violet-600/10 rounded-full filter blur-[100px] pointer-events-none animate-pulse" />
-        <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-fuchsia-600/10 rounded-full filter blur-[100px] pointer-events-none animate-pulse" style={{ animationDelay: "2s" }} />
+      <div className="h-[100dvh] w-screen bg-zinc-950 flex flex-col items-center p-4 py-6 sm:py-8 select-none relative overflow-y-auto custom-scrollbar text-white font-sans">
+        <div className="fixed top-1/4 left-1/4 w-96 h-96 bg-violet-600/10 rounded-full filter blur-[100px] pointer-events-none animate-pulse" />
+        <div className="fixed bottom-1/4 right-1/4 w-96 h-96 bg-fuchsia-600/10 rounded-full filter blur-[100px] pointer-events-none animate-pulse" style={{ animationDelay: "2s" }} />
         
-        <div className="w-full max-w-md relative z-10">
-          <div className="flex flex-col items-center mb-8">
-            <div className="w-16 h-16 bg-gradient-to-tr from-violet-600 to-fuchsia-600 rounded-2xl flex items-center justify-center shadow-xl shadow-violet-500/20 mb-3 animate-bounce">
-              <span className="text-2xl">⚡</span>
+        <div className="w-full max-w-md relative z-10 my-auto">
+          <div className="flex flex-col items-center mb-5">
+            <div className="w-14 h-14 rounded-2xl overflow-hidden border border-white/10 shadow-xl shadow-violet-500/20 mb-2.5 bg-zinc-900">
+              <img src="/logo.png" alt="AeroMusic" className="w-full h-full object-cover" />
             </div>
-            <h1 className="text-2xl font-black tracking-tight bg-gradient-to-r from-white to-zinc-400 bg-clip-text text-transparent">AeroMusic Premium</h1>
-            <p className="text-zinc-500 text-xs mt-1">Please sign in to unlock catalog and streaming features</p>
+            <h1 className="text-2xl font-black tracking-tight bg-gradient-to-r from-white to-zinc-400 bg-clip-text text-transparent">
+              Aero<span className="text-violet-400">Music</span>
+            </h1>
+            <p className="text-zinc-500 text-xs mt-1 text-center">Sign in to sync your library, or continue as Guest</p>
+            {!isElectron && !Capacitor.isNativePlatform() && (
+              <button
+                type="button"
+                onClick={() => setShowLandingPage(true)}
+                className="mt-2 text-[11px] font-semibold text-violet-400 hover:text-violet-300 underline cursor-pointer"
+              >
+                Explore Features &amp; Download Apps →
+              </button>
+            )}
           </div>
-          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 backdrop-blur-md shadow-2xl">
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 sm:p-6 backdrop-blur-md shadow-2xl">
             <AuthPanel 
               currentUser={null}
               onLoginSuccess={handleLoginSuccess}
