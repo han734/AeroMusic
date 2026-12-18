@@ -253,7 +253,7 @@ export default function HomeDashboard({
     vibe?: string;
     seedQuery?: string;
     limit?: number;
-  } | number) => {
+  } | number): Promise<Track[]> => {
     try {
       const opts = typeof options === "number" ? { limit: options } : options || {};
       const res = await aeroFetch("/api/recommendations/personalized", {
@@ -275,7 +275,7 @@ export default function HomeDashboard({
       });
       const data = await res.json();
       if (data.success && data.tracks && data.tracks.length > 0) {
-        return filterExplicitTracks(data.tracks, allowExplicit);
+        return filterExplicitTracks(data.tracks as Track[], allowExplicit);
       }
     } catch (e) {
       console.warn("Failed to fetch personalized tracks from server:", e);
@@ -286,10 +286,10 @@ export default function HomeDashboard({
       const opts = typeof options === "number" ? { limit: options } : options || {};
       if (currentTrack?.id) {
         const radio = await ytMusicGetTrackRadio(currentTrack.id, opts.limit || 30);
-        if (radio.length > 0) return filterExplicitTracks(radio, allowExplicit);
+        if (radio.length > 0) return filterExplicitTracks(radio as unknown as Track[], allowExplicit);
       }
       const query = opts.seedQuery || (listeningProfile.topArtists[0] ? `${listeningProfile.topArtists[0]} songs` : "Top Trending Hits");
-      return filterExplicitTracks(await ytMusicSearchSongs(query, opts.limit || 30), allowExplicit);
+      return filterExplicitTracks((await ytMusicSearchSongs(query, opts.limit || 30)) as unknown as Track[], allowExplicit);
     } catch (err) {
       return [];
     }

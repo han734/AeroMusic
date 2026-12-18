@@ -131,7 +131,7 @@ export default function GlobalHeader({
 
         {/* Notifications Bell (Desktop) */}
         <button
-          onClick={() => alert("You have no new updates or notifications.")}
+          onClick={() => setShowProfileMenu((prev) => !prev)}
           className="hidden md:flex w-8 h-8 rounded-full bg-zinc-900/60 hover:bg-zinc-800 text-zinc-350 hover:text-white items-center justify-center transition cursor-pointer border border-zinc-850/40"
           title="What's New"
         >
@@ -217,7 +217,7 @@ export default function GlobalHeader({
                     if (onSupportClick) {
                       onSupportClick();
                     } else {
-                      window.open("https://support.spotify.com", "_blank");
+                      setActiveTab("settings");
                     }
                   }}
                   className="w-full text-left px-4 py-2.5 hover:bg-white/10 flex items-center justify-between transition cursor-pointer"

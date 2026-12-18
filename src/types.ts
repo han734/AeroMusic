@@ -93,7 +93,18 @@ export interface ElectronAPI {
   toggleDevTools: (open: boolean) => Promise<void>;
   fetchUrl: (url: string) => Promise<string | null>;
   isElectron: boolean;
-  updateThumbarState?: (state: { isPlaying: boolean; hasTrack: boolean; title?: string; artist?: string }) => void;
+  updateThumbarState?: (state: {
+    isPlaying: boolean;
+    hasTrack: boolean;
+    title?: string;
+    artist?: string;
+    album?: string;
+    thumbnail?: string;
+    progress?: number;
+    duration?: number;
+    enabled?: boolean;
+    clientId?: string;
+  }) => void;
   onThumbarAction?: (callback: (action: string) => void) => () => void;
 }
 
