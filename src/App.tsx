@@ -23,6 +23,7 @@ import AeroWrapped from "./components/AeroWrapped";
 import ShareSongModal from "./components/ShareSongModal";
 import { Track, Playlist, UserProfile, ListeningStats, SupportTicket, SystemAnnouncement } from "./types";
 import { aeroFetch, getWebSocketUrl, getApiBaseUrl, probeEndpoint, saveApiBaseUrl, CLOUD_API_ENDPOINT } from "./lib/api";
+import { preloadNextTrack } from "./lib/streamPreloader";
 import { initOfflineStorage, saveTrackOffline, getLocalTrackUri } from "./lib/offlineStorage";
 import { resolveBestYouTubeTrack } from "./lib/youtubeResolver";
 import { recordListeningHistory } from "./lib/recommendationEngine";
@@ -1675,6 +1676,22 @@ export default function App() {
     }, 2000);
     return () => clearInterval(interval);
   }, [isPlaying, currentTrack, currentUser, isOfflineMode]);
+
+  // Pre-resolve and pre-warm the next queued track while currentTrack plays for instant gapless transitions
+  useEffect(() => {
+    if (!isPlaying || !currentTrack || tracksContext.length < 2) return;
+    const idx = tracksContext.findIndex(
+      (t) => t.id === currentTrack.id || (t.title === currentTrack.title && t.artist === currentTrack.artist)
+    );
+    if (idx === -1) return;
+    const nextTrack = tracksContext[(idx + 1) % tracksContext.length];
+    if (!nextTrack || nextTrack.id === currentTrack.id) return;
+
+    const timer = setTimeout(() => {
+      preloadNextTrack(nextTrack).catch(() => {});
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [isPlaying, currentTrack, tracksContext]);
 
   // Reset video override when track changes
   useEffect(() => {

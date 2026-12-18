@@ -77,6 +77,7 @@ export default function HomeDashboard({
   const [isExportingZip, setIsExportingZip] = useState<string | null>(null);
   const [activeHeroIdx, setActiveHeroIdx] = useState(0);
   const [showAllCategory, setShowAllCategory] = useState<string | null>(null);
+  const [enrichedCovers, setEnrichedCovers] = useState<Record<string, string>>({});
 
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [privateSession, setPrivateSession] = useState<boolean>(() => localStorage.getItem("aero-private-session") === "true");
@@ -903,7 +904,44 @@ export default function HomeDashboard({
             ? downloadedTracks 
             : selectedPlaylist.tracks)) 
     : catalog;
-  const tracksToShow = filterExplicitTracks(rawTracksToShow, allowExplicit);
+  const tracksToShow = filterExplicitTracks(rawTracksToShow, allowExplicit).map((t) =>
+    enrichedCovers[t.id] ? { ...t, thumbnail: enrichedCovers[t.id] } : t
+  );
+
+  // Lazily enrich missing/placeholder cover artwork for visible tracks in opened playlists
+  useEffect(() => {
+    if (!selectedPlaylist || !selectedPlaylist.tracks?.length) return;
+    const candidates = selectedPlaylist.tracks
+      .slice(0, 20)
+      .filter((t) => (!t.thumbnail || t.thumbnail.includes("unsplash.com")) && !enrichedCovers[t.id]);
+    if (candidates.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      for (let i = 0; i < candidates.length; i += 3) {
+        if (cancelled) break;
+        const batch = candidates.slice(i, i + 3);
+        const updates: Record<string, string> = {};
+        await Promise.all(
+          batch.map(async (t) => {
+            try {
+              const q = `${t.title} ${t.artist}`.trim();
+              const res = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=1`);
+              if (!res.ok) return;
+              const data = await res.json();
+              const art = data?.results?.[0]?.artworkUrl100;
+              if (art) updates[t.id] = String(art).replace("100x100bb", "300x300bb");
+            } catch {}
+          })
+        );
+        if (!cancelled && Object.keys(updates).length > 0) {
+          setEnrichedCovers((prev) => ({ ...prev, ...updates }));
+        }
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [selectedPlaylist?.id]);
 
   const isTrackLiked = (track: Track) => {
     return likedTracks.some((t) => t.id === track.id);

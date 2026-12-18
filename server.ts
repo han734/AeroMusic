@@ -1304,7 +1304,7 @@ function downloadTrackForOfflineCache(track: any): Promise<{ success: boolean; o
       extraEnvPaths.push(ytDlpDir);
     }
 
-    const metadataArgs = discoveredFfmpeg ? ["--add-metadata", "--embed-thumbnail", "--convert-thumbnails", "jpg"] : ["--add-metadata"];
+    const metadataArgs = ["--add-metadata", "--embed-thumbnail", "--convert-thumbnails", "jpg"];
     const baseArgs = [
       "--no-warnings",
       "--no-playlist",

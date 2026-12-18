@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Maximize2, Minimize2 } from "lucide-react";
 import { aeroFetch, getApiBaseUrl } from "../lib/api";
+import { getPreloadedStream } from "../lib/streamPreloader";
 import { registerPlugin, Capacitor } from "@capacitor/core";
 import { getLocalTrackUri } from "../lib/offlineStorage";
 
@@ -207,9 +208,19 @@ export default function YoutubeStreamPlayer({
       return;
     }
 
+    fallbackProxyUrlRef.current = null;
+
+    // Instant gapless hit if next-track preloader already warmed this videoId
+    const preloaded = getPreloadedStream(videoId);
+    if (preloaded) {
+      fallbackProxyUrlRef.current = preloaded.proxyUrl || null;
+      setStreamUrl(preloaded.url);
+      setStreamLoading(false);
+      return;
+    }
+
     setStreamUrl(null);
     setStreamLoading(true);
-    fallbackProxyUrlRef.current = null;
 
     let active = true;
     const controller = new AbortController();
