@@ -2823,6 +2823,63 @@ async function saveToGist(value: any[]): Promise<boolean> {
   return false;
 }
 
+// ---------------------------------------------------------------------------
+// Concurrency-Safe Per-Record Storage Engine (Mutex + In-Memory Map + O(1) Supabase)
+// ---------------------------------------------------------------------------
+const storageLocks = new Map<string, Promise<void>>();
+
+async function withStorageLock<T>(lockKey: string, fn: () => Promise<T>): Promise<T> {
+  const prev = storageLocks.get(lockKey) || Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((res) => { release = res; });
+  const chain = prev.then(() => current, () => current);
+  storageLocks.set(lockKey, chain);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (storageLocks.get(lockKey) === chain) {
+      storageLocks.delete(lockKey);
+    }
+  }
+}
+
+async function fetchSupabaseByPrefix(prefix: string): Promise<Array<{ key: string; value: any }>> {
+  const sbUrl = (process.env.SUPABASE_URL || "").trim().replace(/\/$/, "");
+  const sbKey = (process.env.SUPABASE_KEY || "").trim();
+  if (!sbUrl || !sbKey) return [];
+  const url = `${sbUrl}/rest/v1/aero_storage?key=like.${encodeURIComponent(prefix + "%")}&select=key,value`;
+  try {
+    const res = await fetch(url, {
+      headers: { "apikey": sbKey, "Authorization": `Bearer ${sbKey}` },
+      signal: AbortSignal.timeout(6000)
+    });
+    if (!res.ok) return [];
+    const rows = await res.json() as any[];
+    return Array.isArray(rows) ? rows : [];
+  } catch (err) {
+    console.error(`Supabase prefix read failed for ${prefix}:`, err);
+    return [];
+  }
+}
+
+async function deleteFromSupabase(key: string): Promise<boolean> {
+  const sbUrl = (process.env.SUPABASE_URL || "").trim().replace(/\/$/, "");
+  const sbKey = (process.env.SUPABASE_KEY || "").trim();
+  if (!sbUrl || !sbKey) return false;
+  try {
+    const res = await fetch(`${sbUrl}/rest/v1/aero_storage?key=eq.${encodeURIComponent(key)}`, {
+      method: "DELETE",
+      headers: { "apikey": sbKey, "Authorization": `Bearer ${sbKey}` },
+      signal: AbortSignal.timeout(4500)
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 function safeWriteJsonFile(filePath: string, data: any) {
   const content = JSON.stringify(data, null, 2);
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -2834,10 +2891,184 @@ function safeWriteJsonFile(filePath: string, data: any) {
         console.warn(`Failed to write ${path.basename(filePath)} locally after retries:`, e.message || e);
       } else {
         const until = Date.now() + 50;
-        while (Date.now() < until) {}
+        const tmpPath = `${filePath}.${process.pid}.tmp`;
+        fs.writeFileSync(tmpPath, content, "utf8");
+        fs.renameSync(tmpPath, filePath);
+        return;
       }
     }
   }
+}
+
+// Per-record in-memory caches + debounced snapshot writers
+let usersMapCache: Map<string, any> | null = null;
+let usersHydratePromise: Promise<Map<string, any>> | null = null;
+let sessionsMapCache: Map<string, any> | null = null;
+let sessionsHydratePromise: Promise<Map<string, any>> | null = null;
+let ticketsMapCache: Map<string, any> | null = null;
+let ticketsHydratePromise: Promise<Map<string, any>> | null = null;
+
+let usersLocalTimer: NodeJS.Timeout | null = null;
+let usersGistTimer: NodeJS.Timeout | null = null;
+let sessionsLocalTimer: NodeJS.Timeout | null = null;
+let ticketsLocalTimer: NodeJS.Timeout | null = null;
+
+function scheduleUsersSnapshot() {
+  if (!usersLocalTimer) {
+    usersLocalTimer = setTimeout(() => {
+      usersLocalTimer = null;
+      if (usersMapCache) writeUsersLocal(Array.from(usersMapCache.values()));
+    }, 1000);
+  }
+  if (!usersGistTimer && process.env.GITHUB_TOKEN && process.env.GIST_ID) {
+    usersGistTimer = setTimeout(() => {
+      usersGistTimer = null;
+      if (usersMapCache) saveToGist(Array.from(usersMapCache.values())).catch(() => {});
+    }, 30000);
+  }
+}
+
+function scheduleSessionsSnapshot() {
+  if (!sessionsLocalTimer) {
+    sessionsLocalTimer = setTimeout(() => {
+      sessionsLocalTimer = null;
+      if (sessionsMapCache) writeSessionsLocal(Array.from(sessionsMapCache.values()));
+    }, 1000);
+  }
+}
+
+function scheduleTicketsSnapshot() {
+  if (!ticketsLocalTimer) {
+    ticketsLocalTimer = setTimeout(() => {
+      ticketsLocalTimer = null;
+      if (ticketsMapCache) writeTicketsLocal(Array.from(ticketsMapCache.values()));
+    }, 1000);
+  }
+}
+
+async function ensureUsersMap(): Promise<Map<string, any>> {
+  if (usersMapCache) return usersMapCache;
+  if (!usersHydratePromise) {
+    usersHydratePromise = (async () => {
+      const map = new Map<string, any>();
+      // 1. Load per-record rows (user:*)
+      const rows = await fetchSupabaseByPrefix("user:");
+      for (const row of rows) {
+        if (row?.value?.username) {
+          map.set(String(row.value.username).toLowerCase(), row.value);
+        }
+      }
+      // 2. Merge legacy blob (users) / Gist / local if per-record rows are empty or missing legacy accounts
+      if (map.size === 0) {
+        const legacy = (await fetchFromSupabase("users")) || (await fetchFromGist()) || readUsersLocal();
+        if (Array.isArray(legacy)) {
+          for (const u of legacy) {
+            if (u?.username) {
+              const key = String(u.username).toLowerCase();
+              map.set(key, u);
+              saveToSupabase(`user:${key}`, u).catch(() => {});
+            }
+          }
+        }
+      }
+      usersMapCache = map;
+      writeUsersLocal(Array.from(map.values()));
+      return map;
+    })().finally(() => { usersHydratePromise = null; });
+  }
+  return usersHydratePromise;
+}
+
+async function ensureSessionsMap(): Promise<Map<string, any>> {
+  if (sessionsMapCache) return sessionsMapCache;
+  if (!sessionsHydratePromise) {
+    sessionsHydratePromise = (async () => {
+      const map = new Map<string, any>();
+      const rows = await fetchSupabaseByPrefix("session:");
+      for (const row of rows) {
+        if (row?.value?.token) {
+          map.set(String(row.value.token), row.value);
+        }
+      }
+      if (map.size === 0) {
+        const legacy = (await fetchFromSupabase("sessions")) || (await fetchSessionsFromGist()) || readSessionsLocal();
+        if (Array.isArray(legacy)) {
+          for (const s of legacy) {
+            if (s?.token) {
+              map.set(String(s.token), s);
+              saveToSupabase(`session:${s.token}`, s).catch(() => {});
+            }
+          }
+        }
+      }
+      sessionsMapCache = map;
+      writeSessionsLocal(Array.from(map.values()));
+      return map;
+    })().finally(() => { sessionsHydratePromise = null; });
+  }
+  return sessionsHydratePromise;
+}
+
+async function ensureTicketsMap(): Promise<Map<string, any>> {
+  if (ticketsMapCache) return ticketsMapCache;
+  if (!ticketsHydratePromise) {
+    ticketsHydratePromise = (async () => {
+      const map = new Map<string, any>();
+      const rows = await fetchSupabaseByPrefix("ticket:");
+      for (const row of rows) {
+        if (row?.value?.id) {
+          map.set(String(row.value.id), row.value);
+        }
+      }
+      if (map.size === 0) {
+        const legacy = (await fetchFromSupabase("tickets")) || (await fetchTicketsFromGist()) || readTicketsLocal();
+        if (Array.isArray(legacy)) {
+          for (const t of legacy) {
+            if (t?.id) {
+              map.set(String(t.id), t);
+              saveToSupabase(`ticket:${t.id}`, t).catch(() => {});
+            }
+          }
+        }
+      }
+      ticketsMapCache = map;
+      writeTicketsLocal(Array.from(map.values()));
+      return map;
+    })().finally(() => { ticketsHydratePromise = null; });
+  }
+  return ticketsHydratePromise;
+}
+
+async function getUserByUsername(username: string): Promise<any | null> {
+  const map = await ensureUsersMap();
+  return map.get(username.trim().toLowerCase()) || null;
+}
+
+async function upsertUser(user: any): Promise<void> {
+  const key = String(user.username).trim().toLowerCase();
+  const map = await ensureUsersMap();
+  map.set(key, user);
+  scheduleUsersSnapshot();
+  await saveToSupabase(`user:${key}`, user);
+}
+
+async function getSessionByToken(token: string): Promise<any | null> {
+  const map = await ensureSessionsMap();
+  return map.get(token) || null;
+}
+
+async function upsertSession(session: any): Promise<void> {
+  const map = await ensureSessionsMap();
+  map.set(String(session.token), session);
+  scheduleSessionsSnapshot();
+  await saveToSupabase(`session:${session.token}`, session);
+}
+
+async function upsertTicket(ticket: any): Promise<void> {
+  const map = await ensureTicketsMap();
+  map.set(String(ticket.id), ticket);
+  scheduleTicketsSnapshot();
+  await saveToSupabase(`ticket:${ticket.id}`, ticket);
 }
 
 function readUsersLocal(): any[] {
@@ -2856,6 +3087,11 @@ function writeUsersLocal(users: any[]) {
 }
 
 async function readUsers(): Promise<any[]> {
+  const map = await ensureUsersMap();
+  return Array.from(map.values());
+}
+
+async function _legacyReadUsersUnused(): Promise<any[]> {
   // 1. Try Supabase
   const supabaseUsers = await fetchFromSupabase("users");
   if (supabaseUsers && Array.isArray(supabaseUsers) && supabaseUsers.length > 0) {
@@ -2885,6 +3121,31 @@ async function readUsers(): Promise<any[]> {
 
 
 async function writeUsers(users: any[]) {
+  return withStorageLock("users-bulk", async () => {
+    const prevMap = await ensureUsersMap();
+    const nextMap = new Map<string, any>();
+    const writes: Promise<any>[] = [];
+    for (const u of users) {
+      if (!u?.username) continue;
+      const key = String(u.username).trim().toLowerCase();
+      nextMap.set(key, u);
+      const prev = prevMap.get(key);
+      if (!prev || JSON.stringify(prev) !== JSON.stringify(u)) {
+        writes.push(saveToSupabase(`user:${key}`, u));
+      }
+    }
+    for (const oldKey of prevMap.keys()) {
+      if (!nextMap.has(oldKey)) {
+        writes.push(deleteFromSupabase(`user:${oldKey}`));
+      }
+    }
+    usersMapCache = nextMap;
+    scheduleUsersSnapshot();
+    await Promise.allSettled(writes);
+  });
+}
+
+async function _legacyWriteUsersUnused(users: any[]) {
   // Local write first
   writeUsersLocal(users);
 
@@ -2963,6 +3224,11 @@ function writeTicketsLocal(tickets: any[]) {
 }
 
 async function readTickets(): Promise<any[]> {
+  const map = await ensureTicketsMap();
+  return Array.from(map.values());
+}
+
+async function _legacyReadTicketsUnused(): Promise<any[]> {
   // 1. Try Supabase
   const supabaseTickets = await fetchFromSupabase("tickets");
   if (supabaseTickets && Array.isArray(supabaseTickets)) {
@@ -2987,6 +3253,31 @@ async function readTickets(): Promise<any[]> {
 }
 
 async function writeTickets(tickets: any[]) {
+  return withStorageLock("tickets-bulk", async () => {
+    const prevMap = await ensureTicketsMap();
+    const nextMap = new Map<string, any>();
+    const writes: Promise<any>[] = [];
+    for (const t of tickets) {
+      if (!t?.id) continue;
+      const id = String(t.id);
+      nextMap.set(id, t);
+      const prev = prevMap.get(id);
+      if (!prev || JSON.stringify(prev) !== JSON.stringify(t)) {
+        writes.push(saveToSupabase(`ticket:${id}`, t));
+      }
+    }
+    for (const oldId of prevMap.keys()) {
+      if (!nextMap.has(oldId)) {
+        writes.push(deleteFromSupabase(`ticket:${oldId}`));
+      }
+    }
+    ticketsMapCache = nextMap;
+    scheduleTicketsSnapshot();
+    await Promise.allSettled(writes);
+  });
+}
+
+async function _legacyWriteTicketsUnused(tickets: any[]) {
   writeTicketsLocal(tickets);
 
   const supPromise = saveToSupabase("tickets", tickets);
@@ -3090,6 +3381,11 @@ function writeSessionsLocal(sessions: any[]) {
 }
 
 async function readSessions(): Promise<any[]> {
+  const map = await ensureSessionsMap();
+  return Array.from(map.values());
+}
+
+async function _legacyReadSessionsUnused(): Promise<any[]> {
   // 1. Try Supabase
   const supabaseSessions = await fetchFromSupabase("sessions");
   if (supabaseSessions && Array.isArray(supabaseSessions)) {
@@ -3117,7 +3413,31 @@ async function readSessions(): Promise<any[]> {
 }
 
 async function writeSessions(sessions: any[]) {
-  writeSessionsLocal(sessions);
+  return withStorageLock("sessions-bulk", async () => {
+    const prevMap = await ensureSessionsMap();
+    const nextMap = new Map<string, any>();
+    const writes: Promise<any>[] = [];
+    for (const s of sessions) {
+      if (!s?.token) continue;
+      const tok = String(s.token);
+      nextMap.set(tok, s);
+      if (!prevMap.has(tok)) {
+        writes.push(saveToSupabase(`session:${tok}`, s));
+      }
+    }
+    for (const oldTok of prevMap.keys()) {
+      if (!nextMap.has(oldTok)) {
+        writes.push(deleteFromSupabase(`session:${oldTok}`));
+      }
+    }
+    sessionsMapCache = nextMap;
+    scheduleSessionsSnapshot();
+    await Promise.allSettled(writes);
+  });
+}
+
+async function _legacyWriteSessionsUnused(sessions: any[]) {
+  // O(1) single-session upsert
 
   const supPromise = saveToSupabase("sessions", sessions).then((ok) => {
     if (ok) console.log("Database: Saved sessions to primary Supabase.");
@@ -3180,8 +3500,11 @@ app.post("/api/auth/register", async (req, res) => {
     hash
   };
 
-  users.push(newUser);
-  await writeUsers(users);
+  await upsertUser(newUser);
+  if (false) {
+  }
+  {
+  }
 
   broadcastToAdmins({
     type: "admin_event",
@@ -3206,8 +3529,10 @@ app.post("/api/auth/login", async (req, res) => {
   }
   const cleanUsername = String(username).trim();
 
-  const [users, sessions] = await Promise.all([readUsers(), readSessions()]);
-  const user = users.find((u) => u.username.toLowerCase() === cleanUsername.toLowerCase());
+  const sessions: any[] = [];
+  const user = await getUserByUsername(cleanUsername);
+  if (false) {
+  }
   if (!user) {
     return res.status(401).json({ success: false, error: "Invalid username or password." });
   }
@@ -3232,8 +3557,8 @@ app.post("/api/auth/login", async (req, res) => {
     username: user.username,
     createdAt: Date.now()
   });
-  writeSessionsLocal(sessions);
-  writeSessions(sessions).catch((err) => console.warn("Background session cloud sync failed:", err));
+  // O(1) single-session upsert
+  upsertSession(sessions[sessions.length - 1]).catch((err) => console.warn("Background session cloud sync failed:", err));
 
   res.json({
     success: true,
@@ -3321,8 +3646,10 @@ app.post("/api/auth/update-profile", async (req, res) => {
   if (playlists !== undefined) users[userIndex].playlists = playlists;
   if (likedTracks !== undefined) users[userIndex].likedTracks = likedTracks;
   if (listeningStats !== undefined) users[userIndex].listeningStats = listeningStats;
+  await upsertUser(users[userIndex]);
 
-  await writeUsers(users);
+  {
+  }
 
   res.json({
     success: true,
@@ -3404,7 +3731,9 @@ app.post("/api/auth/sync-listening-stats", async (req, res) => {
   }
 
   users[userIndex].listeningStats = existing;
-  await writeUsers(users);
+  await upsertUser(users[userIndex]);
+  {
+  }
 
   res.json({ success: true, listeningStats: existing });
 });
@@ -3536,7 +3865,9 @@ app.post("/api/admin/update-tier", validateAdminToken, async (req, res) => {
   }
 
   users[userIndex].tier = tier;
-  await writeUsers(users);
+  await upsertUser(users[userIndex]);
+  {
+  }
 
   res.json({ success: true, message: `Successfully updated ${username} to ${tier}.` });
 });
@@ -3559,6 +3890,7 @@ app.post("/api/admin/suspend-user", validateAdminToken, async (req, res) => {
   if (isSuspend) {
     users[userIndex].suspendedAt = Date.now();
     users[userIndex].suspendedReason = reason ? String(reason).trim() : "";
+    await upsertUser(users[userIndex]);
     // Immediately invalidate all active sessions for this user
     try {
       const sessions = await readSessions();
@@ -3572,9 +3904,11 @@ app.post("/api/admin/suspend-user", validateAdminToken, async (req, res) => {
   } else {
     delete users[userIndex].suspendedAt;
     delete users[userIndex].suspendedReason;
+    await upsertUser(users[userIndex]);
   }
 
-  await writeUsers(users);
+  {
+  }
 
   res.json({
     success: true,
@@ -3618,6 +3952,7 @@ app.post("/api/admin/reset-password", validateAdminToken, async (req, res) => {
   users[userIndex].salt = salt;
   users[userIndex].hash = hash;
   users[userIndex].passwordResetAt = Date.now();
+  await upsertUser(users[userIndex]);
 
   // Invalidate all existing sessions for this user so they must log in with the new password
   try {
@@ -3630,7 +3965,8 @@ app.post("/api/admin/reset-password", validateAdminToken, async (req, res) => {
     console.warn("Failed to invalidate sessions on password reset:", err);
   }
 
-  await writeUsers(users);
+  {
+  }
 
   res.json({
     success: true,
@@ -3655,6 +3991,8 @@ app.post("/api/admin/delete-user", validateAdminToken, async (req, res) => {
   // Remove the user from users list
   users.splice(userIndex, 1);
   await writeUsers(users);
+  {
+  }
 
   // Invalidate all active sessions for this user
   try {
