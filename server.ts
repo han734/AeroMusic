@@ -1381,7 +1381,8 @@ function downloadTrackForOfflineCache(track: any): Promise<{ success: boolean; o
 // <audio> element fetches same-origin — no CORS issues at all.
 // ---------------------------------------------------------------------------
 
-const streamUrlCache = new Map<string, { url: string; mimeType: string; expiresAt: number }>();
+const streamUrlCache = new Map<string, { url: string; mimeType: string; expiresAt: number; directEligible?: boolean }>();
+let ytDlpBlockedUntil = 0;
 
 async function getPipedStreamUrl(videoId: string): Promise<{ url: string; mimeType: string } | null> {
   const instances = [
@@ -1483,14 +1484,37 @@ async function ensureLinuxYtDlp(): Promise<string | null> {
   return linuxYtDlpDownloadPromise;
 }
 
-async function getYtStreamUrl(videoId: string): Promise<{ url: string; mimeType: string } | null> {
+async function getYtStreamUrl(videoId: string): Promise<{ url: string; mimeType: string; directEligible?: boolean } | null> {
   const cached = streamUrlCache.get(videoId);
   if (cached && cached.expiresAt > Date.now() + 60_000) {
-    return { url: cached.url, mimeType: cached.mimeType };
+    return { url: cached.url, mimeType: cached.mimeType, directEligible: cached.directEligible };
   }
 
-  // 1. Primary extractor: Bundled or system yt-dlp binary (fastest, supports YouTube cipher updates)
-  const ytDlpPath = findYtDlpBinary() || (process.platform === 'linux' ? await ensureLinuxYtDlp() : null);
+  // YouTube blocks cloud hosting IPs from scraping directly.
+  // On Render, try direct-eligible Piped/Invidious mirrors FIRST so audio streams directly
+  // from those mirrors without consuming Render's egress bandwidth or hitting datacenter IP blocks.
+  const isRender = !!process.env.RENDER;
+  if (isRender) {
+    try {
+      const mirrorResult = await Promise.any([
+        getPipedStreamUrl(videoId).then((r) => (r ? r : Promise.reject(new Error("piped-null")))),
+        getInvidiousStreamUrl(videoId).then((r) => (r ? r : Promise.reject(new Error("invidious-null")))),
+      ]);
+      if (mirrorResult) {
+        console.log(`[stream-url] Render resolved ${videoId} via direct-eligible mirror`);
+        const expiresAt = Date.now() + 2 * 3600_000;
+        streamUrlCache.set(videoId, { url: mirrorResult.url, mimeType: mirrorResult.mimeType, expiresAt, directEligible: true });
+        return { ...mirrorResult, directEligible: true };
+      }
+    } catch {
+      // Mirrors failed; fall through to yt-dlp fallback if not in cooldown
+    }
+  }
+
+  // 1. Primary extractor (local/desktop) or fallback (Render): Bundled or system yt-dlp binary
+  const ytDlpPath = Date.now() < ytDlpBlockedUntil
+    ? null
+    : (findYtDlpBinary() || (process.platform === 'linux' ? await ensureLinuxYtDlp() : null));
   if (ytDlpPath) {
     try {
       const execResult = await new Promise<{ url: string; mimeType: string; expiresAt: number } | null>((resolve) => {
@@ -1504,9 +1528,13 @@ async function getYtStreamUrl(videoId: string): Promise<{ url: string; mimeType:
             "--no-check-certificates",
             `https://www.youtube.com/watch?v=${videoId}`
           ],
-          { timeout: 12000 },
-          (err, stdout) => {
+          { timeout: isRender ? 8000 : 12000 },
+          (err, stdout, stderr) => {
             if (err || !stdout) {
+              if (isRender && stderr && /Sign in to confirm|bot|403|429/i.test(stderr)) {
+                ytDlpBlockedUntil = Date.now() + 10 * 60_000;
+                console.warn("[stream-url] Render IP blocked by YouTube; cooling down yt-dlp for 10m");
+              }
               return resolve(null);
             }
             const cleanUrl = stdout.trim().split("\n")[0].trim();
@@ -1534,7 +1562,7 @@ async function getYtStreamUrl(videoId: string): Promise<{ url: string; mimeType:
 
   // YouTube blocks cloud hosting IPs from scraping directly.
   // If running on Render, skip ytdl-core entirely to save 3s of timeouts and proceed to fast parallel lookups.
-  const isRender = !!process.env.RENDER;
+  // Skip ytdl-core on Render to avoid datacenter IP block timeouts.
 
   if (!isRender) {
     try {
@@ -1561,7 +1589,7 @@ async function getYtStreamUrl(videoId: string): Promise<{ url: string; mimeType:
   if (piped) {
     console.log(`[stream-url] Resolved ${videoId} successfully via Piped API parallel fallback`);
     const expiresAt = Date.now() + 2 * 3600_000;
-    streamUrlCache.set(videoId, { url: piped.url, mimeType: piped.mimeType, expiresAt });
+    streamUrlCache.set(videoId, { url: piped.url, mimeType: piped.mimeType, expiresAt, directEligible: true });
     return piped;
   }
 
@@ -1570,7 +1598,7 @@ async function getYtStreamUrl(videoId: string): Promise<{ url: string; mimeType:
   if (invidious) {
     console.log(`[stream-url] Resolved ${videoId} successfully via Invidious API parallel fallback`);
     const expiresAt = Date.now() + 2 * 3600_000;
-    streamUrlCache.set(videoId, { url: invidious.url, mimeType: invidious.mimeType, expiresAt });
+    streamUrlCache.set(videoId, { url: invidious.url, mimeType: invidious.mimeType, expiresAt, directEligible: true });
     return invidious;
   }
 
@@ -1595,7 +1623,8 @@ app.get("/api/stream-url", async (req, res) => {
     res.json({
       success: true,
       url: `/api/stream/${encodeURIComponent(videoId)}`,
-      directUrl: result.url
+      directUrl: result.url,
+      directEligible: !!result.directEligible
     });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message || "Unknown error" });
@@ -1616,6 +1645,12 @@ app.get("/api/stream/:id", async (req, res) => {
     const streamInfo = await getYtStreamUrl(videoId);
     if (!streamInfo || !streamInfo.url) {
       return res.status(404).json({ error: "Stream URL not found" });
+    }
+
+    // Offload egress bandwidth when the resolved URL is directly playable from a public mirror
+    if (streamInfo.directEligible && process.env.RENDER) {
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      return res.redirect(302, streamInfo.url);
     }
 
     const forwardHeaders: Record<string, string> = {

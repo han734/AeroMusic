@@ -52,10 +52,11 @@ export default function YoutubeStreamPlayer({
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
   const [apiReady, setApiReady] = useState(false);
 
-  // Stream URL fetched from backend (/api/stream-url) for non-downloaded tracks
+  // Stream URL fetched from backend (/api/stream-url) or client-side mirror for non-downloaded tracks
   const [streamUrl, setStreamUrl] = useState<string | null>(null);
   const [streamLoading, setStreamLoading] = useState(false);
   const [localFileUri, setLocalFileUri] = useState<string | null>(null);
+  const fallbackProxyUrlRef = useRef<string | null>(null);
 
   // Effective audio URL: prefer locally-downloaded file on DEVICE, then server cache, then live stream
   // When this is set the component uses <audio> instead of the YouTube IFrame,
@@ -208,35 +209,79 @@ export default function YoutubeStreamPlayer({
 
     setStreamUrl(null);
     setStreamLoading(true);
+    fallbackProxyUrlRef.current = null;
 
     let active = true;
     const controller = new AbortController();
 
-    aeroFetch(`/api/stream-url?id=${encodeURIComponent(videoId)}`, { signal: controller.signal })
-      .then(r => r.json())
-      .then(data => {
+    const apiBase = getApiBaseUrl();
+    const isLocalOrLanServer = !apiBase || /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(apiBase);
+
+    // Client-side mirror resolver runs from the user's residential/mobile IP (zero server egress, avoids datacenter IP blocks)
+    const resolveClientDirectStream = async (): Promise<string | null> => {
+      const pipedInstances = [
+        "https://pipedapi.adminforge.de",
+        "https://pipedapi.owo.si",
+        "https://api.piped.private.coffee",
+        "https://pipedapi.ducks.party",
+      ];
+      try {
+        return await Promise.any(
+          pipedInstances.map(async (inst) => {
+            const res = await fetch(`${inst}/streams/${encodeURIComponent(videoId)}`, { signal: controller.signal });
+            if (!res.ok) throw new Error("mirror failed");
+            const data = await res.json();
+            const audioUrl = data?.audioStreams?.[0]?.url;
+            if (!audioUrl) throw new Error("no audio");
+            return audioUrl as string;
+          })
+        );
+      } catch {
+        return null;
+      }
+    };
+
+    const serverPromise = aeroFetch(`/api/stream-url?id=${encodeURIComponent(videoId)}`, {
+      signal: controller.signal,
+      timeout: isLocalOrLanServer ? 20000 : 6500,
+    })
+      .then((r) => r.json())
+      .catch(() => null);
+
+    (async () => {
+      try {
+        // When using a cloud host (e.g. Render), race client-side mirror lookup alongside /api/stream-url
+        const clientMirrorPromise = !isLocalOrLanServer ? resolveClientDirectStream() : Promise.resolve(null);
+        const [data, clientDirectUrl] = await Promise.all([serverPromise, clientMirrorPromise]);
         if (!active) return;
-        if (data.success && data.url) {
-          // Always use server proxied URL (data.url) which streams with proper audio/mp4 headers without 403 Forbidden!
+
+        if (data?.success && data?.directEligible && data?.directUrl) {
+          fallbackProxyUrlRef.current = data.url || null;
+          setStreamUrl(data.directUrl);
+        } else if (clientDirectUrl) {
+          fallbackProxyUrlRef.current = (data?.success && data?.url) ? data.url : null;
+          setStreamUrl(clientDirectUrl);
+        } else if (data?.success && data?.url) {
           setStreamUrl(data.url);
         } else {
           console.warn("[AeroMusic] stream-url failed, falling back to YouTube IFrame");
           setStreamUrl(null);
         }
-        setStreamLoading(false);
-      })
-      .catch(err => {
+      } catch (err: any) {
         if (!active) return;
-        if (err.name !== "AbortError") {
+        if (err?.name !== "AbortError") {
           console.warn("[AeroMusic] stream-url fetch error, falling back to YouTube IFrame:", err);
         }
         setStreamUrl(null);
-        setStreamLoading(false);
-      });
+      } finally {
+        if (active) setStreamLoading(false);
+      }
+    })();
 
     return () => {
       active = false;
       controller.abort();
+      fallbackProxyUrlRef.current = null;
       setStreamUrl(null);
     };
   }, [videoId, offlineAudioUrl]);
@@ -471,6 +516,13 @@ export default function YoutubeStreamPlayer({
       if (onSongFinishedRef.current) onSongFinishedRef.current();
     };
     const onError = (e: any) => {
+      if (fallbackProxyUrlRef.current) {
+        const proxyUrl = fallbackProxyUrlRef.current;
+        fallbackProxyUrlRef.current = null;
+        console.warn("[YoutubeStreamPlayer] Direct stream failed, retrying via server proxy:", proxyUrl);
+        setStreamUrl(proxyUrl);
+        return;
+      }
       console.warn("[YoutubeStreamPlayer] Native audio element error, falling back to YouTube IFrame:", e);
       // Immediately fallback to YouTube IFrame player so playback never stalls
       setStreamUrl(null);
