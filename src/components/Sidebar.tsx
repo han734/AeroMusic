@@ -9,6 +9,7 @@ interface SidebarProps {
   selectedPlaylistId: string | null;
   likedCount: number;
   downloadedCount: number;
+  isWebOnly?: boolean;
 }
 
 export default function Sidebar({
@@ -19,6 +20,7 @@ export default function Sidebar({
   selectedPlaylistId,
   likedCount,
   downloadedCount,
+  isWebOnly = false,
 }: SidebarProps) {
   return (
     <aside
@@ -98,7 +100,8 @@ export default function Sidebar({
           }`}
         >
           <Music size={18} />
-          <span>Lyrics Explorer</span>
+          <span className="flex-1 text-left">Lyrics Explorer</span>
+          {isWebOnly && <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300">APP</span>}
         </button>
 
         <button
@@ -113,7 +116,8 @@ export default function Sidebar({
           }`}
         >
           <Link2 size={18} />
-          <span>Spotify Importer</span>
+          <span className="flex-1 text-left">Spotify Importer</span>
+          {isWebOnly && <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300">APP</span>}
         </button>
 
         <button
@@ -128,7 +132,8 @@ export default function Sidebar({
           }`}
         >
           <Radio size={18} className="text-violet-400" />
-          <span>Co-Listening Room</span>
+          <span className="flex-1 text-left">Co-Listening Room</span>
+          {isWebOnly && <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300">APP</span>}
         </button>
 
         <button
@@ -143,7 +148,8 @@ export default function Sidebar({
           }`}
         >
           <Sparkles size={18} className="text-violet-400 animate-pulse animate-duration-1000" />
-          <span className="font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-violet-400 to-indigo-300">AeroWrapped</span>
+          <span className="flex-1 text-left font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-violet-400 to-indigo-300">AeroWrapped</span>
+          {isWebOnly && <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300">APP</span>}
         </button>
 
 

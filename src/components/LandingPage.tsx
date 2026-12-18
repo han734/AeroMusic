@@ -29,38 +29,44 @@ const GITHUB_REPO_URL = "https://github.com/han734/AeroMusic";
 const FEATURES = [
   {
     icon: Headphones,
-    title: "Gapless Streaming & Preload",
-    desc: "Instant track transitions with smart next-track preloading and high-quality audio across Web, Desktop, and Mobile.",
+    title: "Web Music Player (Instant)",
+    desc: "Stream music, search tracks, browse curated playlists, and listen cleanly right in your browser—no install required.",
+    badge: "Web + App",
     accent: "text-violet-400 bg-violet-500/10 border-violet-500/20",
   },
   {
     icon: Languages,
     title: "Live Synced Lyrics & Translation",
-    desc: "Real-time karaoke lyrics from LRCLIB & YouTube Music with timestamp-preserved translations in 14+ languages.",
+    desc: "Real-time karaoke lyrics with timestamp-preserved translations in 14+ languages inside the AeroMusic app.",
+    badge: "App Exclusive",
     accent: "text-indigo-400 bg-indigo-500/10 border-indigo-500/20",
   },
   {
     icon: Radio,
     title: "Co-Listening Rooms",
-    desc: "Create a room code, invite friends, sync playback in real time, and chat together from any device.",
+    desc: "Create a room code, invite friends, sync playback in real time, and chat together in the desktop & mobile apps.",
+    badge: "App Exclusive",
     accent: "text-fuchsia-400 bg-fuchsia-500/10 border-fuchsia-500/20",
   },
   {
     icon: Link2,
     title: "Spotify Playlist Importer",
     desc: "Bring your Spotify playlists, CSVs, or JSON exports in seconds with automatic artwork and track matching.",
+    badge: "App Exclusive",
     accent: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
   },
   {
     icon: Sparkles,
     title: "AeroWrapped Insights",
     desc: "Track your listening minutes, top songs, top artists, and genres in real time across your synced profile.",
+    badge: "App Exclusive",
     accent: "text-pink-400 bg-pink-500/10 border-pink-500/20",
   },
   {
     icon: Shield,
-    title: "Family Filter & Offline Mode",
-    desc: "Explicit (E) content badges with a one-tap Family-Friendly toggle, plus offline downloads for listening anywhere.",
+    title: "Offline Downloads & Family Filter",
+    desc: "Save tracks for offline listening, export real MP3/M3U bundles, and toggle Explicit (E) content filtering.",
+    badge: "App Exclusive",
     accent: "text-amber-400 bg-amber-500/10 border-amber-500/20",
   },
 ];
@@ -188,8 +194,17 @@ export default function LandingPage({ onLaunchWebPlayer, onSignIn }: LandingPage
                 key={f.title}
                 className="bg-zinc-900/50 border border-white/[0.07] hover:border-violet-500/30 rounded-2xl p-5 transition backdrop-blur-sm"
               >
-                <div className={`w-10 h-10 rounded-xl border flex items-center justify-center mb-4 ${f.accent}`}>
-                  <Icon size={18} />
+                <div className="flex items-center justify-between mb-4">
+                  <div className={`w-10 h-10 rounded-xl border flex items-center justify-center ${f.accent}`}>
+                    <Icon size={18} />
+                  </div>
+                  <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
+                    f.badge === "Web + App"
+                      ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-300"
+                      : "bg-violet-500/10 border-violet-500/25 text-violet-300"
+                  }`}>
+                    {f.badge}
+                  </span>
                 </div>
                 <h3 className="font-bold text-sm text-white mb-1.5">{f.title}</h3>
                 <p className="text-xs text-zinc-400 leading-relaxed">{f.desc}</p>

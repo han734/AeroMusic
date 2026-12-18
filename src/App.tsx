@@ -2330,6 +2330,7 @@ export default function App() {
           selectedPlaylistId={selectedPlaylist ? selectedPlaylist.id : null}
           likedCount={likedTracks.length}
           downloadedCount={downloadedTracks.length}
+          isWebOnly={!isElectron && !Capacitor.isNativePlatform()}
         />
 
         {/* Dynamic Display Panel */}
@@ -2456,7 +2457,53 @@ export default function App() {
           )}
 
 
-          {activeTab === "lyrics" && (
+          {(!isElectron && !Capacitor.isNativePlatform() && ["lyrics", "spotify-import", "listening-room", "wrapped"].includes(activeTab)) && (
+            <div className="flex-1 flex flex-col items-center justify-center p-6 text-center bg-zinc-950/90 select-none">
+              <div className="max-w-md w-full bg-zinc-900/70 border border-white/10 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-4">
+                <div className="inline-flex items-center px-3 py-1 rounded-full bg-violet-500/15 border border-violet-500/30 text-violet-300 text-[10px] font-mono font-bold uppercase tracking-widest">
+                  App-Only Feature
+                </div>
+                <h3 className="text-2xl font-black text-white tracking-tight">
+                  {activeTab === "wrapped"
+                    ? "AeroWrapped"
+                    : activeTab === "listening-room"
+                    ? "Co-Listening Rooms"
+                    : activeTab === "spotify-import"
+                    ? "Spotify Importer"
+                    : "Lyrics Explorer"}
+                </h3>
+                <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+                  The AeroMusic website is for streaming music in your browser. Download the free Windows or Android app to unlock AeroWrapped, Co-Listening Rooms, Spotify Importer, Live Lyrics, and Offline Downloads.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                  <a
+                    href="https://github.com/han734/AeroMusic/releases/download/Initial-release/AeroMusicInstaller.exe"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex-1 py-2.5 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-black font-extrabold text-xs transition text-center"
+                  >
+                    Windows (.exe)
+                  </a>
+                  <a
+                    href="https://github.com/han734/AeroMusic/releases/download/Initial-release/AeroMusic.apk"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex-1 py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold text-xs transition text-center"
+                  >
+                    Android (.apk)
+                  </a>
+                </div>
+                <button
+                  onClick={() => setActiveTab("home")}
+                  className="text-xs font-semibold text-zinc-400 hover:text-white transition cursor-pointer pt-1"
+                >
+                  ← Back to Music Player
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "lyrics" && (isElectron || Capacitor.isNativePlatform()) && (
             <LyricsAnalyzer 
               currentTrack={currentTrack} 
               currentTime={progress}
@@ -2465,7 +2512,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === "spotify-import" && (
+          {activeTab === "spotify-import" && (isElectron || Capacitor.isNativePlatform()) && (
             <SpotifyImporter
               onAddPlaylist={handleAddPlaylist}
               onTrackSelect={handleTrackSelect}
@@ -2502,7 +2549,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === "wrapped" && (
+          {activeTab === "wrapped" && (isElectron || Capacitor.isNativePlatform()) && (
             <AeroWrapped
               onTrackSelect={handleTrackSelect}
               tracksContext={tracksContext}
@@ -2541,7 +2588,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === "listening-room" && (
+          {activeTab === "listening-room" && (isElectron || Capacitor.isNativePlatform()) && (
             <ListeningRoom
               currentTrack={currentTrack}
               isPlaying={isPlaying}
@@ -2677,6 +2724,7 @@ export default function App() {
           setActiveTab={setActiveTab}
           selectedPlaylistId={selectedPlaylist ? selectedPlaylist.id : null}
           onClearPlaylist={() => setSelectedPlaylist(null)}
+          isWebOnly={!isElectron && !Capacitor.isNativePlatform()}
         />
       )}
 

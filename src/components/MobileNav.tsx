@@ -9,6 +9,7 @@ interface MobileNavProps {
   setActiveTab: (tab: string) => void;
   selectedPlaylistId: string | null;
   onClearPlaylist: () => void;
+  isWebOnly?: boolean;
 }
 
 export default function MobileNav({
@@ -16,6 +17,7 @@ export default function MobileNav({
   setActiveTab,
   selectedPlaylistId,
   onClearPlaylist,
+  isWebOnly = false,
 }: MobileNavProps) {
   const [showMoreSheet, setShowMoreSheet] = useState(false);
 
@@ -133,7 +135,7 @@ export default function MobileNav({
                 </div>
                 <div>
                   <p className="font-bold text-xs">Live Lyrics</p>
-                  <p className="text-[10px] text-zinc-400">Synchronized</p>
+                  <p className="text-[10px] text-zinc-400">{isWebOnly ? "App Only" : "Synchronized"}</p>
                 </div>
               </button>
 
@@ -150,7 +152,7 @@ export default function MobileNav({
                 </div>
                 <div>
                   <p className="font-bold text-xs">Listen Together</p>
-                  <p className="text-[10px] text-zinc-400">Co-listening</p>
+                  <p className="text-[10px] text-zinc-400">{isWebOnly ? "App Only" : "Co-listening"}</p>
                 </div>
               </button>
 
@@ -167,7 +169,7 @@ export default function MobileNav({
                 </div>
                 <div>
                   <p className="font-bold text-xs">AeroWrapped</p>
-                  <p className="text-[10px] text-zinc-400">Your Recap</p>
+                  <p className="text-[10px] text-zinc-400">{isWebOnly ? "App Only" : "Your Recap"}</p>
                 </div>
               </button>
 
@@ -184,7 +186,7 @@ export default function MobileNav({
                 </div>
                 <div>
                   <p className="font-bold text-xs">Spotify Import</p>
-                  <p className="text-[10px] text-zinc-400">Transfer</p>
+                  <p className="text-[10px] text-zinc-400">{isWebOnly ? "App Only" : "Transfer"}</p>
                 </div>
               </button>
 
