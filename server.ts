@@ -1078,7 +1078,20 @@ function writeDownloadedTrackEntries(entries: any[]) {
   fs.writeFileSync(filePath, JSON.stringify(entries, null, 2));
 }
 
+function sanitizeTrackId(id: string): string {
+  return String(id || "").trim().replace(/[^a-zA-Z0-9_-]/g, "");
+}
+
 function findOfflineAudioFile(trackId: string) {
+  const safeId = sanitizeTrackId(trackId);
+  if (!safeId) return null;
+  const files = fs.existsSync(offlineAudioDir) ? fs.readdirSync(offlineAudioDir) : [];
+  const match = files.find((file) => file.startsWith(`${safeId}.`) && !file.endsWith('.part'));
+  if (!match) return null;
+  return path.join(offlineAudioDir, match);
+}
+
+function _unusedFindOfflineAudio(trackId: string) {
   if (!trackId) return null;
   const files = fs.existsSync(offlineAudioDir) ? fs.readdirSync(offlineAudioDir) : [];
   const match = files.find((file) => file.startsWith(`${trackId}.`) && !file.endsWith('.part'));
@@ -1607,7 +1620,7 @@ async function getYtStreamUrl(videoId: string): Promise<{ url: string; mimeType:
 
 // Returns a same-origin proxy URL so the <audio> element never needs CORS
 app.get("/api/stream-url", async (req, res) => {
-  const videoId = (req.query.id as string || "").trim();
+  const videoId = sanitizeTrackId(req.query.id as string || "");
   if (!videoId) return res.status(400).json({ success: false, error: "id required" });
 
   // If the track is already downloaded locally, serve that directly
@@ -1633,7 +1646,8 @@ app.get("/api/stream-url", async (req, res) => {
 
 // Proxy the actual audio bytes through our server → zero CORS issues
 app.get("/api/stream/:id", async (req, res) => {
-  const videoId = req.params.id;
+  const videoId = sanitizeTrackId(req.params.id);
+  if (!videoId) return res.status(400).json({ error: "Invalid track id" });
 
   // Serve local offline file if present
   const localFile = findOfflineAudioFile(videoId);
@@ -1693,6 +1707,16 @@ app.get("/api/stream/:id", async (req, res) => {
         try {
           nodeStream.destroy();
         } catch (_) {}
+      });
+      nodeStream.on("error", (streamErr: any) => {
+        console.warn("[stream] Upstream stream error:", streamErr?.message || streamErr);
+        try {
+          if (!res.headersSent) res.status(502).end();
+          else res.destroy();
+        } catch (_) {}
+      });
+      res.on("error", () => {
+        try { nodeStream.destroy(); } catch (_) {}
       });
       nodeStream.pipe(res);
     } else {
@@ -4084,7 +4108,8 @@ const adminSessions: { token: string; createdAt: number }[] = [];
 app.post("/api/admin/login", (req, res) => {
   const { password } = req.body;
   // Default admin console password is set to "admin123"
-  if (password === "admin123") {
+  const adminPass = (process.env.ADMIN_PASSWORD || (!process.env.RENDER ? "admin123" : "")).trim();
+  if (adminPass && password === adminPass) {
     const token = crypto.randomBytes(24).toString("hex");
     adminSessions.push({ token, createdAt: Date.now() });
     return res.json({ success: true, token });
@@ -4098,7 +4123,8 @@ function validateAdminToken(req: any, res: any, next: any) {
     return res.status(401).json({ success: false, error: "Authorization required." });
   }
   const token = authHeader.replace("Bearer ", "").trim();
-  const session = adminSessions.find((s) => s.token === token);
+  const now = Date.now();
+  const session = adminSessions.find((s) => s.token === token && now - s.createdAt < 24 * 3600_000);
   if (!session) {
     return res.status(401).json({ success: false, error: "Invalid or expired admin session." });
   }
@@ -4334,7 +4360,8 @@ app.post("/api/support/ticket", async (req, res) => {
     status: "Open"
   };
 
-  tickets.push(newTicket);
+  await upsertTicket(newTicket);
+  if (false) { tickets.push(newTicket); }
   await writeTickets(tickets);
 
   broadcastToAdmins({
@@ -4361,7 +4388,7 @@ app.get("/api/support/my-tickets", async (req, res) => {
     }
   }
 
-  const queryUsername = (req.query.username as string || "").trim();
+  const queryUsername = ""; // Username lookup requires authenticated Bearer session token
   if (!username && queryUsername) {
     username = queryUsername;
   }
@@ -4748,7 +4775,8 @@ async function startServer() {
         switch (data.type) {
           case "admin_subscribe": {
             const { token } = data;
-            const session = adminSessions.find((s) => s.token === token);
+            const now = Date.now();
+  const session = adminSessions.find((s) => s.token === token && now - s.createdAt < 24 * 3600_000);
             if (session) {
               adminClients.add(ws);
               ws.send(JSON.stringify({ type: "admin_subscribed", success: true }));
