@@ -133,6 +133,8 @@ export default function ExtendedPlayer({
         body: JSON.stringify({
           title: currentTrack.title,
           artist: currentTrack.artist,
+          videoId: currentTrack.id,
+          duration: duration || currentTrack.duration,
           translateTo: targetLang || undefined,
         }),
       });
@@ -662,12 +664,18 @@ export default function ExtendedPlayer({
                   <option value="" className="bg-zinc-950 text-zinc-500">Translate...</option>
                   <option value="English" className="bg-zinc-950 text-zinc-200">English (en)</option>
                   <option value="Hindi" className="bg-zinc-950 text-zinc-200">Hindi (hi)</option>
+                  <option value="Tamil" className="bg-zinc-950 text-zinc-200">Tamil (ta)</option>
+                  <option value="Telugu" className="bg-zinc-950 text-zinc-200">Telugu (te)</option>
+                  <option value="Malayalam" className="bg-zinc-950 text-zinc-200">Malayalam (ml)</option>
                   <option value="Spanish" className="bg-zinc-950 text-zinc-200">Spanish (es)</option>
-                  <option value="Japanese" className="bg-zinc-950 text-zinc-200">Japanese (ja)</option>
-                  <option value="Korean" className="bg-zinc-950 text-zinc-200">Korean (ko)</option>
-                  <option value="Vietnamese" className="bg-zinc-950 text-zinc-200">Vietnamese (vi)</option>
                   <option value="French" className="bg-zinc-950 text-zinc-200">French (fr)</option>
                   <option value="German" className="bg-zinc-950 text-zinc-200">German (de)</option>
+                  <option value="Italian" className="bg-zinc-950 text-zinc-200">Italian (it)</option>
+                  <option value="Japanese" className="bg-zinc-950 text-zinc-200">Japanese (ja)</option>
+                  <option value="Korean" className="bg-zinc-950 text-zinc-200">Korean (ko)</option>
+                  <option value="Portuguese" className="bg-zinc-950 text-zinc-200">Portuguese (pt)</option>
+                  <option value="Arabic" className="bg-zinc-950 text-zinc-200">Arabic (ar)</option>
+                  <option value="Vietnamese" className="bg-zinc-950 text-zinc-200">Vietnamese (vi)</option>
                 </select>
               </div>
             </div>

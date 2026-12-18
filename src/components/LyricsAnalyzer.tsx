@@ -31,7 +31,7 @@ export default function LyricsAnalyzer({
     if (!lyrics) return [];
     
     // Check if the lyrics has LRC timestamps anywhere
-    const hasTimestamps = /\[\d{2}:\d{2}\.\d{2,3}\]/.test(lyrics);
+    const hasTimestamps = /\[\d{2,}:\d{2}([\.:]\d{2,3})?\]/.test(lyrics);
     const lines = lyrics.split("\n");
     
     if (hasTimestamps) {
@@ -162,7 +162,7 @@ export default function LyricsAnalyzer({
   const parsedTranslationLines = useMemo(() => {
     if (!translation) return [];
     
-    const hasTimestamps = /\[\d{2}:\d{2}\.\d{2,3}\]/.test(translation);
+    const hasTimestamps = /\[\d{2,}:\d{2}([\.:]\d{2,3})?\]/.test(translation);
     const lines = translation.split("\n");
     
     if (hasTimestamps) {
@@ -340,6 +340,8 @@ export default function LyricsAnalyzer({
         body: JSON.stringify({
           title: currentTrack.title,
           artist: currentTrack.artist,
+          videoId: currentTrack.id,
+          duration: duration || currentTrack.duration,
           translateTo: targetLang || undefined,
         }),
       });
@@ -418,12 +420,21 @@ export default function LyricsAnalyzer({
               onChange={handleLanguageChange}
               className="bg-transparent text-xs font-semibold text-zinc-300 focus:outline-none border-0 pr-2 cursor-pointer"
             >
-              <option value="">Original Lyrics</option>
-              <option value="English">English (Translation)</option>
-              <option value="Spanish">Español (Spanish)</option>
-              <option value="French">Français (French)</option>
-              <option value="Japanese">日本語 (Japanese)</option>
-              <option value="Hindi">हिन्दी (Hindi)</option>
+              <option value="" className="bg-zinc-950">Original Lyrics</option>
+              <option value="English" className="bg-zinc-950">English</option>
+              <option value="Hindi" className="bg-zinc-950">हिन्दी (Hindi)</option>
+              <option value="Tamil" className="bg-zinc-950">தமிழ் (Tamil)</option>
+              <option value="Telugu" className="bg-zinc-950">తెలుగు (Telugu)</option>
+              <option value="Malayalam" className="bg-zinc-950">മലയാളം (Malayalam)</option>
+              <option value="Spanish" className="bg-zinc-950">Español (Spanish)</option>
+              <option value="French" className="bg-zinc-950">Français (French)</option>
+              <option value="German" className="bg-zinc-950">Deutsch (German)</option>
+              <option value="Italian" className="bg-zinc-950">Italiano (Italian)</option>
+              <option value="Japanese" className="bg-zinc-950">日本語 (Japanese)</option>
+              <option value="Korean" className="bg-zinc-950">한국어 (Korean)</option>
+              <option value="Portuguese" className="bg-zinc-950">Português (Portuguese)</option>
+              <option value="Arabic" className="bg-zinc-950">العربية (Arabic)</option>
+              <option value="Vietnamese" className="bg-zinc-950">Tiếng Việt (Vietnamese)</option>
             </select>
           </div>
         </div>

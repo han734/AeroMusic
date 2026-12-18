@@ -2227,7 +2227,302 @@ app.post("/api/recommendations/personalized", async (req, res) => {
 
 // 4. Smart Lyrics and Translation/Insight generator (using highly creative dynamic generation)
 // 4. Smart Lyrics and Translation/Insight generator (fetches real lyrics, falls back dynamically)
+// 4. Multi-Source Synced Lyrics & Timestamp-Preserving Translation Engine
+const lyricsResultCache = new Map<string, { lyrics: string; meaning: string; isReal: boolean; isSynced: boolean; source: string; cachedAt: number }>();
+const lyricsTranslationCache = new Map<string, { translation: string; cachedAt: number }>();
+
+function cleanMetaForLyrics(raw: string): string {
+  return String(raw || "")
+    .replace(/\s*[\(\[](?:official\s*(?:music\s*)?video|official\s*audio|lyric\s*video|lyrics|visualizer|hd|4k|remastered.*?|from\s*["'].*?["']|explicit|clean|feat\..*?|ft\..*?)[\)\]]/gi, "")
+    .replace(/\s+(?:feat\.|ft\.|featuring)\s+.*$/i, "")
+    .replace(/\s*-\s*Topic$/i, "")
+    .replace(/\s*VEVO$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function parseDurationToSeconds(dur: any): number {
+  if (typeof dur === "number" && Number.isFinite(dur) && dur > 0) return Math.round(dur);
+  if (typeof dur === "string") {
+    const parts = dur.trim().split(":").map((p) => parseInt(p, 10));
+    if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) return parts[0] * 60 + parts[1];
+    if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  }
+  return 0;
+}
+
+function formatLrcTimestamp(ms: number): string {
+  const totalSec = Math.max(0, ms / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = Math.floor(totalSec % 60);
+  const centis = Math.floor((ms % 1000) / 10);
+  return `[${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(centis).padStart(2, "0")}]`;
+}
+
+async function fetchLyricsFromLrclib(title: string, artist: string, durationSec: number): Promise<{ lyrics: string; synced: boolean } | null> {
+  const headers = { "User-Agent": "AeroMusicStreamer/2.0.0 (https://github.com/han734/AeroMusic)" };
+  try {
+    // 1. Exact lookup when duration is known
+    if (durationSec > 0) {
+      const exactUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}&duration=${durationSec}`;
+      const exactRes = await fetch(exactUrl, { headers, signal: AbortSignal.timeout(4500) });
+      if (exactRes.ok) {
+        const item = await exactRes.json() as any;
+        if (item?.syncedLyrics) return { lyrics: item.syncedLyrics, synced: true };
+        if (item?.plainLyrics) return { lyrics: item.plainLyrics, synced: false };
+      }
+    }
+
+    // 2. Structured search, then broad search
+    const searchUrls = [
+      `https://lrclib.net/api/search?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}`,
+      `https://lrclib.net/api/search?q=${encodeURIComponent(`${artist} ${title}`)}`
+    ];
+    let bestPlain: string | null = null;
+    for (const url of searchUrls) {
+      const res = await fetch(url, { headers, signal: AbortSignal.timeout(4500) });
+      if (!res.ok) continue;
+      const list = await res.json() as any[];
+      if (!Array.isArray(list) || list.length === 0) continue;
+
+      const syncedCandidates = list.filter((x) => typeof x?.syncedLyrics === "string" && x.syncedLyrics.trim().length > 0);
+      if (syncedCandidates.length > 0) {
+        if (durationSec > 0) {
+          syncedCandidates.sort((a, b) => Math.abs((a.duration || durationSec) - durationSec) - Math.abs((b.duration || durationSec) - durationSec));
+        }
+        return { lyrics: syncedCandidates[0].syncedLyrics, synced: true };
+      }
+      if (!bestPlain) {
+        const plainMatch = list.find((x) => typeof x?.plainLyrics === "string" && x.plainLyrics.trim().length > 0);
+        if (plainMatch) bestPlain = plainMatch.plainLyrics;
+      }
+    }
+    if (bestPlain) return { lyrics: bestPlain, synced: false };
+  } catch {}
+  return null;
+}
+
+async function fetchLyricsFromYTMusic(videoId: string): Promise<{ lyrics: string; synced: boolean } | null> {
+  if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return null;
+  const ctx = { client: { clientName: "WEB_REMIX", clientVersion: "1.20240724.01.00", hl: "en", gl: "US" } };
+  const ytHeaders = {
+    "Content-Type": "application/json",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+    "Origin": "https://music.youtube.com",
+    "Referer": "https://music.youtube.com/"
+  };
+  try {
+    const nextRes = await fetch("https://music.youtube.com/youtubei/v1/next?prettyPrint=false", {
+      method: "POST",
+      headers: ytHeaders,
+      body: JSON.stringify({ context: ctx, videoId }),
+      signal: AbortSignal.timeout(4500)
+    });
+    if (!nextRes.ok) return null;
+    const nextData = await nextRes.json() as any;
+    const tabs = nextData?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer?.tabs || [];
+    let lyricsBrowseId: string | null = null;
+    for (const t of tabs) {
+      const ep = t?.tabRenderer?.endpoint?.browseEndpoint;
+      if (ep?.browseId && (ep?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType === "MUSIC_PAGE_TYPE_TRACK_LYRICS" || /lyrics/i.test(t?.tabRenderer?.title || ""))) {
+        lyricsBrowseId = ep.browseId;
+        break;
+      }
+    }
+    if (!lyricsBrowseId) return null;
+
+    const browseRes = await fetch("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false", {
+      method: "POST",
+      headers: ytHeaders,
+      body: JSON.stringify({ context: ctx, browseId: lyricsBrowseId }),
+      signal: AbortSignal.timeout(4500)
+    });
+    if (!browseRes.ok) return null;
+    const browseData = await browseRes.json() as any;
+    const contents = browseData?.contents?.sectionListRenderer?.contents || [];
+    for (const sec of contents) {
+      // Timed / synced lyrics if available
+      const timed = sec?.musicTimedLyricsRenderer?.timedLyricsData;
+      if (Array.isArray(timed) && timed.length > 0) {
+        const lrcLines = timed
+          .filter((cue: any) => cue?.lyricLine && cue?.cueRange?.startTimeMilliseconds !== undefined)
+          .map((cue: any) => `${formatLrcTimestamp(Number(cue.cueRange.startTimeMilliseconds))} ${String(cue.lyricLine).trim()}`);
+        if (lrcLines.length > 0) return { lyrics: lrcLines.join("\n"), synced: true };
+      }
+      // Plain lyrics
+      const runs = sec?.musicDescriptionShelfRenderer?.description?.runs;
+      if (Array.isArray(runs)) {
+        const text = runs.map((r: any) => r.text || "").join("").trim();
+        if (text && text.length > 20) return { lyrics: text, synced: false };
+      }
+    }
+  } catch {}
+  return null;
+}
+
+async function fetchLyricsFromLyricsOvh(title: string, artist: string): Promise<{ lyrics: string; synced: boolean } | null> {
+  const primaryArtist = artist.split(/[,&]|feat\.|ft\./i)[0].trim();
+  if (!primaryArtist || !title) return null;
+  try {
+    const res = await fetch(`https://api.lyrics.ovh/v1/${encodeURIComponent(primaryArtist)}/${encodeURIComponent(title)}`, {
+      signal: AbortSignal.timeout(4000)
+    });
+    if (!res.ok) return null;
+    const data = await res.json() as any;
+    if (data?.lyrics && typeof data.lyrics === "string" && data.lyrics.trim().length > 20) {
+      return { lyrics: data.lyrics.trim(), synced: false };
+    }
+  } catch {}
+  return null;
+}
+
+async function translateLyricsPreservingTimestamps(lyrics: string, translateTo: string): Promise<string | null> {
+  const langMap: Record<string, string> = {
+    french: "fr", spanish: "es", hindi: "hi", japanese: "ja", german: "de",
+    italian: "it", korean: "ko", tamil: "ta", telugu: "te", malayalam: "ml",
+    english: "en", vietnamese: "vi", portuguese: "pt", arabic: "ar"
+  };
+  const langCode = langMap[translateTo.toLowerCase()] || translateTo;
+
+  const rawLines = lyrics.split("\n");
+  const parsed = rawLines.map((line) => {
+    const trimmed = line.trim();
+    const lrcMatch = trimmed.match(/^(\[\d{2,}:\d{2}(?:[\.:]\d{2,3})?\])\s*(.*)$/);
+    if (lrcMatch) {
+      return { prefix: lrcMatch[1] + " ", text: lrcMatch[2].trim(), keepAsIs: false };
+    }
+    if (!trimmed || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+      return { prefix: "", text: trimmed, keepAsIs: true };
+    }
+    return { prefix: "", text: trimmed, keepAsIs: false };
+  });
+
+  const translatableIndices: number[] = [];
+  parsed.forEach((p, idx) => {
+    if (!p.keepAsIs && p.text.length > 0) translatableIndices.push(idx);
+  });
+
+  if (translatableIndices.length === 0) return null;
+
+  const translatedLines = new Map<number, string>();
+  const chunkSize = 20;
+  for (let i = 0; i < translatableIndices.length; i += chunkSize) {
+    const batchIdx = translatableIndices.slice(i, i + chunkSize);
+    const batchText = batchIdx.map((idx) => parsed[idx].text).join("\n");
+    try {
+      const transUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(langCode)}&dt=t`;
+      const transRes = await fetch(transUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+        body: `q=${encodeURIComponent(batchText)}`,
+        signal: AbortSignal.timeout(6000)
+      });
+      if (!transRes.ok) continue;
+      const transData = await transRes.json() as any;
+      if (Array.isArray(transData?.[0])) {
+        const joined = transData[0].map((x: any) => x?.[0] || "").join("");
+        const splitOut = joined.split("\n");
+        batchIdx.forEach((origIdx, offset) => {
+          translatedLines.set(origIdx, (splitOut[offset] || parsed[origIdx].text).trim());
+        });
+      }
+    } catch {}
+  }
+
+  if (translatedLines.size === 0) return null;
+
+  const rebuilt = parsed.map((p, idx) => {
+    if (p.keepAsIs) return p.text;
+    const tr = translatedLines.get(idx) ?? p.text;
+    return `${p.prefix}${tr}`;
+  });
+
+  return `[Translated to ${translateTo}]\n\n` + rebuilt.join("\n");
+}
+
 app.post("/api/lyrics", async (req, res) => {
+  const { title, artist, translateTo, videoId, duration } = req.body;
+  if (!title || !artist) {
+    return res.status(400).json({ error: "Title and artist are required" });
+  }
+
+  const cleanTitle = cleanMetaForLyrics(title);
+  const cleanArtist = cleanMetaForLyrics(artist);
+  const durationSec = parseDurationToSeconds(duration);
+  const cacheKey = `${videoId || ""}|${cleanArtist.toLowerCase()}|${cleanTitle.toLowerCase()}`;
+
+  let entry = lyricsResultCache.get(cacheKey);
+  if (!entry || Date.now() - entry.cachedAt > 6 * 3600_000) {
+    console.log(`[Lyrics] Resolving "${cleanTitle}" by ${cleanArtist} (dur=${durationSec}s, vid=${videoId || "none"})`);
+    let found: { lyrics: string; synced: boolean; source: string } | null = null;
+
+    // 1. LRCLIB (best for synced LRC)
+    const lrcRes = await fetchLyricsFromLrclib(cleanTitle, cleanArtist, durationSec);
+    if (lrcRes?.synced) {
+      found = { ...lrcRes, source: "LRCLIB (Synced)" };
+    } else {
+      // 2. YouTube Music native lyrics (covers regional/Indian/K-Pop/J-Pop & timed lyrics!)
+      const ytRes = videoId ? await fetchLyricsFromYTMusic(String(videoId)) : null;
+      if (ytRes?.synced) {
+        found = { ...ytRes, source: "YouTube Music (Synced)" };
+      } else if (lrcRes) {
+        found = { ...lrcRes, source: "LRCLIB" };
+      } else if (ytRes) {
+        found = { ...ytRes, source: "YouTube Music" };
+      } else {
+        // 3. Lyrics.ovh fallback
+        const ovhRes = await fetchLyricsFromLyricsOvh(cleanTitle, cleanArtist);
+        if (ovhRes) {
+          found = { ...ovhRes, source: "Lyrics.ovh" };
+        }
+      }
+    }
+
+    const isReal = !!found;
+    const lyricsText = found
+      ? found.lyrics
+      : `[Instrumental / Lyrics Unavailable]\n\nNo verified lyrics were found for "${cleanTitle}" by ${cleanArtist}.\nEnjoy the music!`;
+    const meaning = isReal
+      ? `"${cleanTitle}" by ${cleanArtist} (${found!.source}).`
+      : `No lyrics metadata available for "${cleanTitle}" by ${cleanArtist}.`;
+
+    entry = {
+      lyrics: lyricsText,
+      meaning,
+      isReal,
+      isSynced: !!found?.synced,
+      source: found?.source || "None",
+      cachedAt: Date.now()
+    };
+    lyricsResultCache.set(cacheKey, entry);
+  }
+
+  let translation: string | null = null;
+  if (translateTo && entry.isReal) {
+    const trKey = `${cacheKey}|${String(translateTo).toLowerCase()}`;
+    const cachedTr = lyricsTranslationCache.get(trKey);
+    if (cachedTr && Date.now() - cachedTr.cachedAt < 6 * 3600_000) {
+      translation = cachedTr.translation;
+    } else {
+      translation = await translateLyricsPreservingTimestamps(entry.lyrics, String(translateTo));
+      if (translation) {
+        lyricsTranslationCache.set(trKey, { translation, cachedAt: Date.now() });
+      }
+    }
+  }
+
+  return res.json({
+    success: true,
+    lyrics: entry.lyrics,
+    meaning: entry.meaning,
+    translation,
+    isReal: entry.isReal,
+    isSynced: entry.isSynced,
+    source: entry.source
+  });
+});
+
+app.post("/api/_legacy_lyrics_unused", async (req, res) => {
   const { title, artist, translateTo } = req.body;
   if (!title || !artist) {
     return res.status(400).json({ error: "Title and artist are required" });
