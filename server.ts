@@ -1250,7 +1250,7 @@ function findFfmpegBinary(): string | null {
 
 function downloadTrackForOfflineCache(track: any): Promise<{ success: boolean; offlineFile?: string; error?: string }> {
   return new Promise((resolve) => {
-    const trackId = String(track.id || "").trim();
+    const trackId = sanitizeTrackId(String(track.id || ""));
     if (!trackId) {
       resolve({ success: false, error: "Track id is missing." });
       return;
@@ -1353,9 +1353,33 @@ function downloadTrackForOfflineCache(track: any): Promise<{ success: boolean; o
       execEnv.Path = newPath;
     }
 
-    const tryNext = (index: number) => {
+    if (false) { const _unusedTry = (index: number) => {
+      if (false) {
       if (index >= candidates.length) {
-        const errorMsg = "yt-dlp could not be found in process.resourcesPath/tools/bin/yt-dlp.exe or system PATH. Please ensure it is bundled or installed.";
+        }
+    }}; }
+    const tryNext = async (index: number) => {
+      if (index >= candidates.length) {
+        try {
+          const mirror = await getYtStreamUrl(trackId);
+          if (mirror?.url) {
+            const resp = await fetch(mirror.url, { signal: AbortSignal.timeout(60000) });
+            if (resp.ok) {
+              const buf = Buffer.from(await resp.arrayBuffer());
+              if (buf.length > 4096) {
+                const ext = mirror.mimeType?.includes("webm") ? "webm" : "m4a";
+                const outPath = path.join(offlineAudioDir, `${trackId}.${ext}`);
+                fs.writeFileSync(outPath, buf);
+                console.log(`[Download] Cached via mirror fallback: ${track.title} (${trackId}.${ext})`);
+                resolve({ success: true, offlineFile: `/api/offline-audio/${encodeURIComponent(trackId)}` });
+                return;
+              }
+            }
+          }
+        } catch (mirrorErr: any) {
+          console.warn(`[Download] Mirror fallback failed for ${trackId}:`, mirrorErr?.message || mirrorErr);
+        }
+        const errorMsg = "yt-dlp could not download this track and mirror fallback was unavailable.";
         console.warn(`[Download] ${errorMsg}`);
         resolve({ success: false, error: errorMsg });
         return;

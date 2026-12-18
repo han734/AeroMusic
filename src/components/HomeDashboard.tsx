@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { Play, Pause, Heart, Clock, Music, Sparkles, Download, Check, Trash2, TrendingUp, Globe, MapPin, Compass, Flame, FolderArchive, FileDown, CheckCircle, Radio, Camera, Sliders, Volume2, Zap, Layers, RefreshCw, ExternalLink, Lock, Unlock } from "lucide-react";
-import JSZip from "jszip";
+import { exportPlaylistAsM3U, exportPlaylistAsZIP } from "../lib/exportUtils";
 import { Track, Playlist } from "../types";
 import { aeroFetch, saveApiBaseUrl, getPlaceholderUrl, getApiBaseUrl } from "../lib/api";
 import { getUserListeningProfile, getDaylistMeta, getDailyMixMeta } from "../lib/recommendationEngine";
@@ -453,30 +453,18 @@ export default function HomeDashboard({
     return () => clearInterval(timer);
   }, [selectedPlaylist]);
 
-  const handleExportM3U = (playlistName: string, tracks: Track[]) => {
+  const handleExportM3U = async (playlistName: string, tracks: Track[]) => {
     if (tracks.length === 0) {
       alert("This playlist has no tracks to export.");
       return;
     }
-    let m3uContent = "#EXTM3U\n";
-    const apiBase = getApiBaseUrl() || window.location.origin;
-
-    tracks.forEach((track) => {
-      const parts = track.duration.split(":").map(Number);
-      const durationSec = parts.length === 2 ? parts[0] * 60 + parts[1] : 180;
-      m3uContent += `#EXTINF:${durationSec},${track.artist} - ${track.title}\n`;
-      m3uContent += `${apiBase}/api/stream/${track.id}\n`;
-    });
-
-    const blob = new Blob([m3uContent], { type: "text/m3u" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${playlistName.toLowerCase().replace(/[^a-z0-9_-]/gi, "_")}.m3u`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    try {
+      const savedPath = await exportPlaylistAsM3U(playlistName, tracks);
+      if (savedPath) alert(`Saved M3U playlist to ${savedPath}`);
+    } catch (err) {
+      console.error("M3U export failed:", err);
+      alert("Failed to export M3U playlist.");
+    }
   };
 
   const handleExportZIP = async (playlistName: string, tracks: Track[]) => {
@@ -487,61 +475,10 @@ export default function HomeDashboard({
 
     setIsExportingZip(playlistName);
     try {
-      const zip = new JSZip();
-      const date = new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
-
-      // 1. Human-readable tracklist
-      let tracklist = `AeroMusic Playlist Export\n`;
-      tracklist += `Playlist: ${playlistName}\n`;
-      tracklist += `Exported: ${date}\n`;
-      tracklist += `Total Tracks: ${tracks.length}\n`;
-      tracklist += `${"-".repeat(60)}\n\n`;
-      tracks.forEach((t, i) => {
-        tracklist += `${String(i + 1).padStart(3, " ")}. ${t.title}\n`;
-        tracklist += `      Artist : ${t.artist}\n`;
-        tracklist += `      Album  : ${t.album || "—"}\n`;
-        tracklist += `      Genre  : ${t.genre || "—"}\n`;
-        tracklist += `      Length : ${t.duration || "—"}\n\n`;
-      });
-      zip.file("tracklist.txt", tracklist);
-
-      // 2. M3U playlist (importable into VLC, Winamp, foobar2000, etc.)
-      let m3u = "#EXTM3U\n";
-      m3u += `#PLAYLIST:${playlistName}\n\n`;
-      tracks.forEach((t) => {
-        const parts = (t.duration || "3:30").split(":").map(Number);
-        const secs = parts.length === 2 ? parts[0] * 60 + parts[1] : 210;
-        m3u += `#EXTINF:${secs},${t.artist} - ${t.title}\n`;
-        m3u += `# Search: ${t.artist} ${t.title} on YouTube\n`;
-        m3u += `${t.artist} - ${t.title}.mp3\n\n`;
-      });
-      zip.file("playlist.m3u", m3u);
-
-      // 3. README
-      const readme = [
-        `AeroMusic Offline Bundle — "${playlistName}"`,
-        `Exported on ${date}`,
-        "",
-        "Contents:",
-        "  tracklist.txt  — Full song list with artist, album and duration info",
-        "  playlist.m3u   — Import this into VLC, foobar2000, Winamp or any media player",
-        "",
-        "Note: AeroMusic streams music live via YouTube. To get actual MP3 files,",
-        "use a tool like yt-dlp or Soundiiz with the tracklist above.",
-        "",
-        `Total: ${tracks.length} tracks`,
-      ].join("\n");
-      zip.file("README.txt", readme);
-
-      const content = await zip.generateAsync({ type: "blob" });
-      const url = URL.createObjectURL(content);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${playlistName.toLowerCase().replace(/[^a-z0-9_-]/gi, "_")}_playlist.zip`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      const { savedPath, includedAudioCount } = await exportPlaylistAsZIP(playlistName, tracks, downloadedTracks);
+      if (savedPath) {
+        alert(`Saved ZIP (${includedAudioCount}/${tracks.length} audio tracks) to ${savedPath}`);
+      }
     } catch (err) {
       console.error("Zipping failed:", err);
       alert("Failed to compile ZIP archive.");

@@ -18,8 +18,7 @@ import {
 } from "lucide-react";
 import { Track, Playlist } from "../types";
 import PlaylistCover from "./PlaylistCover";
-import JSZip from "jszip";
-import { getApiBaseUrl } from "../lib/api";
+import { exportPlaylistAsM3U, exportPlaylistAsZIP } from "../lib/exportUtils";
 import { useAllowExplicit, filterExplicitTracks } from "../lib/contentFilter";
 import ExplicitBadge from "./ExplicitBadge";
 
@@ -192,40 +191,18 @@ export default function MyLibrary({
     setShowCreateForm(false);
   };
 
-  const handleExportM3U = (playlistName: string, tracks: Track[]) => {
+  const handleExportM3U = async (playlistName: string, tracks: Track[]) => {
     if (tracks.length === 0) {
       alert("This item has no tracks to export.");
       return;
     }
-    let m3uContent = "#EXTM3U\n";
-    const apiBase = getApiBaseUrl() || window.location.origin;
-
-    tracks.forEach((track) => {
-      let durationSec = 180;
-      if (track.duration && typeof track.duration === "string" && track.duration.includes(":")) {
-        const parts = track.duration.split(":").map(Number);
-        if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
-          durationSec = parts[0] * 60 + parts[1];
-        }
-      } else if (track.duration && typeof track.duration === "number") {
-        durationSec = Math.floor(track.duration);
-      }
-      
-      const artist = track.artist || "Unknown Artist";
-      const title = track.title || "Unknown Title";
-      m3uContent += `#EXTINF:${durationSec},${artist} - ${title}\n`;
-      m3uContent += `${apiBase}/api/stream/${track.id}\n`;
-    });
-
-    const blob = new Blob([m3uContent], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${playlistName.toLowerCase().replace(/[^a-z0-9_-]/gi, "_")}.m3u`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    try {
+      const savedPath = await exportPlaylistAsM3U(playlistName, tracks);
+      if (savedPath) alert(`Saved M3U playlist to ${savedPath}`);
+    } catch (err) {
+      console.error("M3U export failed:", err);
+      alert("Failed to export M3U playlist.");
+    }
   };
 
   const handleExportZIP = async (playlistName: string, tracks: Track[]) => {
@@ -236,57 +213,10 @@ export default function MyLibrary({
 
     setIsExportingZip(playlistName);
     try {
-      const zip = new JSZip();
-      
-      // Fetch files sequentially or in small chunks to avoid overloading the connection
-      for (const track of tracks) {
-        let mp3Data: Blob | Uint8Array;
-        
-        // Find if this track exists in downloadedTracks or has offlineFile
-        const offlineMatch = downloadedTracks.find(t => 
-          t.id === track.id || 
-          (t.title?.toLowerCase().trim() === track.title?.toLowerCase().trim() && 
-           t.artist?.toLowerCase().trim() === track.artist?.toLowerCase().trim())
-        );
-        
-        if (offlineMatch?.offlineReady && offlineMatch.offlineFile) {
-          try {
-            // Fetch the real MP3 file bytes from the server's cache
-            const isElectron = typeof window !== "undefined" && (
-              window.navigator.userAgent.toLowerCase().includes("electron") ||
-              !!(window as any).electronAPI
-            );
-            const resolvedUrl = offlineMatch.offlineFile.startsWith("http")
-              ? offlineMatch.offlineFile
-              : `${(isElectron && offlineMatch.offlineFile.startsWith("/api/offline-audio")) ? "http://localhost:3000" : (getApiBaseUrl() || "")}${offlineMatch.offlineFile}`;
-
-            const res = await fetch(resolvedUrl);
-            if (res.ok) {
-              mp3Data = await res.blob();
-            } else {
-              throw new Error(`HTTP error ${res.status}`);
-            }
-          } catch (err) {
-            console.warn(`Could not fetch offline file for "${track.title}", falling back to placeholder:`, err);
-            mp3Data = generateDummyMp3Bytes(track.title, track.artist, track.album || "AeroMusic");
-          }
-        } else {
-          mp3Data = generateDummyMp3Bytes(track.title, track.artist, track.album || "AeroMusic");
-        }
-        
-        const filename = `${track.artist} - ${track.title}.mp3`;
-        zip.file(filename, mp3Data);
+      const { savedPath, includedAudioCount } = await exportPlaylistAsZIP(playlistName, tracks, downloadedTracks);
+      if (savedPath) {
+        alert(`Saved ZIP (${includedAudioCount}/${tracks.length} audio tracks) to ${savedPath}`);
       }
-
-      const content = await zip.generateAsync({ type: "blob" });
-      const url = URL.createObjectURL(content);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${playlistName.toLowerCase().replace(/[^a-z0-9_-]/gi, "_")}_bundle.zip`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
     } catch (err) {
       console.error("Zipping failed:", err);
       alert("Failed to build ZIP archive.");

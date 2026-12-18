@@ -24,6 +24,7 @@ import ShareSongModal from "./components/ShareSongModal";
 import { Track, Playlist, UserProfile, ListeningStats, SupportTicket, SystemAnnouncement } from "./types";
 import { aeroFetch, getWebSocketUrl, getApiBaseUrl, probeEndpoint, saveApiBaseUrl, CLOUD_API_ENDPOINT } from "./lib/api";
 import { preloadNextTrack } from "./lib/streamPreloader";
+import { isUnresolvedTrackId, resolveTrackVideoId } from "./lib/exportUtils";
 import { initOfflineStorage, saveTrackOffline, getLocalTrackUri } from "./lib/offlineStorage";
 import { resolveBestYouTubeTrack } from "./lib/youtubeResolver";
 import { recordListeningHistory } from "./lib/recommendationEngine";
@@ -1047,14 +1048,14 @@ export default function App() {
     });
 
     try {
-      // 3. Resolve audio stream ID if needed
+      // 3. Resolve audio stream ID if needed (including Spotify, dynamic, and pending imports)
       let resolvedId = track.id;
       setDownloadProgress(prev => prev ? { ...prev, percent: 15, statusText: "Resolving stream..." } : null);
 
-      if (track.id.startsWith("itunes-") || track.id.startsWith("saavn-") || track.id.startsWith("deezer-")) {
+      if (isUnresolvedTrackId(track.id)) {
         try {
-          const videoId = await resolveBestYouTubeTrack(track.title, track.artist, track.duration);
-          if (videoId) {
+          const videoId = await resolveTrackVideoId(track);
+          if (videoId && !isUnresolvedTrackId(videoId)) {
             resolvedId = videoId;
           } else {
             throw new Error("Could not resolve stream ID");
@@ -1063,12 +1064,6 @@ export default function App() {
           if (abortController.signal.aborted) return;
           console.error("Error resolving track for download:", err);
           throw err;
-        }
-      } else {
-        try {
-          await resolveBestYouTubeTrack(track.title, track.artist, track.duration);
-        } catch (err) {
-          // Metadata recording fallback
         }
       }
 
@@ -1103,17 +1098,32 @@ export default function App() {
 
       if (abortController.signal.aborted) return;
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({ success: false }));
+      let directDownloadUrl: string | null = null;
       if (!data.success) {
-        throw new Error(data.error || "The offline cache could not be created for this track.");
+        if (Capacitor.isNativePlatform()) {
+          // Fallback on Android: resolve a direct mirror stream URL and save directly to phone storage
+          try {
+            const sRes = await aeroFetch(`/api/stream-url?id=${encodeURIComponent(resolvedId)}`, { signal: abortController.signal });
+            const sData = await sRes.json().catch(() => null);
+            if (sData?.success && (sData.directUrl || sData.url)) {
+              directDownloadUrl = sData.directUrl || `${getApiBaseUrl() || ""}${sData.url}`;
+            }
+          } catch {}
+        }
+        if (!directDownloadUrl) {
+          throw new Error(data.error || "The offline cache could not be created for this track.");
+        }
       }
 
       // ─── Android/Native Local Storage Sync ───
-      // Stream bytes from server into device filesystem with byte-level progress
-      if (Capacitor.isNativePlatform() && data.offlineFile) {
-        const serverUrl = data.offlineFile.startsWith("http")
-          ? data.offlineFile
-          : `${getApiBaseUrl() || ""}${data.offlineFile}`;
+      // Stream bytes from server (or direct mirror) into device filesystem with byte-level progress
+      if (Capacitor.isNativePlatform() && (data.offlineFile || directDownloadUrl)) {
+        const serverUrl = directDownloadUrl || (
+          data.offlineFile.startsWith("http")
+            ? data.offlineFile
+            : `${getApiBaseUrl() || ""}${data.offlineFile}`
+        );
 
         setDownloadProgress(prev => prev ? { ...prev, percent: 50, statusText: "Syncing to device storage..." } : null);
 
@@ -1254,10 +1264,10 @@ export default function App() {
       setBulkDownloadProgress(prev => prev ? { ...prev, current: i + 1 } : null);
 
       let resolvedId = track.id;
-      if (track.id.startsWith("itunes-") || track.id.startsWith("saavn-") || track.id.startsWith("deezer-")) {
+      if (isUnresolvedTrackId(track.id)) {
         try {
-          const videoId = await resolveBestYouTubeTrack(track.title, track.artist, track.duration);
-          if (videoId) resolvedId = videoId;
+          const videoId = await resolveTrackVideoId(track);
+          if (videoId && !isUnresolvedTrackId(videoId)) resolvedId = videoId;
         } catch (err) {
           console.error(`Bulk download resolve error for "${track.title}":`, err);
         }
@@ -1269,27 +1279,40 @@ export default function App() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ track: { ...track, id: resolvedId } })
         });
-        const data = await response.json();
+        const data = await response.json().catch(() => ({ success: false }));
+        let nativeSaved = false;
 
-        if (data.success && Capacitor.isNativePlatform() && data.offlineFile) {
-          const serverUrl = data.offlineFile.startsWith("http")
-            ? data.offlineFile
-            : `${getApiBaseUrl() || ""}${data.offlineFile}`;
-          try {
-            await saveTrackOffline(resolvedId, serverUrl);
-          } catch (syncErr) {
-            console.warn(`[BulkDownload] Failed to sync ${resolvedId} to phone storage:`, syncErr);
+        if (Capacitor.isNativePlatform()) {
+          let downloadTarget = data?.offlineFile
+            ? (data.offlineFile.startsWith("http") ? data.offlineFile : `${getApiBaseUrl() || ""}${data.offlineFile}`)
+            : null;
+          if (!downloadTarget) {
+            try {
+              const sRes = await aeroFetch(`/api/stream-url?id=${encodeURIComponent(resolvedId)}`);
+              const sData = await sRes.json().catch(() => null);
+              if (sData?.success && (sData.directUrl || sData.url)) {
+                downloadTarget = sData.directUrl || `${getApiBaseUrl() || ""}${sData.url}`;
+              }
+            } catch {}
+          }
+          if (downloadTarget) {
+            try {
+              await saveTrackOffline(resolvedId, downloadTarget);
+              nativeSaved = true;
+            } catch (syncErr) {
+              console.warn(`[BulkDownload] Failed to sync ${resolvedId} to phone storage:`, syncErr);
+            }
           }
         }
 
         const trackToDownload = {
           ...track,
           id: resolvedId,
-          offlineReady: Boolean(data.success),
+          offlineReady: Boolean(data.success || nativeSaved),
           offlineFile: data.offlineFile || undefined,
         };
         downloadedTracksList.push(trackToDownload);
-        if (data.success) savedCount++;
+        if (data.success || nativeSaved) savedCount++;
       } catch (err) {
         console.error(`Bulk download failed for "${track.title}":`, err);
       }
