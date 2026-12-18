@@ -2300,6 +2300,380 @@ app.post("/api/recommendations/personalized", async (req, res) => {
   });
 });
 
+// ═══════════════════════════════════════════════════════════════════════════════
+// 3c. HYBRID RADIO ENGINE: Live FM Directory (Radio Browser + TamilRadios) & Personalized Seed Radio
+// ═══════════════════════════════════════════════════════════════════════════════
+interface FmStation {
+  id: string;
+  name: string;
+  streamUrl: string;
+  logo: string;
+  country: string;
+  language: string;
+  genre: string;
+  bitrate: number;
+  codec: string;
+  isHls: boolean;
+  isHttps: boolean;
+  source: "tamilradios" | "radiobrowser";
+}
+
+const fmRadioCache = new Map<string, { stations: FmStation[]; cachedAt: number }>();
+let tamilRadiosCache: { stations: FmStation[]; cachedAt: number } | null = null;
+const RADIO_BROWSER_MIRRORS = [
+  "https://de1.api.radio-browser.info",
+  "https://fi1.api.radio-browser.info",
+  "https://at1.api.radio-browser.info"
+];
+
+async function fetchTamilRadiosDirectory(): Promise<FmStation[]> {
+  if (tamilRadiosCache && Date.now() - tamilRadiosCache.cachedAt < 30 * 60 * 1000) {
+    return tamilRadiosCache.stations;
+  }
+
+  const collected: FmStation[] = [];
+  const seenUrls = new Set<string>();
+
+  for (const pagePath of ["/", "/page/2"]) {
+    try {
+      const res = await fetch(`https://www.tamilradios.com${pagePath}`, {
+        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AeroMusic/1.0" },
+        signal: AbortSignal.timeout(7000)
+      });
+      if (!res.ok) continue;
+      const html = (await res.text()).replace(/\\"/g, '"');
+      const regex = /"slug":"([^"]+)","name":"([^"]+)",[^}]*?"genre":"([^"]*)","country":"([^"]*)","is_active":(true|false),"url":"([^"]*)","web_stream_url":"([^"]*)","image":"([^"]*)"/g;
+
+      let m: RegExpExecArray | null;
+      while ((m = regex.exec(html)) !== null) {
+        if (m[5] !== "true") continue;
+        const rawUrl = (m[7] || m[6] || "").replace(/\\u0026/g, "&").trim();
+        if (!rawUrl || !/^https?:\/\//i.test(rawUrl) || seenUrls.has(rawUrl)) continue;
+        seenUrls.add(rawUrl);
+
+        const rawImg = (m[8] || "").trim();
+        const logo = rawImg
+          ? rawImg.startsWith("http")
+            ? rawImg
+            : `https://www.tamilradios.com${rawImg}`
+          : "";
+
+        collected.push({
+          id: `tr-${m[1]}`,
+          name: m[2].trim(),
+          streamUrl: rawUrl,
+          logo,
+          country: m[4].trim() || "India",
+          language: "Tamil",
+          genre: m[3].trim() || "Tamil FM",
+          bitrate: 128,
+          codec: rawUrl.toLowerCase().includes(".m3u8") ? "HLS" : "MP3/AAC",
+          isHls: rawUrl.toLowerCase().includes(".m3u8"),
+          isHttps: rawUrl.toLowerCase().startsWith("https://"),
+          source: "tamilradios"
+        });
+      }
+    } catch (err: any) {
+      console.warn(`[Radio/TamilRadios] Fetch failed for ${pagePath}:`, err?.message || err);
+    }
+  }
+
+  if (collected.length > 0) {
+    tamilRadiosCache = { stations: collected, cachedAt: Date.now() };
+  }
+  return collected;
+}
+
+async function fetchRadioBrowserStations(params: {
+  q?: string;
+  language?: string;
+  country?: string;
+  limit?: number;
+}): Promise<FmStation[]> {
+  const q = (params.q || "").trim();
+  const language = (params.language || "").trim().toLowerCase();
+  const country = (params.country || "").trim().toUpperCase();
+  const limit = Math.min(Math.max(params.limit || 60, 10), 100);
+
+  const cacheKey = `${q}|${language}|${country}|${limit}`;
+  const cached = fmRadioCache.get(cacheKey);
+  if (cached && Date.now() - cached.cachedAt < 10 * 60 * 1000) {
+    return cached.stations;
+  }
+
+  const searchParams = new URLSearchParams({
+    limit: String(limit),
+    hidebroken: "true",
+    order: "clickcount",
+    reverse: "true"
+  });
+  if (q) searchParams.set("name", q);
+  if (language && language !== "all") searchParams.set("language", language);
+  if (country && country !== "ALL") searchParams.set("countrycode", country);
+
+  const endpointPath =
+    !q && language && language !== "all" && (!country || country === "ALL")
+      ? `/json/stations/bylanguage/${encodeURIComponent(language)}?limit=${limit}&hidebroken=true&order=clickcount&reverse=true`
+      : `/json/stations/search?${searchParams.toString()}`;
+
+  for (const mirror of RADIO_BROWSER_MIRRORS) {
+    try {
+      const res = await fetch(`${mirror}${endpointPath}`, {
+        headers: { "User-Agent": "AeroMusic/1.0" },
+        signal: AbortSignal.timeout(6500)
+      });
+      if (!res.ok) continue;
+      const raw = (await res.json()) as any[];
+      if (!Array.isArray(raw)) continue;
+
+      const stations: FmStation[] = raw
+        .filter((s) => s?.lastcheckok === 1 && (s?.url_resolved || s?.url))
+        .map((s) => {
+          const streamUrl = String(s.url_resolved || s.url).trim();
+          const isHls = Number(s.hls) === 1 || streamUrl.toLowerCase().includes(".m3u8");
+          return {
+            id: `rb-${s.stationuuid}`,
+            name: String(s.name || "Unknown Station").trim(),
+            streamUrl,
+            logo: String(s.favicon || "").trim(),
+            country: String(s.country || s.countrycode || "Global").trim(),
+            language: String(s.language || "").trim() || "Multi",
+            genre: String(s.tags || "").split(",").slice(0, 3).map((t) => t.trim()).filter(Boolean).join(", ") || "Live FM",
+            bitrate: Number(s.bitrate) || 128,
+            codec: isHls ? "HLS" : String(s.codec || "MP3").toUpperCase(),
+            isHls,
+            isHttps: streamUrl.toLowerCase().startsWith("https://"),
+            source: "radiobrowser"
+          };
+        });
+
+      fmRadioCache.set(cacheKey, { stations, cachedAt: Date.now() });
+      return stations;
+    } catch (err: any) {
+      console.warn(`[RadioBrowser] Mirror ${mirror} failed:`, err?.message || err);
+    }
+  }
+
+  return [];
+}
+
+app.get("/api/radio/fm", async (req, res) => {
+  const q = String(req.query.q || "").trim();
+  const language = String(req.query.language || "all").trim();
+  const country = String(req.query.country || "ALL").trim();
+  const source = String(req.query.source || "all").trim().toLowerCase();
+  const limit = Math.min(Math.max(parseInt(String(req.query.limit || "60"), 10) || 60, 10), 120);
+
+  const includeTamilRadios =
+    source === "tamilradios" ||
+    (source === "all" && (language.toLowerCase() === "tamil" || language.toLowerCase() === "all" || q.length > 0));
+  const includeRadioBrowser = source !== "tamilradios";
+
+  const [trStations, rbStations] = await Promise.all([
+    includeTamilRadios ? fetchTamilRadiosDirectory() : Promise.resolve([]),
+    includeRadioBrowser ? fetchRadioBrowserStations({ q, language, country, limit }) : Promise.resolve([])
+  ]);
+
+  let filteredTr = trStations;
+  if (q) {
+    const lowQ = q.toLowerCase();
+    filteredTr = filteredTr.filter(
+      (s) =>
+        s.name.toLowerCase().includes(lowQ) ||
+        s.genre.toLowerCase().includes(lowQ) ||
+        s.country.toLowerCase().includes(lowQ)
+    );
+  }
+  if (language.toLowerCase() !== "all" && language.toLowerCase() !== "tamil") {
+    filteredTr = [];
+  }
+
+  const merged: FmStation[] = [];
+  const seenStreams = new Set<string>();
+  for (const st of [...filteredTr, ...rbStations]) {
+    const key = st.streamUrl.toLowerCase();
+    if (seenStreams.has(key)) continue;
+    seenStreams.add(key);
+    merged.push(st);
+  }
+
+  return res.json({
+    success: true,
+    stations: merged.slice(0, limit),
+    counts: {
+      total: merged.length,
+      tamilRadios: filteredTr.length,
+      radioBrowser: rbStations.length
+    }
+  });
+});
+
+app.post("/api/radio/personalized", async (req, res) => {
+  const {
+    seedType = "personal",
+    seedTrack,
+    seedArtist = "",
+    seedQuery = "",
+    variety = "balanced",
+    likedTracks = [],
+    recentTracks = [],
+    topArtists = [],
+    topGenres = [],
+    dislikedKeys = [],
+    bannedArtists = [],
+    skippedKeys = [],
+    excludeIds = [],
+    allowExplicit = true,
+    limit = 25
+  } = req.body || {};
+
+  const limitVal = Math.min(Math.max(Number(limit) || 25, 10), 50);
+  const cleanKey = (title?: string, artist?: string) =>
+    `${String(title || "").toLowerCase().trim()}::${String(artist || "").toLowerCase().trim()}`;
+
+  const dislikedSet = new Set<string>(Array.isArray(dislikedKeys) ? dislikedKeys.map((k: string) => String(k).toLowerCase()) : []);
+  const bannedArtistSet = new Set<string>(Array.isArray(bannedArtists) ? bannedArtists.map((a: string) => String(a).toLowerCase().trim()) : []);
+  const skippedSet = new Set<string>(Array.isArray(skippedKeys) ? skippedKeys.map((k: string) => String(k).toLowerCase()) : []);
+  const excludeIdSet = new Set<string>(Array.isArray(excludeIds) ? excludeIds.map(String) : []);
+  const likedKeySet = new Set<string>(Array.isArray(likedTracks) ? likedTracks.map((t: any) => cleanKey(t.title, t.artist)) : []);
+  const recentKeySet = new Set<string>(Array.isArray(recentTracks) ? recentTracks.map((t: any) => cleanKey(t.title, t.artist)) : []);
+  const topArtistList: string[] = Array.isArray(topArtists) ? topArtists.filter(Boolean).slice(0, 6) : [];
+  const topGenreList: string[] = Array.isArray(topGenres) ? topGenres.filter(Boolean).slice(0, 4) : [];
+
+  const candidateMap = new Map<string, { track: any; score: number }>();
+  const addPool = (tracks: any[], baseScore: number) => {
+    for (const t of tracks || []) {
+      if (!t || !t.id || !t.title) continue;
+      if (excludeIdSet.has(String(t.id))) continue;
+      const key = cleanKey(t.title, t.artist);
+      if (dislikedSet.has(key)) continue;
+
+      const primaryArtist = String(t.artist || "").split(/[,&]|feat\.|ft\./i)[0].trim().toLowerCase();
+      if (primaryArtist && bannedArtistSet.has(primaryArtist)) continue;
+      if (!allowExplicit && (t.isExplicit || /\b(explicit|dirty)\b/i.test(String(t.title || "")))) continue;
+
+      let score = baseScore;
+      if (likedKeySet.has(key)) {
+        score += variety === "familiar" ? 35 : variety === "discovery" ? -40 : 10;
+      }
+      if (recentKeySet.has(key) && variety === "discovery") {
+        score -= 25;
+      }
+      if (skippedSet.has(key)) {
+        score -= 30;
+      }
+      if (topArtistList.some((a) => String(t.artist || "").toLowerCase().includes(a.toLowerCase()))) {
+        score += variety === "familiar" ? 25 : variety === "discovery" ? -10 : 12;
+      }
+
+      const existing = candidateMap.get(key);
+      if (!existing || score > existing.score) {
+        candidateMap.set(key, { track: t, score });
+      }
+    }
+  };
+
+  let seedLabel = "Personal Taste Radio";
+  try {
+    if (seedType === "track" && seedTrack?.title) {
+      seedLabel = `${seedTrack.title} Radio`;
+      if (seedTrack.id && !String(seedTrack.id).includes("-")) {
+        try {
+          const radio = await ytMusicGetTrackRadio(seedTrack.id, 25);
+          addPool(radio, 80);
+        } catch {}
+      }
+      const q1 = `${seedTrack.artist || ""} ${seedTrack.title}`.trim();
+      const q2 = seedTrack.artist ? `${seedTrack.artist} similar songs hits` : seedTrack.title;
+      const [s1, s2] = await Promise.all([ytMusicSearchSongs(q1, 15), ytMusicSearchSongs(q2, 15)]);
+      addPool(s1, variety === "familiar" ? 75 : 55);
+      addPool(s2, variety === "discovery" ? 70 : 50);
+    } else if (seedType === "artist" && seedArtist) {
+      seedLabel = `${seedArtist} Radio`;
+      const artistHits = await ytMusicSearchSongs(`${seedArtist} top songs`, 20);
+      addPool(artistHits, variety === "familiar" ? 85 : 55);
+      if (artistHits[0]?.id) {
+        try {
+          const radio = await ytMusicGetTrackRadio(artistHits[0].id, 25);
+          addPool(radio, variety === "discovery" ? 85 : 70);
+        } catch {}
+      }
+      const related = await ytMusicSearchSongs(`${seedArtist} radio mix`, 15);
+      addPool(related, 60);
+    } else if (seedType === "mood" && seedQuery) {
+      seedLabel = `${seedQuery} Radio`;
+      const moodTracks = await ytMusicGetCurated(seedQuery, 25);
+      addPool(moodTracks, 75);
+      const extra = await ytMusicSearchSongs(`${seedQuery} mix`, 15);
+      addPool(extra, 60);
+    } else {
+      // Personal Radio ("For You")
+      const anchorTrack = recentTracks?.[0] || likedTracks?.[0];
+      if (anchorTrack?.id && !String(anchorTrack.id).includes("-")) {
+        try {
+          const radio = await ytMusicGetTrackRadio(anchorTrack.id, 20);
+          addPool(radio, 75);
+        } catch {}
+      }
+      const queries: string[] = [];
+      if (topArtistList.length > 0) {
+        queries.push(`${topArtistList[0]} hits`);
+        if (topArtistList[1]) queries.push(`${topArtistList[1]} mix`);
+      }
+      if (topGenreList.length > 0) {
+        queries.push(`${topGenreList[0]} ${variety === "discovery" ? "indie new" : "top hits"}`);
+      }
+      if (queries.length === 0) queries.push("trending music hits", "chill pop hits");
+
+      const results = await Promise.all(queries.map((q) => ytMusicSearchSongs(q, 15).catch(() => [])));
+      results.forEach((list, idx) => addPool(list, 65 - idx * 5));
+    }
+  } catch (err: any) {
+    console.warn("[Radio/Personalized] Generation warning:", err?.message || err);
+  }
+
+  // Sort by score with slight jitter for fresh station spins
+  const scored = Array.from(candidateMap.values())
+    .map((entry) => ({
+      track: entry.track,
+      score: entry.score + Math.random() * (variety === "discovery" ? 18 : 10)
+    }))
+    .sort((a, b) => b.score - a.score);
+
+  // Spotify-style artist separation & repeat cap
+  const finalTracks: any[] = [];
+  const deferred: any[] = [];
+  const artistCounts = new Map<string, number>();
+  const maxPerArtist = variety === "familiar" ? 4 : 2;
+  let lastArtist = "";
+
+  for (const { track } of scored) {
+    if (finalTracks.length >= limitVal) break;
+    const art = String(track.artist || "").split(/[,&]|feat\.|ft\./i)[0].trim().toLowerCase();
+    const count = artistCounts.get(art) || 0;
+    if (count >= maxPerArtist) continue;
+    if (art && art === lastArtist) {
+      deferred.push(track);
+      continue;
+    }
+    finalTracks.push(track);
+    artistCounts.set(art, count + 1);
+    lastArtist = art;
+  }
+
+  for (const track of deferred) {
+    if (finalTracks.length >= limitVal) break;
+    finalTracks.push(track);
+  }
+
+  return res.json({
+    success: true,
+    seedLabel,
+    variety,
+    tracks: finalTracks
+  });
+});
+
 // 4. Smart Lyrics and Translation/Insight generator (using highly creative dynamic generation)
 // 4. Smart Lyrics and Translation/Insight generator (fetches real lyrics, falls back dynamically)
 // 4. Multi-Source Synced Lyrics & Timestamp-Preserving Translation Engine

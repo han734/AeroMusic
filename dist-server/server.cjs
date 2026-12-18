@@ -63781,7 +63781,7 @@ function hasExplicitBadge(renderer, title = "") {
   }
   return /[\(\[]\s*explicit\s*[\)\]]/i.test(title);
 }
-var DEFAULT_THUMBNAIL = "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop";
+var DEFAULT_THUMBNAIL = "";
 var YT_FILTER_SONGS = "EgWKAQIIAWoSEAUQDhAJEAMQBBAKEBUQEBAR";
 var YT_FILTER_ALBUMS = "EgWKAQIYAWoSEAUQDhAJEAMQBBAKEBUQEBAR";
 var YT_FILTER_ARTISTS = "EgWKAQIgAWoSEAUQDhAJEAMQBBAKEBUQEBAR";
@@ -64258,7 +64258,7 @@ function loadLocalSongs() {
       title: b.title,
       artist: b.artist,
       album: b.album,
-      thumbnail: "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
+      thumbnail: `https://i.ytimg.com/vi/${b.id}/hqdefault.jpg`,
       duration: b.duration,
       genre: b.genre
     });
@@ -64410,17 +64410,6 @@ function generateDynamicTrack(title, artist, genreHint) {
   }
   const index = Math.abs(hash) % youtubePool.length;
   const matchedId = youtubePool[index];
-  const coverPool = [
-    "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=300&h=300&fit=crop",
-    "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=300&h=300&fit=crop",
-    "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=300&h=300&fit=crop",
-    "https://images.unsplash.com/photo-1507838153414-b4b713384a76?w=300&h=300&fit=crop",
-    "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&h=300&fit=crop",
-    "https://images.unsplash.com/photo-1498038432885-c6f3f1b912ee?w=300&h=300&fit=crop",
-    "https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=300&h=300&fit=crop",
-    "https://images.unsplash.com/photo-1501386761578-eac5c94b800a?w=300&h=300&fit=crop"
-  ];
-  const coverIndex = Math.abs(hash) % coverPool.length;
   const mins = 2 + Math.abs(hash) % 3;
   const secs = String(Math.abs(hash) % 60).padStart(2, "0");
   const duration = `${mins}:${secs}`;
@@ -64429,7 +64418,7 @@ function generateDynamicTrack(title, artist, genreHint) {
     title: cleanTitle,
     artist: cleanArtist,
     album: genreHint ? `${genreHint} Masterclass` : `${cleanTitle} (Single)`,
-    thumbnail: coverPool[coverIndex],
+    thumbnail: `https://i.ytimg.com/vi/${matchedId}/hqdefault.jpg`,
     duration,
     genre: genreHint || "Pop / Acoustic"
   };
@@ -64485,6 +64474,40 @@ app.get("/api/curated", async (req, res) => {
     (s) => s.title?.toLowerCase().includes(q.toLowerCase()) || s.artist?.toLowerCase().includes(q.toLowerCase()) || s.genre?.toLowerCase().includes(q.toLowerCase())
   );
   res.json({ success: true, tracks: filtered.slice(0, limitVal) });
+});
+var playlistCoverCache = /* @__PURE__ */ new Map();
+app.post("/api/playlist-covers", async (req, res) => {
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  const covers = {};
+  const toFetch = [];
+  for (const item of items.slice(0, 40)) {
+    const id = String(item?.id || "").trim();
+    const query = String(item?.query || "").trim();
+    if (!id || !query) continue;
+    const cached = playlistCoverCache.get(id);
+    if (cached && Date.now() - cached.cachedAt < 6 * 36e5) {
+      if (cached.url) covers[id] = cached.url;
+    } else {
+      toFetch.push({ id, query });
+    }
+  }
+  for (let i = 0; i < toFetch.length; i += 6) {
+    const batch = toFetch.slice(i, i + 6);
+    await Promise.all(
+      batch.map(async ({ id, query }) => {
+        try {
+          const songs = await ytMusicSearchSongs(query, 1);
+          const url = songs?.[0]?.thumbnail || "";
+          if (url) {
+            covers[id] = url;
+            playlistCoverCache.set(id, { url, cachedAt: Date.now() });
+          }
+        } catch {
+        }
+      })
+    );
+  }
+  res.json({ success: true, covers });
 });
 app.post("/api/search", async (req, res) => {
   const { query, preferredGenres } = req.body;
@@ -65016,10 +65039,14 @@ function writeDownloadedTrackEntries(entries) {
   const filePath = getDownloadedTracksFilePath();
   import_fs.default.writeFileSync(filePath, JSON.stringify(entries, null, 2));
 }
+function sanitizeTrackId(id) {
+  return String(id || "").trim().replace(/[^a-zA-Z0-9_-]/g, "");
+}
 function findOfflineAudioFile(trackId) {
-  if (!trackId) return null;
+  const safeId = sanitizeTrackId(trackId);
+  if (!safeId) return null;
   const files = import_fs.default.existsSync(offlineAudioDir) ? import_fs.default.readdirSync(offlineAudioDir) : [];
-  const match = files.find((file) => file.startsWith(`${trackId}.`) && !file.endsWith(".part"));
+  const match = files.find((file) => file.startsWith(`${safeId}.`) && !file.endsWith(".part"));
   if (!match) return null;
   return import_path.default.join(offlineAudioDir, match);
 }
@@ -65065,7 +65092,8 @@ function findYtDlpBinary() {
     import_path.default.join(currentDirname, "tools", "bin"),
     import_path.default.join(currentDirname, "bin"),
     // 4. Custom directory override
-    process.env.YT_DLP_DIR || ""
+    process.env.YT_DLP_DIR || "",
+    !isWindows ? "/tmp" : ""
   ].filter(Boolean);
   if (process.env.YT_DLP_PATH && import_fs.default.existsSync(process.env.YT_DLP_PATH)) {
     return process.env.YT_DLP_PATH;
@@ -65140,7 +65168,7 @@ function findFfmpegBinary() {
 }
 function downloadTrackForOfflineCache(track) {
   return new Promise((resolve) => {
-    const trackId = String(track.id || "").trim();
+    const trackId = sanitizeTrackId(String(track.id || ""));
     if (!trackId) {
       resolve({ success: false, error: "Track id is missing." });
       return;
@@ -65183,7 +65211,7 @@ function downloadTrackForOfflineCache(track) {
       const ytDlpDir = import_path.default.dirname(discoveredYtDlp);
       extraEnvPaths.push(ytDlpDir);
     }
-    const metadataArgs = discoveredFfmpeg ? ["--add-metadata", "--embed-thumbnail", "--convert-thumbnails", "jpg"] : ["--add-metadata"];
+    const metadataArgs = ["--add-metadata", "--embed-thumbnail", "--convert-thumbnails", "jpg"];
     const baseArgs = [
       "--no-warnings",
       "--no-playlist",
@@ -65230,9 +65258,36 @@ function downloadTrackForOfflineCache(track) {
       execEnv.PATH = newPath;
       execEnv.Path = newPath;
     }
-    const tryNext = (index) => {
+    if (false) {
+      const _unusedTry = (index) => {
+        if (false) {
+          if (index >= candidates.length) {
+          }
+        }
+      };
+    }
+    const tryNext = async (index) => {
       if (index >= candidates.length) {
-        const errorMsg = "yt-dlp could not be found in process.resourcesPath/tools/bin/yt-dlp.exe or system PATH. Please ensure it is bundled or installed.";
+        try {
+          const mirror = await getYtStreamUrl(trackId);
+          if (mirror?.url) {
+            const resp = await fetch(mirror.url, { signal: AbortSignal.timeout(6e4) });
+            if (resp.ok) {
+              const buf = Buffer.from(await resp.arrayBuffer());
+              if (buf.length > 4096) {
+                const ext = mirror.mimeType?.includes("webm") ? "webm" : "m4a";
+                const outPath = import_path.default.join(offlineAudioDir, `${trackId}.${ext}`);
+                import_fs.default.writeFileSync(outPath, buf);
+                console.log(`[Download] Cached via mirror fallback: ${track.title} (${trackId}.${ext})`);
+                resolve({ success: true, offlineFile: `/api/offline-audio/${encodeURIComponent(trackId)}` });
+                return;
+              }
+            }
+          }
+        } catch (mirrorErr) {
+          console.warn(`[Download] Mirror fallback failed for ${trackId}:`, mirrorErr?.message || mirrorErr);
+        }
+        const errorMsg = "yt-dlp could not download this track and mirror fallback was unavailable.";
         console.warn(`[Download] ${errorMsg}`);
         resolve({ success: false, error: errorMsg });
         return;
@@ -65259,6 +65314,7 @@ function downloadTrackForOfflineCache(track) {
   });
 }
 var streamUrlCache = /* @__PURE__ */ new Map();
+var ytDlpBlockedUntil = 0;
 async function getPipedStreamUrl(videoId) {
   const instances = [
     "https://pipedapi.adminforge.de",
@@ -65318,12 +65374,58 @@ async function getInvidiousStreamUrl(videoId) {
     return null;
   }
 }
+var linuxYtDlpDownloadPromise = null;
+async function ensureLinuxYtDlp() {
+  const existing = findYtDlpBinary();
+  if (existing) return existing;
+  if (process.platform !== "linux") return null;
+  if (!linuxYtDlpDownloadPromise) {
+    linuxYtDlpDownloadPromise = (async () => {
+      const targetPath = "/tmp/yt-dlp";
+      try {
+        console.log("[yt-dlp] Downloading Linux yt-dlp binary for cloud stream extraction...");
+        const res = await fetch("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux", {
+          signal: AbortSignal.timeout(3e4),
+          redirect: "follow"
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length < 1e6) throw new Error("Downloaded binary too small");
+        import_fs.default.writeFileSync(targetPath, buf);
+        import_fs.default.chmodSync(targetPath, 493);
+        console.log("[yt-dlp] Linux binary ready at /tmp/yt-dlp");
+        return targetPath;
+      } catch (e) {
+        console.warn("[yt-dlp] Linux binary bootstrap failed:", e?.message || e);
+        linuxYtDlpDownloadPromise = null;
+        return null;
+      }
+    })();
+  }
+  return linuxYtDlpDownloadPromise;
+}
 async function getYtStreamUrl(videoId) {
   const cached = streamUrlCache.get(videoId);
   if (cached && cached.expiresAt > Date.now() + 6e4) {
-    return { url: cached.url, mimeType: cached.mimeType };
+    return { url: cached.url, mimeType: cached.mimeType, directEligible: cached.directEligible };
   }
-  const ytDlpPath = findYtDlpBinary();
+  const isRender = !!process.env.RENDER;
+  if (isRender) {
+    try {
+      const mirrorResult = await Promise.any([
+        getPipedStreamUrl(videoId).then((r) => r ? r : Promise.reject(new Error("piped-null"))),
+        getInvidiousStreamUrl(videoId).then((r) => r ? r : Promise.reject(new Error("invidious-null")))
+      ]);
+      if (mirrorResult) {
+        console.log(`[stream-url] Render resolved ${videoId} via direct-eligible mirror`);
+        const expiresAt = Date.now() + 2 * 36e5;
+        streamUrlCache.set(videoId, { url: mirrorResult.url, mimeType: mirrorResult.mimeType, expiresAt, directEligible: true });
+        return { ...mirrorResult, directEligible: true };
+      }
+    } catch {
+    }
+  }
+  const ytDlpPath = Date.now() < ytDlpBlockedUntil ? null : findYtDlpBinary() || (process.platform === "linux" ? await ensureLinuxYtDlp() : null);
   if (ytDlpPath) {
     try {
       const execResult = await new Promise((resolve) => {
@@ -65338,9 +65440,13 @@ async function getYtStreamUrl(videoId) {
             "--no-check-certificates",
             `https://www.youtube.com/watch?v=${videoId}`
           ],
-          { timeout: 12e3 },
-          (err, stdout) => {
+          { timeout: isRender ? 8e3 : 12e3 },
+          (err, stdout, stderr) => {
             if (err || !stdout) {
+              if (isRender && stderr && /Sign in to confirm|bot|403|429/i.test(stderr)) {
+                ytDlpBlockedUntil = Date.now() + 10 * 6e4;
+                console.warn("[stream-url] Render IP blocked by YouTube; cooling down yt-dlp for 10m");
+              }
               return resolve(null);
             }
             const cleanUrl = stdout.trim().split("\n")[0].trim();
@@ -65364,7 +65470,6 @@ async function getYtStreamUrl(videoId) {
       console.warn(`[stream-url] yt-dlp extraction failed for ${videoId}:`, e.message);
     }
   }
-  const isRender = !!process.env.RENDER;
   if (!isRender) {
     try {
       const info = await import_ytdl_core.default.getInfo(`https://www.youtube.com/watch?v=${videoId}`);
@@ -65387,20 +65492,20 @@ async function getYtStreamUrl(videoId) {
   if (piped) {
     console.log(`[stream-url] Resolved ${videoId} successfully via Piped API parallel fallback`);
     const expiresAt = Date.now() + 2 * 36e5;
-    streamUrlCache.set(videoId, { url: piped.url, mimeType: piped.mimeType, expiresAt });
+    streamUrlCache.set(videoId, { url: piped.url, mimeType: piped.mimeType, expiresAt, directEligible: true });
     return piped;
   }
   const invidious = await getInvidiousStreamUrl(videoId);
   if (invidious) {
     console.log(`[stream-url] Resolved ${videoId} successfully via Invidious API parallel fallback`);
     const expiresAt = Date.now() + 2 * 36e5;
-    streamUrlCache.set(videoId, { url: invidious.url, mimeType: invidious.mimeType, expiresAt });
+    streamUrlCache.set(videoId, { url: invidious.url, mimeType: invidious.mimeType, expiresAt, directEligible: true });
     return invidious;
   }
   return null;
 }
 app.get("/api/stream-url", async (req, res) => {
-  const videoId = (req.query.id || "").trim();
+  const videoId = sanitizeTrackId(req.query.id || "");
   if (!videoId) return res.status(400).json({ success: false, error: "id required" });
   const localFile = findOfflineAudioFile(videoId);
   if (localFile && import_fs.default.existsSync(localFile)) {
@@ -65412,14 +65517,16 @@ app.get("/api/stream-url", async (req, res) => {
     res.json({
       success: true,
       url: `/api/stream/${encodeURIComponent(videoId)}`,
-      directUrl: result.url
+      directUrl: result.url,
+      directEligible: !!result.directEligible
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message || "Unknown error" });
   }
 });
 app.get("/api/stream/:id", async (req, res) => {
-  const videoId = req.params.id;
+  const videoId = sanitizeTrackId(req.params.id);
+  if (!videoId) return res.status(400).json({ error: "Invalid track id" });
   const localFile = findOfflineAudioFile(videoId);
   if (localFile && import_fs.default.existsSync(localFile)) {
     return res.sendFile(localFile);
@@ -65428,6 +65535,10 @@ app.get("/api/stream/:id", async (req, res) => {
     const streamInfo = await getYtStreamUrl(videoId);
     if (!streamInfo || !streamInfo.url) {
       return res.status(404).json({ error: "Stream URL not found" });
+    }
+    if (streamInfo.directEligible && process.env.RENDER) {
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      return res.redirect(302, streamInfo.url);
     }
     const forwardHeaders = {
       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -65458,6 +65569,20 @@ app.get("/api/stream/:id", async (req, res) => {
       const { Readable } = await import("stream");
       const nodeStream = Readable.fromWeb(response.body);
       req.on("close", () => {
+        try {
+          nodeStream.destroy();
+        } catch (_) {
+        }
+      });
+      nodeStream.on("error", (streamErr) => {
+        console.warn("[stream] Upstream stream error:", streamErr?.message || streamErr);
+        try {
+          if (!res.headersSent) res.status(502).end();
+          else res.destroy();
+        } catch (_) {
+        }
+      });
+      res.on("error", () => {
         try {
           nodeStream.destroy();
         } catch (_) {
@@ -65884,7 +66009,574 @@ app.post("/api/recommendations/personalized", async (req, res) => {
     timeSlot
   });
 });
+var fmRadioCache = /* @__PURE__ */ new Map();
+var tamilRadiosCache = null;
+var RADIO_BROWSER_MIRRORS = [
+  "https://de1.api.radio-browser.info",
+  "https://fi1.api.radio-browser.info",
+  "https://at1.api.radio-browser.info"
+];
+async function fetchTamilRadiosDirectory() {
+  if (tamilRadiosCache && Date.now() - tamilRadiosCache.cachedAt < 30 * 60 * 1e3) {
+    return tamilRadiosCache.stations;
+  }
+  const collected = [];
+  const seenUrls = /* @__PURE__ */ new Set();
+  for (const pagePath of ["/", "/page/2"]) {
+    try {
+      const res = await fetch(`https://www.tamilradios.com${pagePath}`, {
+        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AeroMusic/1.0" },
+        signal: AbortSignal.timeout(7e3)
+      });
+      if (!res.ok) continue;
+      const html = (await res.text()).replace(/\\"/g, '"');
+      const regex = /"slug":"([^"]+)","name":"([^"]+)",[^}]*?"genre":"([^"]*)","country":"([^"]*)","is_active":(true|false),"url":"([^"]*)","web_stream_url":"([^"]*)","image":"([^"]*)"/g;
+      let m;
+      while ((m = regex.exec(html)) !== null) {
+        if (m[5] !== "true") continue;
+        const rawUrl = (m[7] || m[6] || "").replace(/\\u0026/g, "&").trim();
+        if (!rawUrl || !/^https?:\/\//i.test(rawUrl) || seenUrls.has(rawUrl)) continue;
+        seenUrls.add(rawUrl);
+        const rawImg = (m[8] || "").trim();
+        const logo = rawImg ? rawImg.startsWith("http") ? rawImg : `https://www.tamilradios.com${rawImg}` : "";
+        collected.push({
+          id: `tr-${m[1]}`,
+          name: m[2].trim(),
+          streamUrl: rawUrl,
+          logo,
+          country: m[4].trim() || "India",
+          language: "Tamil",
+          genre: m[3].trim() || "Tamil FM",
+          bitrate: 128,
+          codec: rawUrl.toLowerCase().includes(".m3u8") ? "HLS" : "MP3/AAC",
+          isHls: rawUrl.toLowerCase().includes(".m3u8"),
+          isHttps: rawUrl.toLowerCase().startsWith("https://"),
+          source: "tamilradios"
+        });
+      }
+    } catch (err) {
+      console.warn(`[Radio/TamilRadios] Fetch failed for ${pagePath}:`, err?.message || err);
+    }
+  }
+  if (collected.length > 0) {
+    tamilRadiosCache = { stations: collected, cachedAt: Date.now() };
+  }
+  return collected;
+}
+async function fetchRadioBrowserStations(params) {
+  const q = (params.q || "").trim();
+  const language = (params.language || "").trim().toLowerCase();
+  const country = (params.country || "").trim().toUpperCase();
+  const limit = Math.min(Math.max(params.limit || 60, 10), 100);
+  const cacheKey = `${q}|${language}|${country}|${limit}`;
+  const cached = fmRadioCache.get(cacheKey);
+  if (cached && Date.now() - cached.cachedAt < 10 * 60 * 1e3) {
+    return cached.stations;
+  }
+  const searchParams = new URLSearchParams({
+    limit: String(limit),
+    hidebroken: "true",
+    order: "clickcount",
+    reverse: "true"
+  });
+  if (q) searchParams.set("name", q);
+  if (language && language !== "all") searchParams.set("language", language);
+  if (country && country !== "ALL") searchParams.set("countrycode", country);
+  const endpointPath = !q && language && language !== "all" && (!country || country === "ALL") ? `/json/stations/bylanguage/${encodeURIComponent(language)}?limit=${limit}&hidebroken=true&order=clickcount&reverse=true` : `/json/stations/search?${searchParams.toString()}`;
+  for (const mirror of RADIO_BROWSER_MIRRORS) {
+    try {
+      const res = await fetch(`${mirror}${endpointPath}`, {
+        headers: { "User-Agent": "AeroMusic/1.0" },
+        signal: AbortSignal.timeout(6500)
+      });
+      if (!res.ok) continue;
+      const raw = await res.json();
+      if (!Array.isArray(raw)) continue;
+      const stations = raw.filter((s) => s?.lastcheckok === 1 && (s?.url_resolved || s?.url)).map((s) => {
+        const streamUrl = String(s.url_resolved || s.url).trim();
+        const isHls = Number(s.hls) === 1 || streamUrl.toLowerCase().includes(".m3u8");
+        return {
+          id: `rb-${s.stationuuid}`,
+          name: String(s.name || "Unknown Station").trim(),
+          streamUrl,
+          logo: String(s.favicon || "").trim(),
+          country: String(s.country || s.countrycode || "Global").trim(),
+          language: String(s.language || "").trim() || "Multi",
+          genre: String(s.tags || "").split(",").slice(0, 3).map((t) => t.trim()).filter(Boolean).join(", ") || "Live FM",
+          bitrate: Number(s.bitrate) || 128,
+          codec: isHls ? "HLS" : String(s.codec || "MP3").toUpperCase(),
+          isHls,
+          isHttps: streamUrl.toLowerCase().startsWith("https://"),
+          source: "radiobrowser"
+        };
+      });
+      fmRadioCache.set(cacheKey, { stations, cachedAt: Date.now() });
+      return stations;
+    } catch (err) {
+      console.warn(`[RadioBrowser] Mirror ${mirror} failed:`, err?.message || err);
+    }
+  }
+  return [];
+}
+app.get("/api/radio/fm", async (req, res) => {
+  const q = String(req.query.q || "").trim();
+  const language = String(req.query.language || "all").trim();
+  const country = String(req.query.country || "ALL").trim();
+  const source = String(req.query.source || "all").trim().toLowerCase();
+  const limit = Math.min(Math.max(parseInt(String(req.query.limit || "60"), 10) || 60, 10), 120);
+  const includeTamilRadios = source === "tamilradios" || source === "all" && (language.toLowerCase() === "tamil" || language.toLowerCase() === "all" || q.length > 0);
+  const includeRadioBrowser = source !== "tamilradios";
+  const [trStations, rbStations] = await Promise.all([
+    includeTamilRadios ? fetchTamilRadiosDirectory() : Promise.resolve([]),
+    includeRadioBrowser ? fetchRadioBrowserStations({ q, language, country, limit }) : Promise.resolve([])
+  ]);
+  let filteredTr = trStations;
+  if (q) {
+    const lowQ = q.toLowerCase();
+    filteredTr = filteredTr.filter(
+      (s) => s.name.toLowerCase().includes(lowQ) || s.genre.toLowerCase().includes(lowQ) || s.country.toLowerCase().includes(lowQ)
+    );
+  }
+  if (language.toLowerCase() !== "all" && language.toLowerCase() !== "tamil") {
+    filteredTr = [];
+  }
+  const merged = [];
+  const seenStreams = /* @__PURE__ */ new Set();
+  for (const st of [...filteredTr, ...rbStations]) {
+    const key = st.streamUrl.toLowerCase();
+    if (seenStreams.has(key)) continue;
+    seenStreams.add(key);
+    merged.push(st);
+  }
+  return res.json({
+    success: true,
+    stations: merged.slice(0, limit),
+    counts: {
+      total: merged.length,
+      tamilRadios: filteredTr.length,
+      radioBrowser: rbStations.length
+    }
+  });
+});
+app.post("/api/radio/personalized", async (req, res) => {
+  const {
+    seedType = "personal",
+    seedTrack,
+    seedArtist = "",
+    seedQuery = "",
+    variety = "balanced",
+    likedTracks = [],
+    recentTracks = [],
+    topArtists = [],
+    topGenres = [],
+    dislikedKeys = [],
+    bannedArtists = [],
+    skippedKeys = [],
+    excludeIds = [],
+    allowExplicit = true,
+    limit = 25
+  } = req.body || {};
+  const limitVal = Math.min(Math.max(Number(limit) || 25, 10), 50);
+  const cleanKey = (title, artist) => `${String(title || "").toLowerCase().trim()}::${String(artist || "").toLowerCase().trim()}`;
+  const dislikedSet = new Set(Array.isArray(dislikedKeys) ? dislikedKeys.map((k) => String(k).toLowerCase()) : []);
+  const bannedArtistSet = new Set(Array.isArray(bannedArtists) ? bannedArtists.map((a) => String(a).toLowerCase().trim()) : []);
+  const skippedSet = new Set(Array.isArray(skippedKeys) ? skippedKeys.map((k) => String(k).toLowerCase()) : []);
+  const excludeIdSet = new Set(Array.isArray(excludeIds) ? excludeIds.map(String) : []);
+  const likedKeySet = new Set(Array.isArray(likedTracks) ? likedTracks.map((t) => cleanKey(t.title, t.artist)) : []);
+  const recentKeySet = new Set(Array.isArray(recentTracks) ? recentTracks.map((t) => cleanKey(t.title, t.artist)) : []);
+  const topArtistList = Array.isArray(topArtists) ? topArtists.filter(Boolean).slice(0, 6) : [];
+  const topGenreList = Array.isArray(topGenres) ? topGenres.filter(Boolean).slice(0, 4) : [];
+  const candidateMap = /* @__PURE__ */ new Map();
+  const addPool = (tracks, baseScore) => {
+    for (const t of tracks || []) {
+      if (!t || !t.id || !t.title) continue;
+      if (excludeIdSet.has(String(t.id))) continue;
+      const key = cleanKey(t.title, t.artist);
+      if (dislikedSet.has(key)) continue;
+      const primaryArtist = String(t.artist || "").split(/[,&]|feat\.|ft\./i)[0].trim().toLowerCase();
+      if (primaryArtist && bannedArtistSet.has(primaryArtist)) continue;
+      if (!allowExplicit && (t.isExplicit || /\b(explicit|dirty)\b/i.test(String(t.title || "")))) continue;
+      let score = baseScore;
+      if (likedKeySet.has(key)) {
+        score += variety === "familiar" ? 35 : variety === "discovery" ? -40 : 10;
+      }
+      if (recentKeySet.has(key) && variety === "discovery") {
+        score -= 25;
+      }
+      if (skippedSet.has(key)) {
+        score -= 30;
+      }
+      if (topArtistList.some((a) => String(t.artist || "").toLowerCase().includes(a.toLowerCase()))) {
+        score += variety === "familiar" ? 25 : variety === "discovery" ? -10 : 12;
+      }
+      const existing = candidateMap.get(key);
+      if (!existing || score > existing.score) {
+        candidateMap.set(key, { track: t, score });
+      }
+    }
+  };
+  let seedLabel = "Personal Taste Radio";
+  try {
+    if (seedType === "track" && seedTrack?.title) {
+      seedLabel = `${seedTrack.title} Radio`;
+      if (seedTrack.id && !String(seedTrack.id).includes("-")) {
+        try {
+          const radio = await ytMusicGetTrackRadio(seedTrack.id, 25);
+          addPool(radio, 80);
+        } catch {
+        }
+      }
+      const q1 = `${seedTrack.artist || ""} ${seedTrack.title}`.trim();
+      const q2 = seedTrack.artist ? `${seedTrack.artist} similar songs hits` : seedTrack.title;
+      const [s1, s2] = await Promise.all([ytMusicSearchSongs(q1, 15), ytMusicSearchSongs(q2, 15)]);
+      addPool(s1, variety === "familiar" ? 75 : 55);
+      addPool(s2, variety === "discovery" ? 70 : 50);
+    } else if (seedType === "artist" && seedArtist) {
+      seedLabel = `${seedArtist} Radio`;
+      const artistHits = await ytMusicSearchSongs(`${seedArtist} top songs`, 20);
+      addPool(artistHits, variety === "familiar" ? 85 : 55);
+      if (artistHits[0]?.id) {
+        try {
+          const radio = await ytMusicGetTrackRadio(artistHits[0].id, 25);
+          addPool(radio, variety === "discovery" ? 85 : 70);
+        } catch {
+        }
+      }
+      const related = await ytMusicSearchSongs(`${seedArtist} radio mix`, 15);
+      addPool(related, 60);
+    } else if (seedType === "mood" && seedQuery) {
+      seedLabel = `${seedQuery} Radio`;
+      const moodTracks = await ytMusicGetCurated(seedQuery, 25);
+      addPool(moodTracks, 75);
+      const extra = await ytMusicSearchSongs(`${seedQuery} mix`, 15);
+      addPool(extra, 60);
+    } else {
+      const anchorTrack = recentTracks?.[0] || likedTracks?.[0];
+      if (anchorTrack?.id && !String(anchorTrack.id).includes("-")) {
+        try {
+          const radio = await ytMusicGetTrackRadio(anchorTrack.id, 20);
+          addPool(radio, 75);
+        } catch {
+        }
+      }
+      const queries = [];
+      if (topArtistList.length > 0) {
+        queries.push(`${topArtistList[0]} hits`);
+        if (topArtistList[1]) queries.push(`${topArtistList[1]} mix`);
+      }
+      if (topGenreList.length > 0) {
+        queries.push(`${topGenreList[0]} ${variety === "discovery" ? "indie new" : "top hits"}`);
+      }
+      if (queries.length === 0) queries.push("trending music hits", "chill pop hits");
+      const results = await Promise.all(queries.map((q) => ytMusicSearchSongs(q, 15).catch(() => [])));
+      results.forEach((list, idx) => addPool(list, 65 - idx * 5));
+    }
+  } catch (err) {
+    console.warn("[Radio/Personalized] Generation warning:", err?.message || err);
+  }
+  const scored = Array.from(candidateMap.values()).map((entry) => ({
+    track: entry.track,
+    score: entry.score + Math.random() * (variety === "discovery" ? 18 : 10)
+  })).sort((a, b) => b.score - a.score);
+  const finalTracks = [];
+  const deferred = [];
+  const artistCounts = /* @__PURE__ */ new Map();
+  const maxPerArtist = variety === "familiar" ? 4 : 2;
+  let lastArtist = "";
+  for (const { track } of scored) {
+    if (finalTracks.length >= limitVal) break;
+    const art = String(track.artist || "").split(/[,&]|feat\.|ft\./i)[0].trim().toLowerCase();
+    const count = artistCounts.get(art) || 0;
+    if (count >= maxPerArtist) continue;
+    if (art && art === lastArtist) {
+      deferred.push(track);
+      continue;
+    }
+    finalTracks.push(track);
+    artistCounts.set(art, count + 1);
+    lastArtist = art;
+  }
+  for (const track of deferred) {
+    if (finalTracks.length >= limitVal) break;
+    finalTracks.push(track);
+  }
+  return res.json({
+    success: true,
+    seedLabel,
+    variety,
+    tracks: finalTracks
+  });
+});
+var lyricsResultCache = /* @__PURE__ */ new Map();
+var lyricsTranslationCache = /* @__PURE__ */ new Map();
+function cleanMetaForLyrics(raw) {
+  return String(raw || "").replace(/\s*[\(\[](?:official\s*(?:music\s*)?video|official\s*audio|lyric\s*video|lyrics|visualizer|hd|4k|remastered.*?|from\s*["'].*?["']|explicit|clean|feat\..*?|ft\..*?)[\)\]]/gi, "").replace(/\s+(?:feat\.|ft\.|featuring)\s+.*$/i, "").replace(/\s*-\s*Topic$/i, "").replace(/\s*VEVO$/i, "").replace(/\s+/g, " ").trim();
+}
+function parseDurationToSeconds2(dur) {
+  if (typeof dur === "number" && Number.isFinite(dur) && dur > 0) return Math.round(dur);
+  if (typeof dur === "string") {
+    const parts = dur.trim().split(":").map((p) => parseInt(p, 10));
+    if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) return parts[0] * 60 + parts[1];
+    if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  }
+  return 0;
+}
+function formatLrcTimestamp(ms) {
+  const totalSec = Math.max(0, ms / 1e3);
+  const mins = Math.floor(totalSec / 60);
+  const secs = Math.floor(totalSec % 60);
+  const centis = Math.floor(ms % 1e3 / 10);
+  return `[${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(centis).padStart(2, "0")}]`;
+}
+async function fetchLyricsFromLrclib(title, artist, durationSec) {
+  const headers = { "User-Agent": "AeroMusicStreamer/2.0.0 (https://github.com/han734/AeroMusic)" };
+  try {
+    if (durationSec > 0) {
+      const exactUrl = `https://lrclib.net/api/get?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}&duration=${durationSec}`;
+      const exactRes = await fetch(exactUrl, { headers, signal: AbortSignal.timeout(4500) });
+      if (exactRes.ok) {
+        const item = await exactRes.json();
+        if (item?.syncedLyrics) return { lyrics: item.syncedLyrics, synced: true };
+        if (item?.plainLyrics) return { lyrics: item.plainLyrics, synced: false };
+      }
+    }
+    const searchUrls = [
+      `https://lrclib.net/api/search?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}`,
+      `https://lrclib.net/api/search?q=${encodeURIComponent(`${artist} ${title}`)}`
+    ];
+    let bestPlain = null;
+    for (const url of searchUrls) {
+      const res = await fetch(url, { headers, signal: AbortSignal.timeout(4500) });
+      if (!res.ok) continue;
+      const list = await res.json();
+      if (!Array.isArray(list) || list.length === 0) continue;
+      const syncedCandidates = list.filter((x) => typeof x?.syncedLyrics === "string" && x.syncedLyrics.trim().length > 0);
+      if (syncedCandidates.length > 0) {
+        if (durationSec > 0) {
+          syncedCandidates.sort((a, b) => Math.abs((a.duration || durationSec) - durationSec) - Math.abs((b.duration || durationSec) - durationSec));
+        }
+        return { lyrics: syncedCandidates[0].syncedLyrics, synced: true };
+      }
+      if (!bestPlain) {
+        const plainMatch = list.find((x) => typeof x?.plainLyrics === "string" && x.plainLyrics.trim().length > 0);
+        if (plainMatch) bestPlain = plainMatch.plainLyrics;
+      }
+    }
+    if (bestPlain) return { lyrics: bestPlain, synced: false };
+  } catch {
+  }
+  return null;
+}
+async function fetchLyricsFromYTMusic(videoId) {
+  if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return null;
+  const ctx = { client: { clientName: "WEB_REMIX", clientVersion: "1.20240724.01.00", hl: "en", gl: "US" } };
+  const ytHeaders = {
+    "Content-Type": "application/json",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+    "Origin": "https://music.youtube.com",
+    "Referer": "https://music.youtube.com/"
+  };
+  try {
+    const nextRes = await fetch("https://music.youtube.com/youtubei/v1/next?prettyPrint=false", {
+      method: "POST",
+      headers: ytHeaders,
+      body: JSON.stringify({ context: ctx, videoId }),
+      signal: AbortSignal.timeout(4500)
+    });
+    if (!nextRes.ok) return null;
+    const nextData = await nextRes.json();
+    const tabs = nextData?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer?.tabs || [];
+    let lyricsBrowseId = null;
+    for (const t of tabs) {
+      const ep = t?.tabRenderer?.endpoint?.browseEndpoint;
+      if (ep?.browseId && (ep?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType === "MUSIC_PAGE_TYPE_TRACK_LYRICS" || /lyrics/i.test(t?.tabRenderer?.title || ""))) {
+        lyricsBrowseId = ep.browseId;
+        break;
+      }
+    }
+    if (!lyricsBrowseId) return null;
+    const browseRes = await fetch("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false", {
+      method: "POST",
+      headers: ytHeaders,
+      body: JSON.stringify({ context: ctx, browseId: lyricsBrowseId }),
+      signal: AbortSignal.timeout(4500)
+    });
+    if (!browseRes.ok) return null;
+    const browseData = await browseRes.json();
+    const contents = browseData?.contents?.sectionListRenderer?.contents || [];
+    for (const sec of contents) {
+      const timed = sec?.musicTimedLyricsRenderer?.timedLyricsData;
+      if (Array.isArray(timed) && timed.length > 0) {
+        const lrcLines = timed.filter((cue) => cue?.lyricLine && cue?.cueRange?.startTimeMilliseconds !== void 0).map((cue) => `${formatLrcTimestamp(Number(cue.cueRange.startTimeMilliseconds))} ${String(cue.lyricLine).trim()}`);
+        if (lrcLines.length > 0) return { lyrics: lrcLines.join("\n"), synced: true };
+      }
+      const runs = sec?.musicDescriptionShelfRenderer?.description?.runs;
+      if (Array.isArray(runs)) {
+        const text = runs.map((r) => r.text || "").join("").trim();
+        if (text && text.length > 20) return { lyrics: text, synced: false };
+      }
+    }
+  } catch {
+  }
+  return null;
+}
+async function fetchLyricsFromLyricsOvh(title, artist) {
+  const primaryArtist = artist.split(/[,&]|feat\.|ft\./i)[0].trim();
+  if (!primaryArtist || !title) return null;
+  try {
+    const res = await fetch(`https://api.lyrics.ovh/v1/${encodeURIComponent(primaryArtist)}/${encodeURIComponent(title)}`, {
+      signal: AbortSignal.timeout(4e3)
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data?.lyrics && typeof data.lyrics === "string" && data.lyrics.trim().length > 20) {
+      return { lyrics: data.lyrics.trim(), synced: false };
+    }
+  } catch {
+  }
+  return null;
+}
+async function translateLyricsPreservingTimestamps(lyrics, translateTo) {
+  const langMap = {
+    french: "fr",
+    spanish: "es",
+    hindi: "hi",
+    japanese: "ja",
+    german: "de",
+    italian: "it",
+    korean: "ko",
+    tamil: "ta",
+    telugu: "te",
+    malayalam: "ml",
+    english: "en",
+    vietnamese: "vi",
+    portuguese: "pt",
+    arabic: "ar"
+  };
+  const langCode = langMap[translateTo.toLowerCase()] || translateTo;
+  const rawLines = lyrics.split("\n");
+  const parsed = rawLines.map((line) => {
+    const trimmed = line.trim();
+    const lrcMatch = trimmed.match(/^(\[\d{2,}:\d{2}(?:[\.:]\d{2,3})?\])\s*(.*)$/);
+    if (lrcMatch) {
+      return { prefix: lrcMatch[1] + " ", text: lrcMatch[2].trim(), keepAsIs: false };
+    }
+    if (!trimmed || trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      return { prefix: "", text: trimmed, keepAsIs: true };
+    }
+    return { prefix: "", text: trimmed, keepAsIs: false };
+  });
+  const translatableIndices = [];
+  parsed.forEach((p, idx) => {
+    if (!p.keepAsIs && p.text.length > 0) translatableIndices.push(idx);
+  });
+  if (translatableIndices.length === 0) return null;
+  const translatedLines = /* @__PURE__ */ new Map();
+  const chunkSize = 20;
+  for (let i = 0; i < translatableIndices.length; i += chunkSize) {
+    const batchIdx = translatableIndices.slice(i, i + chunkSize);
+    const batchText = batchIdx.map((idx) => parsed[idx].text).join("\n");
+    try {
+      const transUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(langCode)}&dt=t`;
+      const transRes = await fetch(transUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+        body: `q=${encodeURIComponent(batchText)}`,
+        signal: AbortSignal.timeout(6e3)
+      });
+      if (!transRes.ok) continue;
+      const transData = await transRes.json();
+      if (Array.isArray(transData?.[0])) {
+        const joined = transData[0].map((x) => x?.[0] || "").join("");
+        const splitOut = joined.split("\n");
+        batchIdx.forEach((origIdx, offset) => {
+          translatedLines.set(origIdx, (splitOut[offset] || parsed[origIdx].text).trim());
+        });
+      }
+    } catch {
+    }
+  }
+  if (translatedLines.size === 0) return null;
+  const rebuilt = parsed.map((p, idx) => {
+    if (p.keepAsIs) return p.text;
+    const tr = translatedLines.get(idx) ?? p.text;
+    return `${p.prefix}${tr}`;
+  });
+  return `[Translated to ${translateTo}]
+
+` + rebuilt.join("\n");
+}
 app.post("/api/lyrics", async (req, res) => {
+  const { title, artist, translateTo, videoId, duration } = req.body;
+  if (!title || !artist) {
+    return res.status(400).json({ error: "Title and artist are required" });
+  }
+  const cleanTitle = cleanMetaForLyrics(title);
+  const cleanArtist = cleanMetaForLyrics(artist);
+  const durationSec = parseDurationToSeconds2(duration);
+  const cacheKey = `${videoId || ""}|${cleanArtist.toLowerCase()}|${cleanTitle.toLowerCase()}`;
+  let entry = lyricsResultCache.get(cacheKey);
+  if (!entry || Date.now() - entry.cachedAt > 6 * 36e5) {
+    console.log(`[Lyrics] Resolving "${cleanTitle}" by ${cleanArtist} (dur=${durationSec}s, vid=${videoId || "none"})`);
+    let found = null;
+    const lrcRes = await fetchLyricsFromLrclib(cleanTitle, cleanArtist, durationSec);
+    if (lrcRes?.synced) {
+      found = { ...lrcRes, source: "LRCLIB (Synced)" };
+    } else {
+      const ytRes = videoId ? await fetchLyricsFromYTMusic(String(videoId)) : null;
+      if (ytRes?.synced) {
+        found = { ...ytRes, source: "YouTube Music (Synced)" };
+      } else if (lrcRes) {
+        found = { ...lrcRes, source: "LRCLIB" };
+      } else if (ytRes) {
+        found = { ...ytRes, source: "YouTube Music" };
+      } else {
+        const ovhRes = await fetchLyricsFromLyricsOvh(cleanTitle, cleanArtist);
+        if (ovhRes) {
+          found = { ...ovhRes, source: "Lyrics.ovh" };
+        }
+      }
+    }
+    const isReal = !!found;
+    const lyricsText = found ? found.lyrics : `[Instrumental / Lyrics Unavailable]
+
+No verified lyrics were found for "${cleanTitle}" by ${cleanArtist}.
+Enjoy the music!`;
+    const meaning = isReal ? `"${cleanTitle}" by ${cleanArtist} (${found.source}).` : `No lyrics metadata available for "${cleanTitle}" by ${cleanArtist}.`;
+    entry = {
+      lyrics: lyricsText,
+      meaning,
+      isReal,
+      isSynced: !!found?.synced,
+      source: found?.source || "None",
+      cachedAt: Date.now()
+    };
+    lyricsResultCache.set(cacheKey, entry);
+  }
+  let translation = null;
+  if (translateTo && entry.isReal) {
+    const trKey = `${cacheKey}|${String(translateTo).toLowerCase()}`;
+    const cachedTr = lyricsTranslationCache.get(trKey);
+    if (cachedTr && Date.now() - cachedTr.cachedAt < 6 * 36e5) {
+      translation = cachedTr.translation;
+    } else {
+      translation = await translateLyricsPreservingTimestamps(entry.lyrics, String(translateTo));
+      if (translation) {
+        lyricsTranslationCache.set(trKey, { translation, cachedAt: Date.now() });
+      }
+    }
+  }
+  return res.json({
+    success: true,
+    lyrics: entry.lyrics,
+    meaning: entry.meaning,
+    translation,
+    isReal: entry.isReal,
+    isSynced: entry.isSynced,
+    source: entry.source
+  });
+});
+app.post("/api/_legacy_lyrics_unused", async (req, res) => {
   const { title, artist, translateTo } = req.body;
   if (!title || !artist) {
     return res.status(400).json({ error: "Title and artist are required" });
@@ -66241,7 +66933,7 @@ app.post("/api/import-tracks", async (req, res) => {
           title: "Unknown Track",
           artist: "Unknown Artist",
           album: "Spotify Import",
-          thumbnail: primaryPlaylistCover || "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop",
+          thumbnail: primaryPlaylistCover || "",
           duration: "3:30",
           genre: "Music"
         };
@@ -66266,7 +66958,7 @@ app.post("/api/import-tracks", async (req, res) => {
         primaryPlaylistCover = finalThumbnail;
       }
       if (!finalThumbnail) {
-        finalThumbnail = "https://images.unsplash.com/photo-1614613535308-eb5fbd3d2c17?w=600&h=600&fit=crop";
+        finalThumbnail = "";
       }
       return {
         id: finalId || `spotify-imp-${Date.now()}-${globalIdx}`,
@@ -66319,11 +67011,14 @@ function broadcastToAdmins(message) {
     }
   }
 }
-var DEFAULT_SUPABASE_URL = "https://jzpkiqcbeogmndzlovez.supabase.co";
-var DEFAULT_SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp6cGtpcWNiZW9nbW5kemxvdmV6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM4NjQ3MTYsImV4cCI6MjA5OTQ0MDcxNn0.FXBE9XCvpSHLzx6KBsOnFCoE4HBtE2oi4vtemhYp6Fc";
+var warnedMissingSupabase = false;
 async function fetchFromSupabase(key) {
-  const sbUrl = (process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/$/, "");
-  const sbKey = process.env.SUPABASE_KEY || DEFAULT_SUPABASE_KEY;
+  const sbUrl = (process.env.SUPABASE_URL || "").trim().replace(/\/$/, "");
+  const sbKey = (process.env.SUPABASE_KEY || "").trim();
+  if ((!sbUrl || !sbKey) && !warnedMissingSupabase) {
+    warnedMissingSupabase = true;
+    console.warn("[Supabase] SUPABASE_URL / SUPABASE_KEY not set in environment; skipping Supabase sync.");
+  }
   if (!sbUrl || !sbKey) return null;
   const url = `${sbUrl}/rest/v1/aero_storage?key=eq.${key}`;
   try {
@@ -66345,8 +67040,12 @@ async function fetchFromSupabase(key) {
   return null;
 }
 async function saveToSupabase(key, value) {
-  const sbUrl = (process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/$/, "");
-  const sbKey = process.env.SUPABASE_KEY || DEFAULT_SUPABASE_KEY;
+  const sbUrl = (process.env.SUPABASE_URL || "").trim().replace(/\/$/, "");
+  const sbKey = (process.env.SUPABASE_KEY || "").trim();
+  if ((!sbUrl || !sbKey) && !warnedMissingSupabase) {
+    warnedMissingSupabase = true;
+    console.warn("[Supabase] SUPABASE_URL / SUPABASE_KEY not set in environment; skipping Supabase sync.");
+  }
   if (!sbUrl || !sbKey) return false;
   const url = `${sbUrl}/rest/v1/aero_storage`;
   const headers = {
@@ -66423,6 +67122,58 @@ async function saveToGist(value) {
   }
   return false;
 }
+var storageLocks = /* @__PURE__ */ new Map();
+async function withStorageLock(lockKey, fn) {
+  const prev = storageLocks.get(lockKey) || Promise.resolve();
+  let release;
+  const current = new Promise((res) => {
+    release = res;
+  });
+  const chain = prev.then(() => current, () => current);
+  storageLocks.set(lockKey, chain);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (storageLocks.get(lockKey) === chain) {
+      storageLocks.delete(lockKey);
+    }
+  }
+}
+async function fetchSupabaseByPrefix(prefix) {
+  const sbUrl = (process.env.SUPABASE_URL || "").trim().replace(/\/$/, "");
+  const sbKey = (process.env.SUPABASE_KEY || "").trim();
+  if (!sbUrl || !sbKey) return [];
+  const url = `${sbUrl}/rest/v1/aero_storage?key=like.${encodeURIComponent(prefix + "%")}&select=key,value`;
+  try {
+    const res = await fetch(url, {
+      headers: { "apikey": sbKey, "Authorization": `Bearer ${sbKey}` },
+      signal: AbortSignal.timeout(6e3)
+    });
+    if (!res.ok) return [];
+    const rows = await res.json();
+    return Array.isArray(rows) ? rows : [];
+  } catch (err) {
+    console.error(`Supabase prefix read failed for ${prefix}:`, err);
+    return [];
+  }
+}
+async function deleteFromSupabase(key) {
+  const sbUrl = (process.env.SUPABASE_URL || "").trim().replace(/\/$/, "");
+  const sbKey = (process.env.SUPABASE_KEY || "").trim();
+  if (!sbUrl || !sbKey) return false;
+  try {
+    const res = await fetch(`${sbUrl}/rest/v1/aero_storage?key=eq.${encodeURIComponent(key)}`, {
+      method: "DELETE",
+      headers: { "apikey": sbKey, "Authorization": `Bearer ${sbKey}` },
+      signal: AbortSignal.timeout(4500)
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
 function safeWriteJsonFile(filePath, data) {
   const content = JSON.stringify(data, null, 2);
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -66434,11 +67185,174 @@ function safeWriteJsonFile(filePath, data) {
         console.warn(`Failed to write ${import_path.default.basename(filePath)} locally after retries:`, e.message || e);
       } else {
         const until = Date.now() + 50;
-        while (Date.now() < until) {
-        }
+        const tmpPath = `${filePath}.${process.pid}.tmp`;
+        import_fs.default.writeFileSync(tmpPath, content, "utf8");
+        import_fs.default.renameSync(tmpPath, filePath);
+        return;
       }
     }
   }
+}
+var usersMapCache = null;
+var usersHydratePromise = null;
+var sessionsMapCache = null;
+var sessionsHydratePromise = null;
+var ticketsMapCache = null;
+var ticketsHydratePromise = null;
+var usersLocalTimer = null;
+var usersGistTimer = null;
+var sessionsLocalTimer = null;
+var ticketsLocalTimer = null;
+function scheduleUsersSnapshot() {
+  if (!usersLocalTimer) {
+    usersLocalTimer = setTimeout(() => {
+      usersLocalTimer = null;
+      if (usersMapCache) writeUsersLocal(Array.from(usersMapCache.values()));
+    }, 1e3);
+  }
+  if (!usersGistTimer && process.env.GITHUB_TOKEN && process.env.GIST_ID) {
+    usersGistTimer = setTimeout(() => {
+      usersGistTimer = null;
+      if (usersMapCache) saveToGist(Array.from(usersMapCache.values())).catch(() => {
+      });
+    }, 3e4);
+  }
+}
+function scheduleSessionsSnapshot() {
+  if (!sessionsLocalTimer) {
+    sessionsLocalTimer = setTimeout(() => {
+      sessionsLocalTimer = null;
+      if (sessionsMapCache) writeSessionsLocal(Array.from(sessionsMapCache.values()));
+    }, 1e3);
+  }
+}
+function scheduleTicketsSnapshot() {
+  if (!ticketsLocalTimer) {
+    ticketsLocalTimer = setTimeout(() => {
+      ticketsLocalTimer = null;
+      if (ticketsMapCache) writeTicketsLocal(Array.from(ticketsMapCache.values()));
+    }, 1e3);
+  }
+}
+async function ensureUsersMap() {
+  if (usersMapCache) return usersMapCache;
+  if (!usersHydratePromise) {
+    usersHydratePromise = (async () => {
+      const map = /* @__PURE__ */ new Map();
+      const rows = await fetchSupabaseByPrefix("user:");
+      for (const row of rows) {
+        if (row?.value?.username) {
+          map.set(String(row.value.username).toLowerCase(), row.value);
+        }
+      }
+      if (map.size === 0) {
+        const legacy = await fetchFromSupabase("users") || await fetchFromGist() || readUsersLocal();
+        if (Array.isArray(legacy)) {
+          for (const u of legacy) {
+            if (u?.username) {
+              const key = String(u.username).toLowerCase();
+              map.set(key, u);
+              saveToSupabase(`user:${key}`, u).catch(() => {
+              });
+            }
+          }
+        }
+      }
+      usersMapCache = map;
+      writeUsersLocal(Array.from(map.values()));
+      return map;
+    })().finally(() => {
+      usersHydratePromise = null;
+    });
+  }
+  return usersHydratePromise;
+}
+async function ensureSessionsMap() {
+  if (sessionsMapCache) return sessionsMapCache;
+  if (!sessionsHydratePromise) {
+    sessionsHydratePromise = (async () => {
+      const map = /* @__PURE__ */ new Map();
+      const rows = await fetchSupabaseByPrefix("session:");
+      for (const row of rows) {
+        if (row?.value?.token) {
+          map.set(String(row.value.token), row.value);
+        }
+      }
+      if (map.size === 0) {
+        const legacy = await fetchFromSupabase("sessions") || await fetchSessionsFromGist() || readSessionsLocal();
+        if (Array.isArray(legacy)) {
+          for (const s of legacy) {
+            if (s?.token) {
+              map.set(String(s.token), s);
+              saveToSupabase(`session:${s.token}`, s).catch(() => {
+              });
+            }
+          }
+        }
+      }
+      sessionsMapCache = map;
+      writeSessionsLocal(Array.from(map.values()));
+      return map;
+    })().finally(() => {
+      sessionsHydratePromise = null;
+    });
+  }
+  return sessionsHydratePromise;
+}
+async function ensureTicketsMap() {
+  if (ticketsMapCache) return ticketsMapCache;
+  if (!ticketsHydratePromise) {
+    ticketsHydratePromise = (async () => {
+      const map = /* @__PURE__ */ new Map();
+      const rows = await fetchSupabaseByPrefix("ticket:");
+      for (const row of rows) {
+        if (row?.value?.id) {
+          map.set(String(row.value.id), row.value);
+        }
+      }
+      if (map.size === 0) {
+        const legacy = await fetchFromSupabase("tickets") || await fetchTicketsFromGist() || readTicketsLocal();
+        if (Array.isArray(legacy)) {
+          for (const t of legacy) {
+            if (t?.id) {
+              map.set(String(t.id), t);
+              saveToSupabase(`ticket:${t.id}`, t).catch(() => {
+              });
+            }
+          }
+        }
+      }
+      ticketsMapCache = map;
+      writeTicketsLocal(Array.from(map.values()));
+      return map;
+    })().finally(() => {
+      ticketsHydratePromise = null;
+    });
+  }
+  return ticketsHydratePromise;
+}
+async function getUserByUsername(username) {
+  const map = await ensureUsersMap();
+  return map.get(username.trim().toLowerCase()) || null;
+}
+async function upsertUser(user) {
+  const key = String(user.username).trim().toLowerCase();
+  const map = await ensureUsersMap();
+  map.set(key, user);
+  scheduleUsersSnapshot();
+  await saveToSupabase(`user:${key}`, user);
+}
+async function upsertSession(session) {
+  const map = await ensureSessionsMap();
+  map.set(String(session.token), session);
+  scheduleSessionsSnapshot();
+  await saveToSupabase(`session:${session.token}`, session);
+}
+async function upsertTicket(ticket) {
+  const map = await ensureTicketsMap();
+  map.set(String(ticket.id), ticket);
+  scheduleTicketsSnapshot();
+  await saveToSupabase(`ticket:${ticket.id}`, ticket);
 }
 function readUsersLocal() {
   try {
@@ -66454,36 +67368,32 @@ function writeUsersLocal(users) {
   safeWriteJsonFile(usersFilePath, users);
 }
 async function readUsers() {
-  const supabaseUsers = await fetchFromSupabase("users");
-  if (supabaseUsers && Array.isArray(supabaseUsers) && supabaseUsers.length > 0) {
-    console.log("Database: Successfully loaded users from primary Supabase.");
-    writeUsersLocal(supabaseUsers);
-    return supabaseUsers;
-  }
-  const gistUsers = await fetchFromGist();
-  if (gistUsers && Array.isArray(gistUsers) && gistUsers.length > 0) {
-    console.log("Database: Successfully loaded users from secondary GitHub Gist.");
-    writeUsersLocal(gistUsers);
-    await saveToSupabase("users", gistUsers);
-    return gistUsers;
-  }
-  console.log("Database: Loaded users from local fallback users.json file.");
-  const localUsers = readUsersLocal();
-  if (localUsers && localUsers.length > 0) {
-    console.log("Database: Detected local accounts. Auto-uploading to Supabase and Gist to sync...");
-    await writeUsers(localUsers);
-  }
-  return localUsers;
+  const map = await ensureUsersMap();
+  return Array.from(map.values());
 }
 async function writeUsers(users) {
-  writeUsersLocal(users);
-  const supPromise = saveToSupabase("users", users).then((ok) => {
-    if (ok) console.log("Database: Saved users to primary Supabase.");
+  return withStorageLock("users-bulk", async () => {
+    const prevMap = await ensureUsersMap();
+    const nextMap = /* @__PURE__ */ new Map();
+    const writes = [];
+    for (const u of users) {
+      if (!u?.username) continue;
+      const key = String(u.username).trim().toLowerCase();
+      nextMap.set(key, u);
+      const prev = prevMap.get(key);
+      if (!prev || JSON.stringify(prev) !== JSON.stringify(u)) {
+        writes.push(saveToSupabase(`user:${key}`, u));
+      }
+    }
+    for (const oldKey of prevMap.keys()) {
+      if (!nextMap.has(oldKey)) {
+        writes.push(deleteFromSupabase(`user:${oldKey}`));
+      }
+    }
+    usersMapCache = nextMap;
+    scheduleUsersSnapshot();
+    await Promise.allSettled(writes);
   });
-  const gistPromise = saveToGist(users).then((ok) => {
-    if (ok) console.log("Database: Saved users to secondary GitHub Gist.");
-  });
-  await Promise.allSettled([supPromise, gistPromise]);
 }
 async function fetchTicketsFromGist() {
   if (!process.env.GITHUB_TOKEN || !process.env.GIST_ID) return null;
@@ -66506,31 +67416,6 @@ async function fetchTicketsFromGist() {
   }
   return null;
 }
-async function saveTicketsToGist(value) {
-  if (!process.env.GITHUB_TOKEN || !process.env.GIST_ID) return false;
-  const url = `https://api.github.com/gists/${process.env.GIST_ID}`;
-  try {
-    const res = await fetch(url, {
-      method: "PATCH",
-      headers: {
-        "Authorization": `token ${process.env.GITHUB_TOKEN}`,
-        "User-Agent": "AeroMusicServer/1.0.0",
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        files: {
-          "tickets.json": {
-            content: JSON.stringify(value, null, 2)
-          }
-        }
-      })
-    });
-    return res.ok;
-  } catch (err) {
-    console.error("GitHub Gist tickets write failed:", err);
-  }
-  return false;
-}
 function readTicketsLocal() {
   try {
     if (import_fs.default.existsSync(ticketsFilePath)) {
@@ -66545,28 +67430,32 @@ function writeTicketsLocal(tickets) {
   safeWriteJsonFile(ticketsFilePath, tickets);
 }
 async function readTickets() {
-  const supabaseTickets = await fetchFromSupabase("tickets");
-  if (supabaseTickets && Array.isArray(supabaseTickets)) {
-    writeTicketsLocal(supabaseTickets);
-    return supabaseTickets;
-  }
-  const gistTickets = await fetchTicketsFromGist();
-  if (gistTickets && Array.isArray(gistTickets)) {
-    writeTicketsLocal(gistTickets);
-    await saveToSupabase("tickets", gistTickets);
-    return gistTickets;
-  }
-  const localTickets = readTicketsLocal();
-  if (localTickets && localTickets.length > 0) {
-    await writeTickets(localTickets);
-  }
-  return localTickets;
+  const map = await ensureTicketsMap();
+  return Array.from(map.values());
 }
 async function writeTickets(tickets) {
-  writeTicketsLocal(tickets);
-  const supPromise = saveToSupabase("tickets", tickets);
-  const gistPromise = saveTicketsToGist(tickets);
-  await Promise.allSettled([supPromise, gistPromise]);
+  return withStorageLock("tickets-bulk", async () => {
+    const prevMap = await ensureTicketsMap();
+    const nextMap = /* @__PURE__ */ new Map();
+    const writes = [];
+    for (const t of tickets) {
+      if (!t?.id) continue;
+      const id = String(t.id);
+      nextMap.set(id, t);
+      const prev = prevMap.get(id);
+      if (!prev || JSON.stringify(prev) !== JSON.stringify(t)) {
+        writes.push(saveToSupabase(`ticket:${id}`, t));
+      }
+    }
+    for (const oldId of prevMap.keys()) {
+      if (!nextMap.has(oldId)) {
+        writes.push(deleteFromSupabase(`ticket:${oldId}`));
+      }
+    }
+    ticketsMapCache = nextMap;
+    scheduleTicketsSnapshot();
+    await Promise.allSettled(writes);
+  });
 }
 function readAnnouncementsLocal() {
   try {
@@ -66615,31 +67504,6 @@ async function fetchSessionsFromGist() {
   }
   return null;
 }
-async function saveSessionsToGist(value) {
-  if (!process.env.GITHUB_TOKEN || !process.env.GIST_ID) return false;
-  const url = `https://api.github.com/gists/${process.env.GIST_ID}`;
-  try {
-    const res = await fetch(url, {
-      method: "PATCH",
-      headers: {
-        "Authorization": `token ${process.env.GITHUB_TOKEN}`,
-        "User-Agent": "AeroMusicServer/1.0.0",
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        files: {
-          "sessions.json": {
-            content: JSON.stringify(value, null, 2)
-          }
-        }
-      })
-    });
-    return res.ok;
-  } catch (err) {
-    console.error("GitHub Gist sessions write failed:", err);
-  }
-  return false;
-}
 function readSessionsLocal() {
   try {
     if (import_fs.default.existsSync(sessionsFilePath)) {
@@ -66654,35 +67518,31 @@ function writeSessionsLocal(sessions) {
   safeWriteJsonFile(sessionsFilePath, sessions);
 }
 async function readSessions() {
-  const supabaseSessions = await fetchFromSupabase("sessions");
-  if (supabaseSessions && Array.isArray(supabaseSessions)) {
-    console.log("Database: Successfully loaded sessions from primary Supabase.");
-    writeSessionsLocal(supabaseSessions);
-    return supabaseSessions;
-  }
-  const gistSessions = await fetchSessionsFromGist();
-  if (gistSessions && Array.isArray(gistSessions)) {
-    console.log("Database: Successfully loaded sessions from secondary GitHub Gist.");
-    writeSessionsLocal(gistSessions);
-    await saveToSupabase("sessions", gistSessions);
-    return gistSessions;
-  }
-  console.log("Database: Loaded sessions from local fallback sessions.json file.");
-  const localSessions = readSessionsLocal();
-  if (localSessions && localSessions.length > 0) {
-    await writeSessions(localSessions);
-  }
-  return localSessions;
+  const map = await ensureSessionsMap();
+  return Array.from(map.values());
 }
 async function writeSessions(sessions) {
-  writeSessionsLocal(sessions);
-  const supPromise = saveToSupabase("sessions", sessions).then((ok) => {
-    if (ok) console.log("Database: Saved sessions to primary Supabase.");
+  return withStorageLock("sessions-bulk", async () => {
+    const prevMap = await ensureSessionsMap();
+    const nextMap = /* @__PURE__ */ new Map();
+    const writes = [];
+    for (const s of sessions) {
+      if (!s?.token) continue;
+      const tok = String(s.token);
+      nextMap.set(tok, s);
+      if (!prevMap.has(tok)) {
+        writes.push(saveToSupabase(`session:${tok}`, s));
+      }
+    }
+    for (const oldTok of prevMap.keys()) {
+      if (!nextMap.has(oldTok)) {
+        writes.push(deleteFromSupabase(`session:${oldTok}`));
+      }
+    }
+    sessionsMapCache = nextMap;
+    scheduleSessionsSnapshot();
+    await Promise.allSettled(writes);
   });
-  const gistPromise = saveSessionsToGist(sessions).then((ok) => {
-    if (ok) console.log("Database: Saved sessions to secondary GitHub Gist.");
-  });
-  await Promise.allSettled([supPromise, gistPromise]);
 }
 function hashPassword(password, salt) {
   return import_crypto.default.pbkdf2Sync(password, salt, 1e4, 64, "sha512").toString("hex");
@@ -66729,8 +67589,11 @@ app.post("/api/auth/register", async (req, res) => {
     salt,
     hash
   };
-  users.push(newUser);
-  await writeUsers(users);
+  await upsertUser(newUser);
+  if (false) {
+  }
+  {
+  }
   broadcastToAdmins({
     type: "admin_event",
     event: "user_registered",
@@ -66751,8 +67614,10 @@ app.post("/api/auth/login", async (req, res) => {
     return res.status(400).json({ success: false, error: "Username and password are required." });
   }
   const cleanUsername = String(username).trim();
-  const [users, sessions] = await Promise.all([readUsers(), readSessions()]);
-  const user = users.find((u) => u.username.toLowerCase() === cleanUsername.toLowerCase());
+  const sessions = [];
+  const user = await getUserByUsername(cleanUsername);
+  if (false) {
+  }
   if (!user) {
     return res.status(401).json({ success: false, error: "Invalid username or password." });
   }
@@ -66773,8 +67638,7 @@ app.post("/api/auth/login", async (req, res) => {
     username: user.username,
     createdAt: Date.now()
   });
-  writeSessionsLocal(sessions);
-  writeSessions(sessions).catch((err) => console.warn("Background session cloud sync failed:", err));
+  upsertSession(sessions[sessions.length - 1]).catch((err) => console.warn("Background session cloud sync failed:", err));
   res.json({
     success: true,
     token,
@@ -66852,7 +67716,9 @@ app.post("/api/auth/update-profile", async (req, res) => {
   if (playlists !== void 0) users[userIndex].playlists = playlists;
   if (likedTracks !== void 0) users[userIndex].likedTracks = likedTracks;
   if (listeningStats !== void 0) users[userIndex].listeningStats = listeningStats;
-  await writeUsers(users);
+  await upsertUser(users[userIndex]);
+  {
+  }
   res.json({
     success: true,
     user: {
@@ -66924,7 +67790,9 @@ app.post("/api/auth/sync-listening-stats", async (req, res) => {
     }
   }
   users[userIndex].listeningStats = existing;
-  await writeUsers(users);
+  await upsertUser(users[userIndex]);
+  {
+  }
   res.json({ success: true, listeningStats: existing });
 });
 app.get("/api/users/search", async (req, res) => {
@@ -66965,7 +67833,8 @@ app.get("/api/users/profile/:username", async (req, res) => {
 var adminSessions = [];
 app.post("/api/admin/login", (req, res) => {
   const { password } = req.body;
-  if (password === "admin123") {
+  const adminPass = (process.env.ADMIN_PASSWORD || (!process.env.RENDER ? "admin123" : "")).trim();
+  if (adminPass && password === adminPass) {
     const token = import_crypto.default.randomBytes(24).toString("hex");
     adminSessions.push({ token, createdAt: Date.now() });
     return res.json({ success: true, token });
@@ -66978,7 +67847,8 @@ function validateAdminToken(req, res, next) {
     return res.status(401).json({ success: false, error: "Authorization required." });
   }
   const token = authHeader.replace("Bearer ", "").trim();
-  const session = adminSessions.find((s) => s.token === token);
+  const now = Date.now();
+  const session = adminSessions.find((s) => s.token === token && now - s.createdAt < 24 * 36e5);
   if (!session) {
     return res.status(401).json({ success: false, error: "Invalid or expired admin session." });
   }
@@ -67033,7 +67903,9 @@ app.post("/api/admin/update-tier", validateAdminToken, async (req, res) => {
     return res.status(404).json({ success: false, error: "User not found." });
   }
   users[userIndex].tier = tier;
-  await writeUsers(users);
+  await upsertUser(users[userIndex]);
+  {
+  }
   res.json({ success: true, message: `Successfully updated ${username} to ${tier}.` });
 });
 app.post("/api/admin/suspend-user", validateAdminToken, async (req, res) => {
@@ -67051,6 +67923,7 @@ app.post("/api/admin/suspend-user", validateAdminToken, async (req, res) => {
   if (isSuspend) {
     users[userIndex].suspendedAt = Date.now();
     users[userIndex].suspendedReason = reason ? String(reason).trim() : "";
+    await upsertUser(users[userIndex]);
     try {
       const sessions = await readSessions();
       const filteredSessions = sessions.filter(
@@ -67063,8 +67936,10 @@ app.post("/api/admin/suspend-user", validateAdminToken, async (req, res) => {
   } else {
     delete users[userIndex].suspendedAt;
     delete users[userIndex].suspendedReason;
+    await upsertUser(users[userIndex]);
   }
-  await writeUsers(users);
+  {
+  }
   res.json({
     success: true,
     message: isSuspend ? `User '${username}' has been suspended.` : `User '${username}' has been unsuspended.`,
@@ -67098,6 +67973,7 @@ app.post("/api/admin/reset-password", validateAdminToken, async (req, res) => {
   users[userIndex].salt = salt;
   users[userIndex].hash = hash;
   users[userIndex].passwordResetAt = Date.now();
+  await upsertUser(users[userIndex]);
   try {
     const sessions = await readSessions();
     const filteredSessions = sessions.filter(
@@ -67107,7 +67983,8 @@ app.post("/api/admin/reset-password", validateAdminToken, async (req, res) => {
   } catch (err) {
     console.warn("Failed to invalidate sessions on password reset:", err);
   }
-  await writeUsers(users);
+  {
+  }
   res.json({
     success: true,
     message: `Password for '${username}' was reset successfully.`,
@@ -67126,6 +68003,8 @@ app.post("/api/admin/delete-user", validateAdminToken, async (req, res) => {
   }
   users.splice(userIndex, 1);
   await writeUsers(users);
+  {
+  }
   try {
     const sessions = await readSessions();
     const filteredSessions = sessions.filter(
@@ -67164,7 +68043,10 @@ app.post("/api/support/ticket", async (req, res) => {
     createdAt: Date.now(),
     status: "Open"
   };
-  tickets.push(newTicket);
+  await upsertTicket(newTicket);
+  if (false) {
+    tickets.push(newTicket);
+  }
   await writeTickets(tickets);
   broadcastToAdmins({
     type: "admin_event",
@@ -67186,7 +68068,7 @@ app.get("/api/support/my-tickets", async (req, res) => {
       username = session.username;
     }
   }
-  const queryUsername = (req.query.username || "").trim();
+  const queryUsername = "";
   if (!username && queryUsername) {
     username = queryUsername;
   }
@@ -67425,10 +68307,14 @@ function removeUserFromAllRooms(ws) {
         rooms.delete(roomId);
         console.log(`WebSocket: Room ${roomId} is now empty and deleted.`);
       } else {
+        if (removedUser.isHost || !room.members.some((m) => m.isHost)) {
+          room.members[0].isHost = true;
+          room.hostUsername = room.members[0].verifiedUsername || null;
+        }
         broadcastToRoom(roomId, {
           type: "user_left",
           username: removedUser.username,
-          members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar }))
+          members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar, isHost: !!m.isHost }))
         });
         const systemMsg = {
           id: `sys-${Date.now()}`,
@@ -67474,7 +68360,8 @@ async function startServer() {
         switch (data.type) {
           case "admin_subscribe": {
             const { token } = data;
-            const session = adminSessions.find((s) => s.token === token);
+            const now = Date.now();
+            const session = adminSessions.find((s) => s.token === token && now - s.createdAt < 24 * 36e5);
             if (session) {
               adminClients.add(ws);
               ws.send(JSON.stringify({ type: "admin_subscribed", success: true }));
@@ -67523,6 +68410,17 @@ async function startServer() {
                 username: clientUsername,
                 avatar: cleanAvatar,
                 ws,
+                isHost,
+                verifiedUsername
+              });
+            }
+            if (false) {
+              const isHost = room.members.length === 0;
+              room.members.push({
+                id: userId,
+                username: clientUsername,
+                avatar: cleanAvatar,
+                ws,
                 isHost
               });
             }
@@ -67536,7 +68434,7 @@ async function startServer() {
                 progressSeconds: room.progressSeconds,
                 lastUpdated: room.lastUpdated,
                 chatHistory: room.chatHistory,
-                members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar })),
+                members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar, isHost: !!m.isHost })),
                 yourId: userId,
                 hostUsername: room.hostUsername
               })
@@ -67547,7 +68445,7 @@ async function startServer() {
                 type: "user_joined",
                 username: clientUsername,
                 avatar: cleanAvatar,
-                members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar }))
+                members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar, isHost: !!m.isHost }))
               },
               ws
             );
@@ -67621,14 +68519,25 @@ async function startServer() {
             if (!currentRoomId) return;
             const room = rooms.get(currentRoomId);
             if (!room) return;
-            const { text, avatar } = data;
+            const cleanText = typeof data.text === "string" ? data.text.trim() : "";
+            if (!cleanText) return;
+            const { avatar } = data;
             const chatMsg = {
               id: `msg-${Date.now()}-${userId}`,
               username: clientUsername,
               avatar: avatar || "\u{1F3B5}",
-              text,
+              text: cleanText,
               timestamp: (/* @__PURE__ */ new Date()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
             };
+            if (false) {
+              const chatMsg2 = {
+                id: `msg-${Date.now()}-${userId}`,
+                username: clientUsername,
+                avatar: avatar || "\u{1F3B5}",
+                text: "",
+                timestamp: (/* @__PURE__ */ new Date()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+              };
+            }
             room.chatHistory.push(chatMsg);
             if (room.chatHistory.length > 60) {
               room.chatHistory.shift();
@@ -67661,10 +68570,12 @@ async function startServer() {
       }
     });
     ws.on("close", () => {
+      if (aliveTimeout) clearTimeout(aliveTimeout);
       adminClients.delete(ws);
       removeUserFromAllRooms(ws);
     });
     ws.on("error", () => {
+      if (aliveTimeout) clearTimeout(aliveTimeout);
       adminClients.delete(ws);
       removeUserFromAllRooms(ws);
     });
@@ -67692,7 +68603,12 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = currentDirname.endsWith("dist-server") || currentDirname.endsWith("dist-server\\") || currentDirname.endsWith("dist-server/") ? import_path.default.join(currentDirname, "..", "dist") : import_path.default.join(process.cwd(), "dist");
-    app.use(import_express.default.static(distPath));
+    app.use("/assets", import_express.default.static(import_path.default.join(distPath, "assets"), { maxAge: "1y", immutable: true }));
+    app.use(import_express.default.static(distPath, { index: false }));
+    app.get("*", (req, res) => {
+      res.setHeader("Cache-Control", "no-cache");
+      res.sendFile(import_path.default.join(distPath, "index.html"));
+    });
     app.get("*", (req, res) => {
       res.sendFile(import_path.default.join(distPath, "index.html"));
     });

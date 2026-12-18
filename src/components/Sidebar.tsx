@@ -88,6 +88,21 @@ export default function Sidebar({
           <span>My Library</span>
         </button>
 
+        <button
+          onClick={() => {
+            setActiveTab("radio");
+            onSelectPlaylist(null as any);
+          }}
+          className={`flex items-center gap-4 px-3 py-2.5 rounded-lg text-sm font-semibold transition-all duration-200 cursor-pointer ${
+            activeTab === "radio"
+              ? "bg-zinc-800 text-white shadow-sm"
+              : "hover:text-white hover:bg-zinc-800/30"
+          }`}
+        >
+          <Radio size={18} className="text-emerald-400" />
+          <span>Radio</span>
+        </button>
+
 
         <button
           onClick={() => {

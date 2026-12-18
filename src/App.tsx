@@ -21,6 +21,7 @@ import GlobalHeader from "./components/GlobalHeader";
 import LandingPage from "./components/LandingPage";
 import UserProfileView from "./components/UserProfileView";
 import AeroWrapped from "./components/AeroWrapped";
+import RadioHub from "./components/RadioHub";
 import ShareSongModal from "./components/ShareSongModal";
 import { Track, Playlist, UserProfile, ListeningStats, SupportTicket, SystemAnnouncement } from "./types";
 import { aeroFetch, getWebSocketUrl, getApiBaseUrl, probeEndpoint, saveApiBaseUrl, CLOUD_API_ENDPOINT } from "./lib/api";
@@ -28,6 +29,7 @@ import { preloadNextTrack } from "./lib/streamPreloader";
 import { isUnresolvedTrackId, resolveTrackVideoId } from "./lib/exportUtils";
 import { initOfflineStorage, saveTrackOffline, getLocalTrackUri } from "./lib/offlineStorage";
 import { resolveBestYouTubeTrack } from "./lib/youtubeResolver";
+import { getAllowExplicitContent } from "./lib/contentFilter";
 import { recordListeningHistory } from "./lib/recommendationEngine";
 import { ytMusicGetCharts, ytMusicGetNewReleases } from "./lib/ytMusicService";
 import { Check, X, Loader2, MessageSquare, RefreshCw } from "lucide-react";
@@ -2529,6 +2531,27 @@ export default function App() {
               onArtistClick={handleArtistClick}
               onDeleteDownloadedTrack={handleDeleteDownloadedTrack}
               onDeleteDownloadedTracksBulk={handleDeleteDownloadedTracksBulk}
+            />
+          )}
+
+          {activeTab === "radio" && (
+            <RadioHub
+              currentTrack={currentTrack}
+              isMainPlaying={isPlaying}
+              onPauseMainPlayer={() => setIsPlaying(false)}
+              onTrackSelect={handleTrackSelect}
+              likedTracks={likedTracks}
+              onToggleLike={handleToggleLike}
+              recentTracks={tracksContext.slice(0, 15)}
+              topArtists={Object.entries(currentUser?.listeningStats?.artistPlays || {})
+                .sort((a, b) => Number(b[1]) - Number(a[1]))
+                .slice(0, 6)
+                .map(([name]) => name)}
+              topGenres={Object.entries(currentUser?.listeningStats?.genrePlays || {})
+                .sort((a, b) => Number(b[1]) - Number(a[1]))
+                .slice(0, 4)
+                .map(([name]) => name)}
+              allowExplicit={getAllowExplicitContent()}
             />
           )}
 

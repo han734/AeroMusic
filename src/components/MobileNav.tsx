@@ -21,7 +21,7 @@ export default function MobileNav({
 }: MobileNavProps) {
   const [showMoreSheet, setShowMoreSheet] = useState(false);
 
-  const isMoreActive = ["lyrics", "listening-room", "wrapped", "spotify-import", "settings"].includes(activeTab);
+  const isMoreActive = ["radio", "lyrics", "listening-room", "wrapped", "spotify-import", "settings"].includes(activeTab);
 
   const handleSelectTab = (tab: string) => {
     setActiveTab(tab);
@@ -122,6 +122,23 @@ export default function MobileNav({
 
             {/* Feature Action Buttons Grid */}
             <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                onClick={() => handleSelectTab("radio")}
+                className={`p-3.5 rounded-2xl flex items-center gap-3 transition cursor-pointer border text-left ${
+                  activeTab === "radio"
+                    ? "bg-emerald-600/20 border-emerald-500/50 text-white"
+                    : "bg-zinc-800/60 border-white/5 text-zinc-300 hover:bg-zinc-800"
+                }`}
+              >
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+                  <Radio size={18} />
+                </div>
+                <div>
+                  <p className="font-bold text-xs">Radio Hub</p>
+                  <p className="text-[10px] text-zinc-400">FM &amp; Personal</p>
+                </div>
+              </button>
+
               <button
                 onClick={() => handleSelectTab("lyrics")}
                 className={`p-3.5 rounded-2xl flex items-center gap-3 transition cursor-pointer border text-left ${
