@@ -100,6 +100,10 @@ jobs:
         with:
           distribution: "temurin"
           java-version: "21"
+          cache: "gradle"
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Install dependencies
         env:
@@ -116,7 +120,7 @@ jobs:
         run: |
           chmod +x android/gradlew
           cd android
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon || (sleep 10 && ./gradlew assembleDebug --no-daemon)
 
       - name: Stage APK artifact
         run: cp android/app/build/outputs/apk/debug/app-debug.apk AeroMusic.apk
