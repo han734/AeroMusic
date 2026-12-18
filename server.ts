@@ -4711,11 +4711,17 @@ function removeUserFromAllRooms(ws: WebSocket) {
         rooms.delete(roomId);
         console.log(`WebSocket: Room ${roomId} is now empty and deleted.`);
       } else {
+        // Promote new host if the previous host left
+        if (removedUser.isHost || !room.members.some((m) => m.isHost)) {
+          room.members[0].isHost = true;
+          room.hostUsername = (room.members[0] as any).verifiedUsername || null;
+        }
         // Broadcast membership list update
+        // Broadcast message
         broadcastToRoom(roomId, {
           type: "user_left",
           username: removedUser.username,
-          members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar })),
+          members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar, isHost: !!m.isHost })),
         });
 
         // Add System message
@@ -4727,6 +4733,7 @@ function removeUserFromAllRooms(ws: WebSocket) {
           timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         };
         room.chatHistory.push(systemMsg);
+        // Broadcast message
         broadcastToRoom(roomId, {
           type: "chat_message",
           message: systemMsg,
@@ -4825,6 +4832,18 @@ async function startServer() {
 
             // Guard duplicates
             if (!room.members.some((m) => m.ws === ws)) {
+              const isHost = room.members.length === 0;
+              room.members.push({
+                id: userId,
+                username: clientUsername,
+                avatar: cleanAvatar,
+                ws,
+                isHost,
+                verifiedUsername,
+              } as any);
+            }
+            // cleaned up
+            if (false) {
               // First member to join is the host
               const isHost = room.members.length === 0;
               room.members.push({
@@ -4848,7 +4867,7 @@ async function startServer() {
                 progressSeconds: room.progressSeconds,
                 lastUpdated: room.lastUpdated,
                 chatHistory: room.chatHistory,
-                members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar })),
+                members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar, isHost: !!m.isHost })),
                 yourId: userId,
                 hostUsername: room.hostUsername,
               })
@@ -4861,7 +4880,7 @@ async function startServer() {
                 type: "user_joined",
                 username: clientUsername,
                 avatar: cleanAvatar,
-                members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar })),
+                members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar, isHost: !!m.isHost })),
               },
               ws
             );
@@ -4875,7 +4894,8 @@ async function startServer() {
               timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
             };
             room.chatHistory.push(systemMsg);
-            broadcastToRoom(roomId, {
+            // Broadcast message
+        broadcastToRoom(roomId, {
               type: "chat_message",
               message: systemMsg,
             });
@@ -4950,15 +4970,27 @@ async function startServer() {
             const room = rooms.get(currentRoomId);
             if (!room) return;
 
-            const { text, avatar } = data;
+            const cleanText = typeof data.text === "string" ? data.text.trim() : "";
+            if (!cleanText) return;
+            const { avatar } = data;
             const chatMsg: ChatMsg = {
               id: `msg-${Date.now()}-${userId}`,
               username: clientUsername,
               avatar: avatar || "🎵",
-              text,
+              text: cleanText,
+              timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+            };
+            // cleaned up
+            if (false) {
+            const chatMsg: ChatMsg = {
+              id: `msg-${Date.now()}-${userId}`,
+              username: clientUsername,
+              avatar: avatar || "🎵",
+              text: "",
               timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
             };
 
+            }
             room.chatHistory.push(chatMsg);
             if (room.chatHistory.length > 60) {
               room.chatHistory.shift();
@@ -4995,11 +5027,13 @@ async function startServer() {
     });
 
     ws.on("close", () => {
+      if (aliveTimeout) clearTimeout(aliveTimeout);
       adminClients.delete(ws);
       removeUserFromAllRooms(ws);
     });
 
     ws.on("error", () => {
+      if (aliveTimeout) clearTimeout(aliveTimeout);
       adminClients.delete(ws);
       removeUserFromAllRooms(ws);
     });

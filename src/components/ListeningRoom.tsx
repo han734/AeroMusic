@@ -37,6 +37,7 @@ interface ListeningRoomProps {
   onLeaveRoom: () => void;
   onSendMessage: (text: string) => void;
   onBroadcastPlayback: (track: Track | null, isPlaying: boolean, progressSeconds: number) => void;
+  onRequestSync?: () => void;
   lastRemoteSync: { track: Track | null; isPlaying: boolean; progressSeconds: number; timestamp: number } | null;
   
   // Error state
@@ -62,6 +63,7 @@ export default function ListeningRoom({
   onLeaveRoom,
   onSendMessage,
   onBroadcastPlayback,
+  onRequestSync,
   lastRemoteSync,
   roomError
 }: ListeningRoomProps) {
@@ -116,11 +118,25 @@ export default function ListeningRoom({
     setChatInput("");
   };
 
-  const handleCopyCode = () => {
+  const handleCopyCode = async () => {
     if (!activeRoomId) return;
-    navigator.clipboard.writeText(activeRoomId);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(activeRoomId);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = activeRoomId;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {}
   };
 
   // Check if current user is out of sync with the room's current playing track
@@ -151,13 +167,14 @@ export default function ListeningRoom({
   };
 
   const handleManualSync = () => {
+    if (onRequestSync) {
+      onRequestSync();
+      return;
+    }
     if (!lastRemoteSync || !lastRemoteSync.track) return;
-    
     const matchedTrack = lastRemoteSync.track;
-    // Track Select triggers sync
     const timeElapsedSinceSync = lastRemoteSync.isPlaying ? (Date.now() - lastRemoteSync.timestamp) / 1000 : 0;
     const targetProgress = Math.max(0, lastRemoteSync.progressSeconds + timeElapsedSinceSync);
-    
     onTrackSelect(matchedTrack, [matchedTrack]);
     setTimeout(() => {
       onSeek(targetProgress);
@@ -174,11 +191,11 @@ export default function ListeningRoom({
   };
 
   return (
-    <div id="listening-room-container" className="flex-1 overflow-y-auto p-4 md:p-8 custom-scrollbar bg-black text-white font-sans">
+    <div id="listening-room-container" className="flex-1 overflow-y-auto p-3.5 md:p-8 custom-scrollbar bg-black text-white font-sans">
       
       {!activeRoomId ? (
         // JOIN / CREATE VIEW
-        <div className="max-w-md mx-auto my-12 bg-zinc-900/60 p-8 rounded-3xl border border-zinc-800/80 shadow-2xl backdrop-blur-md">
+        <div className="max-w-md mx-auto my-4 md:my-12 bg-zinc-900/60 p-5 md:p-8 rounded-3xl border border-zinc-800/80 shadow-2xl backdrop-blur-md">
           {roomError && (
             <div className="mb-6 bg-red-500/10 border border-red-500/30 text-red-400 px-4 py-3 rounded-2xl text-xs font-semibold flex items-start gap-2.5 animate-fade-in">
               <span className="text-sm shrink-0 mt-0.5">⚠️</span>

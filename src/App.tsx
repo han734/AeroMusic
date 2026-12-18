@@ -584,6 +584,8 @@ export default function App() {
   const isRemoteUpdateRef = useRef<boolean>(false);
   const progressRef = useRef<number>(0);
   const silentAudioRef = useRef<HTMLAudioElement | null>(null);
+  const activeRoomIdRef = useRef<string | null>(null);
+  activeRoomIdRef.current = activeRoomId;
 
   const isHost = !activeRoomId || (roomMembers.length > 0 && roomMembers[0].id === myClientId);
 
@@ -610,14 +612,16 @@ export default function App() {
     }
   }, [activeRoomId]);
 
-  const handleJoinRoom = (roomId: string, username: string, avatar: string) => {
+  const handleJoinRoom = (roomId: string, username: string, avatar: string, isReconnect = false) => {
     // Clear any previous error
     setRoomError(null);
     setIsConnecting(true);
     
     // Store join params for potential reconnection
     joinParamsRef.current = { roomId, username, avatar };
-    reconnectAttemptsRef.current = 0;
+    if (!isReconnect) {
+      reconnectAttemptsRef.current = 0;
+    }
     
     if (socketRef.current) {
       socketRef.current.close();
@@ -679,6 +683,7 @@ export default function App() {
               setSeekToTime(targetSeek);
               setProgress(targetSeek);
               progressRef.current = targetSeek;
+              setTimeout(() => { isRemoteUpdateRef.current = false; }, 0);
               
               setLastRemoteSync({
                 track: rTrack,
@@ -712,6 +717,7 @@ export default function App() {
             setSeekToTime(targetSeek);
             setProgress(targetSeek);
             progressRef.current = targetSeek;
+            setTimeout(() => { isRemoteUpdateRef.current = false; }, 0);
             
             setLastRemoteSync({
               track: track || null,
@@ -738,9 +744,10 @@ export default function App() {
 
     ws.onclose = () => {
       clearTimeout(connectionTimeout);
+      if (socketRef.current !== ws) return;
       
       // If we were in a room and the connection drops unexpectedly, attempt reconnection
-      if (activeRoomId && joinParamsRef.current && reconnectAttemptsRef.current < 3) {
+      if (activeRoomIdRef.current && joinParamsRef.current && reconnectAttemptsRef.current < 3) {
         const delay = Math.min(1000 * Math.pow(2, reconnectAttemptsRef.current), 8000);
         reconnectAttemptsRef.current++;
         console.log(`WebSocket disconnected. Reconnecting in ${delay}ms (attempt ${reconnectAttemptsRef.current}/3)...`);
@@ -750,7 +757,8 @@ export default function App() {
             handleJoinRoom(
               joinParamsRef.current.roomId,
               joinParamsRef.current.username,
-              joinParamsRef.current.avatar
+              joinParamsRef.current.avatar,
+              true
             );
           }
         }, delay);
@@ -769,6 +777,7 @@ export default function App() {
 
     ws.onerror = () => {
       clearTimeout(connectionTimeout);
+      if (socketRef.current !== ws) return;
       // In standalone APK builds, provide more helpful guidance
       if (isMobileWebView) {
         setRoomError("Cannot connect to server. Go to Settings and configure your server endpoint.");
@@ -798,6 +807,13 @@ export default function App() {
     setLastRemoteSync(null);
     setMyClientId(null);
     setRoomError(null);
+    isRemoteUpdateRef.current = false;
+  };
+
+  const handleRequestSync = () => {
+    if (socketRef.current && socketRef.current.readyState === 1) {
+      socketRef.current.send(JSON.stringify({ type: "request_sync" }));
+    }
   };
 
   const handleSendMessage = (text: string) => {
@@ -2490,6 +2506,7 @@ export default function App() {
               onLeaveRoom={handleLeaveRoom}
               onSendMessage={handleSendMessage}
               onBroadcastPlayback={handleBroadcastPlayback}
+              onRequestSync={handleRequestSync}
               lastRemoteSync={lastRemoteSync}
               roomError={roomError}
             />
