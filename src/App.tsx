@@ -22,7 +22,7 @@ import UserProfileView from "./components/UserProfileView";
 import AeroWrapped from "./components/AeroWrapped";
 import ShareSongModal from "./components/ShareSongModal";
 import { Track, Playlist, UserProfile, ListeningStats, SupportTicket, SystemAnnouncement } from "./types";
-import { aeroFetch, getWebSocketUrl, getApiBaseUrl, autoDiscoverLanServer } from "./lib/api";
+import { aeroFetch, getWebSocketUrl, getApiBaseUrl, probeEndpoint, saveApiBaseUrl, CLOUD_API_ENDPOINT } from "./lib/api";
 import { initOfflineStorage, saveTrackOffline, getLocalTrackUri } from "./lib/offlineStorage";
 import { resolveBestYouTubeTrack } from "./lib/youtubeResolver";
 import { recordListeningHistory } from "./lib/recommendationEngine";
@@ -1447,8 +1447,15 @@ export default function App() {
         /Android/i.test(navigator.userAgent)
       );
       if (isMobileNative) {
-        // Trigger LAN auto-discovery in the background to automatically reconnect if PC IP changed
-        autoDiscoverLanServer().catch(() => {});
+        // If a stale private LAN endpoint was previously saved, verify it quickly and fall back to cloud if unreachable
+        const savedEndpoint = localStorage.getItem("aero-api-endpoint");
+        if (savedEndpoint && /^https?:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(savedEndpoint)) {
+          probeEndpoint(savedEndpoint, 1000).then((ok) => {
+            if (!ok) {
+              saveApiBaseUrl(CLOUD_API_ENDPOINT);
+            }
+          }).catch(() => {});
+        }
       }
 
       const token = localStorage.getItem("aero-session-token");

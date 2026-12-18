@@ -2,7 +2,10 @@ import { DEFAULT_API_ENDPOINT } from "./default_endpoint";
 
 // Client API Helper with dynamic server endpoint support for standalone APK/EXE builds.
 
-export const CLOUD_API_ENDPOINT = "https://aeromusic.onrender.com";
+export const CLOUD_API_ENDPOINT =
+  (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_API_ENDPOINT) ||
+  DEFAULT_API_ENDPOINT ||
+  "https://aeromusic.onrender.com";
 
 // Returns the saved API base URL or defaults to the current origin
 export function getApiBaseUrl(): string {
@@ -125,12 +128,12 @@ export async function autoDiscoverLanServer(): Promise<string | null> {
         return DEFAULT_API_ENDPOINT;
       }
 
-      // 3. Scan nearby IP addresses on the local subnet (e.g. 192.168.1.X)
-      const baseMatch = (DEFAULT_API_ENDPOINT || current || "").match(/(192\.168\.\d+\.)|(10\.\d+\.\d+\.)/);
+      // 3. Scan nearby IP addresses on the local subnet (only when user explicitly triggers LAN discovery)
+      const baseMatch = (current || "").match(/(192\.168\.\d+\.)|(10\.\d+\.\d+\.)/);
       const subnet = baseMatch ? baseMatch[0] : "192.168.1.";
 
       const candidateIps: string[] = [];
-      const defaultOctet = parseInt((DEFAULT_API_ENDPOINT || "").match(/\.(\d+):/)?.[1] || "35", 10);
+      const defaultOctet = parseInt((current || "").match(/\.(\d+):/)?.[1] || "100", 10);
       
       // Check closest octets first (+- 10 from known IP)
       for (let offset = -10; offset <= 10; offset++) {

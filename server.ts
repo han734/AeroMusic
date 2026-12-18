@@ -2668,12 +2668,16 @@ function broadcastToAdmins(message: any) {
 }
 
 
-const DEFAULT_SUPABASE_URL = "https://jzpkiqcbeogmndzlovez.supabase.co";
-const DEFAULT_SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp6cGtpcWNiZW9nbW5kemxvdmV6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM4NjQ3MTYsImV4cCI6MjA5OTQ0MDcxNn0.FXBE9XCvpSHLzx6KBsOnFCoE4HBtE2oi4vtemhYp6Fc";
+// Supabase credentials must be provided via environment variables (SUPABASE_URL, SUPABASE_KEY)
+let warnedMissingSupabase = false;
 
 async function fetchFromSupabase(key: string): Promise<any | null> {
-  const sbUrl = (process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/$/, "");
-  const sbKey = process.env.SUPABASE_KEY || DEFAULT_SUPABASE_KEY;
+  const sbUrl = (process.env.SUPABASE_URL || "").trim().replace(/\/$/, "");
+  const sbKey = (process.env.SUPABASE_KEY || "").trim();
+  if ((!sbUrl || !sbKey) && !warnedMissingSupabase) {
+    warnedMissingSupabase = true;
+    console.warn("[Supabase] SUPABASE_URL / SUPABASE_KEY not set in environment; skipping Supabase sync.");
+  }
   if (!sbUrl || !sbKey) return null;
   const url = `${sbUrl}/rest/v1/aero_storage?key=eq.${key}`;
   try {
@@ -2696,8 +2700,12 @@ async function fetchFromSupabase(key: string): Promise<any | null> {
 }
 
 async function saveToSupabase(key: string, value: any): Promise<boolean> {
-  const sbUrl = (process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/$/, "");
-  const sbKey = process.env.SUPABASE_KEY || DEFAULT_SUPABASE_KEY;
+  const sbUrl = (process.env.SUPABASE_URL || "").trim().replace(/\/$/, "");
+  const sbKey = (process.env.SUPABASE_KEY || "").trim();
+  if ((!sbUrl || !sbKey) && !warnedMissingSupabase) {
+    warnedMissingSupabase = true;
+    console.warn("[Supabase] SUPABASE_URL / SUPABASE_KEY not set in environment; skipping Supabase sync.");
+  }
   if (!sbUrl || !sbKey) return false;
   const url = `${sbUrl}/rest/v1/aero_storage`;
   const headers = {
