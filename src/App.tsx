@@ -18,6 +18,7 @@ import ArtistProfile from "./components/ArtistProfile";
 import AuthPanel from "./components/AuthPanel";
 import AlbumView from "./components/AlbumView";
 import GlobalHeader from "./components/GlobalHeader";
+import LandingPage from "./components/LandingPage";
 import UserProfileView from "./components/UserProfileView";
 import AeroWrapped from "./components/AeroWrapped";
 import ShareSongModal from "./components/ShareSongModal";
@@ -138,6 +139,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [isOfflineMode, setIsOfflineMode] = useState<boolean>(false);
   const [explicitLogout, setExplicitLogout] = useState<boolean>(false);
+  const [showWebAuth, setShowWebAuth] = useState<boolean>(false);
 
   // Support complaint box & two-way ticket communication states
   const [showSupportModal, setShowSupportModal] = useState<boolean>(false);
@@ -2257,6 +2259,17 @@ export default function App() {
       setCurrentUser(offlineGuestUser);
       setIsOfflineMode(true);
       return null;
+    }
+    if (!isMobileNative && !isElectron && !showWebAuth && !explicitLogout) {
+      return (
+        <LandingPage
+          onLaunchWebPlayer={() => {
+            setCurrentUser(offlineGuestUser);
+            setIsOfflineMode(true);
+          }}
+          onSignIn={() => setShowWebAuth(true)}
+        />
+      );
     }
     return (
       <div className="h-screen w-screen bg-zinc-950 flex items-center justify-center p-4 select-none relative overflow-hidden text-white font-sans">
