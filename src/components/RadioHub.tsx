@@ -344,7 +344,7 @@ export default function RadioHub({
     likedTracks.some((l) => l.id === track.id || trackKey(l.title, l.artist) === trackKey(track.title, track.artist));
 
   return (
-    <div className="flex flex-col gap-5 pb-10">
+    <div className="flex-1 flex flex-col min-h-0 overflow-y-auto custom-scrollbar gap-5 p-4 sm:p-6 pb-28">
       <audio ref={fmAudioRef} className="hidden" preload="none" />
 
       {/* Header + Separate Section Switcher */}
