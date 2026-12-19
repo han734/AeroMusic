@@ -1090,7 +1090,7 @@ export default function HomeDashboard({
               {
                 id: "chart-india",
                 name: "Top 50 India",
-                image: "",
+                image: getCuratedCover("chart-india"),
                 badgeGradient: "from-emerald-600 to-teal-800",
                 onPlay: () => handleSelectCurated("chart-india"),
                 onClick: () => handleSelectCurated("chart-india")
@@ -1098,7 +1098,7 @@ export default function HomeDashboard({
               {
                 id: "chart-billboard",
                 name: "Billboard Hot 100",
-                image: "",
+                image: getCuratedCover("chart-billboard"),
                 badgeGradient: "from-blue-600 to-indigo-800",
                 onPlay: () => handleSelectCurated("chart-billboard"),
                 onClick: () => handleSelectCurated("chart-billboard")
@@ -1106,7 +1106,7 @@ export default function HomeDashboard({
               {
                 id: "daylist",
                 name: "daylist",
-                image: "",
+                image: getCuratedCover("daylist"),
                 badgeGradient: "from-amber-600 to-orange-700",
                 onPlay: () => handleSelectCurated("daylist"),
                 onClick: () => handleSelectCurated("daylist")
@@ -1114,7 +1114,7 @@ export default function HomeDashboard({
               {
                 id: "discover-weekly",
                 name: "Discover Weekly",
-                image: "",
+                image: getCuratedCover("discover-weekly"),
                 badgeGradient: "from-purple-700 to-pink-700",
                 onPlay: () => handleSelectCurated("discover-weekly"),
                 onClick: () => handleSelectCurated("discover-weekly")
@@ -1122,7 +1122,7 @@ export default function HomeDashboard({
               {
                 id: "nmf-india",
                 name: "New Music Friday",
-                image: "",
+                image: getCuratedCover("nmf-india"),
                 badgeGradient: "from-rose-600 to-red-800",
                 onPlay: () => handleSelectCurated("nmf-india"),
                 onClick: () => handleSelectCurated("nmf-india")
@@ -1180,7 +1180,7 @@ export default function HomeDashboard({
             title: "Synthpop Dreams",
             description: "Synthesizers, driving beats, and atmospheric neon soundscapes curated for your auditory journey.",
             gradient: "from-violet-850 to-teal-950",
-            image: ""
+            image: getCuratedCover("genre-synthpop")
           },
           {
             id: "genre-lofi",
@@ -1188,7 +1188,7 @@ export default function HomeDashboard({
             title: "Midnight Lo-Fi",
             description: "Relax, study, or wind down with dusty beats, smooth jazz chords, and cozy vinyl crackles.",
             gradient: "from-amber-950 via-orange-950 to-stone-900",
-            image: ""
+            image: getCuratedCover("genre-lofi")
           },
           {
             id: "genre-workout",
@@ -1196,7 +1196,7 @@ export default function HomeDashboard({
             title: "Power Run Beats",
             description: "High-bpm electronic anthems and heavy basslines to power up your workout routines.",
             gradient: "from-rose-950 to-indigo-950",
-            image: ""
+            image: getCuratedCover("genre-workout")
           },
           {
             id: "genre-acoustic",
@@ -1204,7 +1204,7 @@ export default function HomeDashboard({
             title: "Acoustic Sunsets",
             description: "Warm acoustic guitars, gentle vocals, and peaceful folk tunes to brighten your day.",
             gradient: "from-emerald-950 to-stone-950",
-            image: ""
+            image: getCuratedCover("genre-acoustic")
           }
         ];
         
