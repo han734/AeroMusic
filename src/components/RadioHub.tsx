@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import Hls from "hls.js";
+import { useEffect, useMemo, useState } from "react";
 import {
   Radio,
   Sparkles,
@@ -46,8 +45,6 @@ interface RadioFeedbackStore {
 
 interface RadioHubProps {
   currentTrack: Track | null;
-  isMainPlaying: boolean;
-  onPauseMainPlayer: () => void;
   onTrackSelect: (track: Track, context?: Track[]) => void;
   likedTracks: Track[];
   onToggleLike: (track: Track) => void;
@@ -55,6 +52,17 @@ interface RadioHubProps {
   topArtists: string[];
   topGenres: string[];
   allowExplicit?: boolean;
+  // Persistent Live FM state lifted to App.tsx so audio keeps playing across tabs
+  activeFm: FmStation | null;
+  isFmPlaying: boolean;
+  fmError: string | null;
+  fmVolume: number;
+  fmMuted: boolean;
+  onSetFmError: (err: string | null) => void;
+  onSetFmVolume: (vol: number) => void;
+  onToggleFmMute: () => void;
+  onPlayFmStation: (station: FmStation) => void;
+  onStopFmPlayback: () => void;
 }
 
 const FEEDBACK_STORAGE_KEY = "aeromusic_radio_feedback_v1";
@@ -81,15 +89,23 @@ function trackKey(title?: string, artist?: string): string {
 
 export default function RadioHub({
   currentTrack,
-  isMainPlaying,
-  onPauseMainPlayer,
   onTrackSelect,
   likedTracks,
   onToggleLike,
   recentTracks,
   topArtists,
   topGenres,
-  allowExplicit = true
+  allowExplicit = true,
+  activeFm,
+  isFmPlaying,
+  fmError,
+  fmVolume,
+  fmMuted,
+  onSetFmError,
+  onSetFmVolume,
+  onToggleFmMute,
+  onPlayFmStation,
+  onStopFmPlayback
 }: RadioHubProps) {
   // Two strictly separate sections: Live FM Radio vs. Personalized Algorithmic Radio
   const [section, setSection] = useState<"fm" | "personalized">("fm");
@@ -109,18 +125,10 @@ export default function RadioHub({
   const [fmLanguage, setFmLanguage] = useState("tamil");
   const [fmSource, setFmSource] = useState<"all" | "tamilradios" | "radiobrowser">("all");
   const [fmFavoritesOnly, setFmFavoritesOnly] = useState(false);
-  const [activeFm, setActiveFm] = useState<FmStation | null>(null);
-  const [isFmPlaying, setIsFmPlaying] = useState(false);
-  const [fmError, setFmError] = useState<string | null>(null);
-  const [fmVolume, setFmVolume] = useState(0.85);
-  const [fmMuted, setFmMuted] = useState(false);
-
-  const fmAudioRef = useRef<HTMLAudioElement | null>(null);
-  const hlsRef = useRef<Hls | null>(null);
 
   const fetchFmStations = async (lang = fmLanguage, q = fmQuery, src = fmSource) => {
     setFmLoading(true);
-    setFmError(null);
+    onSetFmError(null);
     try {
       const qs = new URLSearchParams({
         language: lang,
@@ -136,7 +144,7 @@ export default function RadioHub({
         setFmStations([]);
       }
     } catch (err: any) {
-      setFmError("Could not reach the FM directory right now.");
+      onSetFmError("Could not reach the FM directory right now.");
     } finally {
       setFmLoading(false);
     }
@@ -146,94 +154,8 @@ export default function RadioHub({
     fetchFmStations(fmLanguage, fmQuery, fmSource);
   }, [fmLanguage, fmSource]);
 
-  // Pause Live FM automatically if the user starts playing a song in the main player
-  useEffect(() => {
-    if (isMainPlaying && isFmPlaying) {
-      stopFmPlayback();
-    }
-  }, [isMainPlaying]);
-
-  useEffect(() => {
-    if (fmAudioRef.current) {
-      fmAudioRef.current.volume = fmMuted ? 0 : fmVolume;
-    }
-  }, [fmVolume, fmMuted]);
-
-  useEffect(() => {
-    return () => {
-      if (hlsRef.current) {
-        hlsRef.current.destroy();
-        hlsRef.current = null;
-      }
-      if (fmAudioRef.current) {
-        fmAudioRef.current.pause();
-        fmAudioRef.current.src = "";
-      }
-    };
-  }, []);
-
-  const stopFmPlayback = () => {
-    if (hlsRef.current) {
-      hlsRef.current.destroy();
-      hlsRef.current = null;
-    }
-    if (fmAudioRef.current) {
-      fmAudioRef.current.pause();
-      fmAudioRef.current.removeAttribute("src");
-      fmAudioRef.current.load();
-    }
-    setIsFmPlaying(false);
-  };
-
-  const playFmStation = async (station: FmStation) => {
-    if (activeFm?.id === station.id && isFmPlaying) {
-      stopFmPlayback();
-      return;
-    }
-
-    onPauseMainPlayer();
-    stopFmPlayback();
-    setActiveFm(station);
-    setFmError(null);
-
-    const audio = fmAudioRef.current;
-    if (!audio) return;
-
-    audio.volume = fmMuted ? 0 : fmVolume;
-
-    const isHttpsPage = typeof window !== "undefined" && window.location.protocol === "https:";
-    if (isHttpsPage && !station.isHttps) {
-      setFmError(`"${station.name}" uses an unencrypted HTTP stream which browsers block on HTTPS. Use the Desktop/Android app or choose an HTTPS station.`);
-      return;
-    }
-
-    try {
-      if (station.isHls && Hls.isSupported()) {
-        const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
-        hlsRef.current = hls;
-        hls.loadSource(station.streamUrl);
-        hls.attachMedia(audio);
-        hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          audio.play().then(() => setIsFmPlaying(true)).catch(() => {
-            setFmError(`Stream "${station.name}" could not auto-play or is offline.`);
-          });
-        });
-        hls.on(Hls.Events.ERROR, (_e, data) => {
-          if (data.fatal) {
-            setFmError(`"${station.name}" stream is currently unavailable.`);
-            setIsFmPlaying(false);
-          }
-        });
-      } else {
-        audio.src = station.streamUrl;
-        await audio.play();
-        setIsFmPlaying(true);
-      }
-    } catch {
-      setFmError(`Unable to connect to "${station.name}". It may be offline right now.`);
-      setIsFmPlaying(false);
-    }
-  };
+  const stopFmPlayback = onStopFmPlayback;
+  const playFmStation = onPlayFmStation;
 
   const toggleFavoriteFm = (stationId: string) => {
     setFeedback((prev) => {
@@ -345,7 +267,6 @@ export default function RadioHub({
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-y-auto custom-scrollbar gap-5 p-4 sm:p-6 pb-28">
-      <audio ref={fmAudioRef} className="hidden" preload="none" />
 
       {/* Header + Separate Section Switcher */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-zinc-900/60 border border-zinc-800/80 rounded-2xl p-4 sm:p-5">
@@ -424,7 +345,7 @@ export default function RadioHub({
               <div className="flex items-center gap-3 shrink-0">
                 <div className="flex items-center gap-2 bg-zinc-950/70 px-2.5 py-1.5 rounded-xl border border-zinc-800">
                   <button
-                    onClick={() => setFmMuted((m) => !m)}
+                    onClick={onToggleFmMute}
                     className="text-zinc-300 hover:text-white cursor-pointer"
                     title={fmMuted ? "Unmute" : "Mute"}
                   >
@@ -437,8 +358,8 @@ export default function RadioHub({
                     step={0.05}
                     value={fmMuted ? 0 : fmVolume}
                     onChange={(e) => {
-                      setFmMuted(false);
-                      setFmVolume(parseFloat(e.target.value));
+                      if (fmMuted) onToggleFmMute();
+                      onSetFmVolume(parseFloat(e.target.value));
                     }}
                     className="w-20 accent-violet-500 cursor-pointer"
                   />

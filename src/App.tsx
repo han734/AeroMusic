@@ -21,7 +21,8 @@ import GlobalHeader from "./components/GlobalHeader";
 import LandingPage from "./components/LandingPage";
 import UserProfileView from "./components/UserProfileView";
 import AeroWrapped from "./components/AeroWrapped";
-import RadioHub from "./components/RadioHub";
+import RadioHub, { FmStation } from "./components/RadioHub";
+import Hls from "hls.js";
 import ShareSongModal from "./components/ShareSongModal";
 import { Track, Playlist, UserProfile, ListeningStats, SupportTicket, SystemAnnouncement } from "./types";
 import { aeroFetch, getWebSocketUrl, getApiBaseUrl, probeEndpoint, saveApiBaseUrl, CLOUD_API_ENDPOINT } from "./lib/api";
@@ -32,7 +33,7 @@ import { resolveBestYouTubeTrack } from "./lib/youtubeResolver";
 import { getAllowExplicitContent } from "./lib/contentFilter";
 import { recordListeningHistory } from "./lib/recommendationEngine";
 import { ytMusicGetCharts, ytMusicGetNewReleases } from "./lib/ytMusicService";
-import { Check, X, Loader2, MessageSquare, RefreshCw } from "lucide-react";
+import { Check, X, Loader2, MessageSquare, RefreshCw, Radio, Square, Volume2, VolumeX } from "lucide-react";
 
 // Helper function to merge cumulative listening stats across devices and sessions
 function mergeListeningStats(base?: ListeningStats | null, incoming?: ListeningStats | null): ListeningStats {
@@ -1660,6 +1661,97 @@ export default function App() {
 
   const statsSyncCounterRef = useRef<number>(0);
 
+  // Persistent Live FM Radio state (stays alive when switching tabs)
+  const [activeFm, setActiveFm] = useState<FmStation | null>(null);
+  const [isFmPlaying, setIsFmPlaying] = useState(false);
+  const [fmError, setFmError] = useState<string | null>(null);
+  const [fmVolume, setFmVolume] = useState(0.85);
+  const [fmMuted, setFmMuted] = useState(false);
+  const fmAudioRef = useRef<HTMLAudioElement | null>(null);
+  const fmHlsRef = useRef<Hls | null>(null);
+
+  const stopFmPlayback = useCallback(() => {
+    if (fmHlsRef.current) {
+      fmHlsRef.current.destroy();
+      fmHlsRef.current = null;
+    }
+    if (fmAudioRef.current) {
+      fmAudioRef.current.pause();
+      fmAudioRef.current.removeAttribute("src");
+      fmAudioRef.current.load();
+    }
+    setIsFmPlaying(false);
+  }, []);
+
+  const playFmStation = useCallback(async (station: FmStation) => {
+    if (activeFm?.id === station.id && isFmPlaying) {
+      stopFmPlayback();
+      return;
+    }
+    setIsPlaying(false);
+    stopFmPlayback();
+    setActiveFm(station);
+    setFmError(null);
+
+    const audio = fmAudioRef.current;
+    if (!audio) return;
+    audio.volume = fmMuted ? 0 : fmVolume;
+
+    const isHttpsPage = typeof window !== "undefined" && window.location.protocol === "https:";
+    if (isHttpsPage && !station.isHttps) {
+      setFmError(`"${station.name}" uses an unencrypted HTTP stream which browsers block on HTTPS. Use the Desktop/Android app or choose an HTTPS station.`);
+      return;
+    }
+
+    try {
+      if (station.isHls && Hls.isSupported()) {
+        const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+        fmHlsRef.current = hls;
+        hls.loadSource(station.streamUrl);
+        hls.attachMedia(audio);
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          audio.play().then(() => setIsFmPlaying(true)).catch(() => {
+            setFmError(`Stream "${station.name}" could not auto-play or is offline.`);
+          });
+        });
+        hls.on(Hls.Events.ERROR, (_e, data) => {
+          if (data.fatal) {
+            setFmError(`"${station.name}" stream is currently unavailable.`);
+            setIsFmPlaying(false);
+          }
+        });
+      } else {
+        audio.src = station.streamUrl;
+        await audio.play();
+        setIsFmPlaying(true);
+      }
+    } catch {
+      setFmError(`Unable to connect to "${station.name}". It may be offline right now.`);
+      setIsFmPlaying(false);
+    }
+  }, [activeFm, isFmPlaying, fmMuted, fmVolume, stopFmPlayback]);
+
+  useEffect(() => {
+    if (fmAudioRef.current) {
+      fmAudioRef.current.volume = fmMuted ? 0 : fmVolume;
+    }
+  }, [fmVolume, fmMuted]);
+
+  useEffect(() => {
+    if (isPlaying && isFmPlaying) {
+      stopFmPlayback();
+    }
+  }, [isPlaying, isFmPlaying, stopFmPlayback]);
+
+  useEffect(() => {
+    return () => {
+      if (fmHlsRef.current) {
+        fmHlsRef.current.destroy();
+        fmHlsRef.current = null;
+      }
+    };
+  }, []);
+
   // Track real-time listening duration stats (paused during Private Session)
   useEffect(() => {
     if (!isPlaying || !currentTrack || privateSession) return;
@@ -2551,8 +2643,6 @@ export default function App() {
           {activeTab === "radio" && (
             <RadioHub
               currentTrack={currentTrack}
-              isMainPlaying={isPlaying}
-              onPauseMainPlayer={() => setIsPlaying(false)}
               onTrackSelect={handleTrackSelect}
               likedTracks={likedTracks}
               onToggleLike={handleToggleLike}
@@ -2566,6 +2656,16 @@ export default function App() {
                 .slice(0, 4)
                 .map(([name]) => name)}
               allowExplicit={getAllowExplicitContent()}
+              activeFm={activeFm}
+              isFmPlaying={isFmPlaying}
+              fmError={fmError}
+              fmVolume={fmVolume}
+              fmMuted={fmMuted}
+              onSetFmError={setFmError}
+              onSetFmVolume={setFmVolume}
+              onToggleFmMute={() => setFmMuted((m) => !m)}
+              onPlayFmStation={playFmStation}
+              onStopFmPlayback={stopFmPlayback}
             />
           )}
 
@@ -2658,6 +2758,41 @@ export default function App() {
               onArtistClick={handleArtistClick}
               onAlbumClick={handleAlbumClick}
             />
+          )}
+
+          {/* Persistent Live FM Radio Audio Element (plays seamlessly across all tabs) */}
+          <audio ref={fmAudioRef} className="hidden" preload="none" />
+
+          {/* Floating Live FM Indicator when listening on another tab */}
+          {activeFm && isFmPlaying && activeTab !== "radio" && (
+            <div className="fixed bottom-24 right-4 z-40 flex items-center gap-3 bg-zinc-900/95 border border-violet-500/40 backdrop-blur-md rounded-2xl px-3.5 py-2.5 shadow-2xl">
+              <button
+                onClick={() => setActiveTab("radio")}
+                className="flex items-center gap-2.5 text-left cursor-pointer"
+                title="Open Radio Hub"
+              >
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                <Radio size={15} className="text-violet-400 shrink-0" />
+                <div className="min-w-0 max-w-[160px]">
+                  <p className="text-xs font-bold text-white truncate">{activeFm.name}</p>
+                  <p className="text-[10px] text-emerald-400 font-mono uppercase leading-none">Live FM</p>
+                </div>
+              </button>
+              <button
+                onClick={() => setFmMuted((m) => !m)}
+                className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-zinc-800 cursor-pointer"
+                title={fmMuted ? "Unmute FM" : "Mute FM"}
+              >
+                {fmMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+              </button>
+              <button
+                onClick={stopFmPlayback}
+                className="p-1.5 rounded-lg bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 cursor-pointer"
+                title="Stop Live FM"
+              >
+                <Square size={12} />
+              </button>
+            </div>
           )}
 
           {/* Persistent YouTube Streaming Player */}
