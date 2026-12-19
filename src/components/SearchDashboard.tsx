@@ -82,6 +82,7 @@ export default function SearchDashboard({
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ items }),
+      timeout: 35000,
     })
       .then((r) => r.json())
       .then((data) => {

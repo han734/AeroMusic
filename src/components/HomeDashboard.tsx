@@ -167,22 +167,31 @@ export default function HomeDashboard({
       { id: "daylist", query: "Trending Mix 2026" },
       { id: "discover-weekly", query: "Indie Pop Discover" },
     ];
-    aeroFetch("/api/playlist-covers", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ items }),
-    })
-      .then((r) => r.json())
-      .then((data) => {
-        if (data?.success && data?.covers && Object.keys(data.covers).length > 0) {
-          setPlaylistCovers((prev) => {
-            const next = { ...prev, ...data.covers };
-            try { localStorage.setItem("aero-ytm-playlist-covers", JSON.stringify(next)); } catch {}
-            return next;
-          });
-        }
+    // Fetch in small progressive chunks so covers appear immediately and never time out
+    const CHUNK_SIZE = 12;
+    let cancelled = false;
+    for (let i = 0; i < items.length; i += CHUNK_SIZE) {
+      const chunk = items.slice(i, i + CHUNK_SIZE);
+      aeroFetch("/api/playlist-covers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: chunk }),
+        timeout: 35000,
       })
-      .catch(() => {});
+        .then((r) => r.json())
+        .then((data) => {
+          if (cancelled) return;
+          if (data?.success && data?.covers && Object.keys(data.covers).length > 0) {
+            setPlaylistCovers((prev) => {
+              const next = { ...prev, ...data.covers };
+              try { localStorage.setItem("aero-ytm-playlist-covers", JSON.stringify(next)); } catch {}
+              return next;
+            });
+          }
+        })
+        .catch(() => {});
+    }
+    return () => { cancelled = true; };
   }, []);
   const [enrichedCovers, setEnrichedCovers] = useState<Record<string, string>>({});
 

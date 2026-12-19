@@ -247,8 +247,8 @@ export async function aeroFetch(endpoint: string, options: AeroFetchOptions = {}
       } else if (endpoint.startsWith("/api/auth/")) {
         const isLanIp = /^https?:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(fullUrl);
         timeoutMs = isLanIp ? 6000 : 45000; // Fast LAN failover; generous timeout for Render cold wake
-      } else if (endpoint.startsWith("/api/resolve") || endpoint.startsWith("/api/stream-url")) {
-        timeoutMs = 25000; // 25s for stream/resolution
+      } else if (endpoint.startsWith("/api/resolve") || endpoint.startsWith("/api/stream-url") || endpoint.startsWith("/api/playlist-covers")) {
+        timeoutMs = 45000; // Generous timeout for stream resolution and bulk YouTube Music cover fetches
       } else {
         const isMobile = typeof window !== "undefined" && (!!(window as any).Capacitor || /Android|iPhone/i.test(navigator.userAgent));
         timeoutMs = isMobile ? 4000 : 8000; // Fast failover on mobile to prevent UI stalling
