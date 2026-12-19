@@ -64480,7 +64480,7 @@ app.post("/api/playlist-covers", async (req, res) => {
   const items = Array.isArray(req.body?.items) ? req.body.items : [];
   const covers = {};
   const toFetch = [];
-  for (const item of items.slice(0, 40)) {
+  for (const item of items.slice(0, 100)) {
     const id = String(item?.id || "").trim();
     const query = String(item?.query || "").trim();
     if (!id || !query) continue;
@@ -64491,13 +64491,16 @@ app.post("/api/playlist-covers", async (req, res) => {
       toFetch.push({ id, query });
     }
   }
-  for (let i = 0; i < toFetch.length; i += 6) {
-    const batch = toFetch.slice(i, i + 6);
+  for (let i = 0; i < toFetch.length; i += 8) {
+    const batch = toFetch.slice(i, i + 8);
     await Promise.all(
       batch.map(async ({ id, query }) => {
         try {
           const songs = await ytMusicSearchSongs(query, 1);
-          const url = songs?.[0]?.thumbnail || "";
+          let url = songs?.[0]?.thumbnail || "";
+          if (url && url.includes("googleusercontent.com")) {
+            url = url.replace(/=w\d+-h\d+[^"'&\s]*/i, "=w512-h512-l90-rj");
+          }
           if (url) {
             covers[id] = url;
             playlistCoverCache.set(id, { url, cachedAt: Date.now() });
