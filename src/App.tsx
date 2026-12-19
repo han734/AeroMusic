@@ -2125,8 +2125,58 @@ export default function App() {
     }
   };
 
-  // Update Native Media Notification (Android) & HTML5 Media Session in sync
+  // Update Native Media Notification (Android) & HTML5 Media Session in sync (supports both Songs & Live FM Radio)
   useEffect(() => {
+    // Priority: Live FM Radio when actively playing
+    if (activeFm && isFmPlaying) {
+      const subtitle = `${activeFm.country || "Global"} • ${activeFm.genre || "Live FM"}`;
+      if (Capacitor.isNativePlatform()) {
+        MediaNotification.update({
+          title: activeFm.name || "Live FM Radio",
+          artist: subtitle,
+          album: "AeroMusic Live FM",
+          artwork: activeFm.logo || "",
+          isPlaying: true,
+          duration: 0,
+          position: 0,
+        }).catch((e: any) => console.warn("Native Live FM MediaNotification update failed:", e));
+      }
+
+      if (typeof window !== "undefined" && window.electronAPI?.updateThumbarState) {
+        const discordEnabled = !privateSession && localStorage.getItem("aero_discord_rpc_enabled") !== "false";
+        const customDiscordId = localStorage.getItem("aero_discord_client_id") || "";
+        window.electronAPI.updateThumbarState({
+          isPlaying: true,
+          hasTrack: true,
+          title: activeFm.name,
+          artist: subtitle,
+          album: "AeroMusic Live FM",
+          thumbnail: activeFm.logo || "",
+          progress: 0,
+          duration: 0,
+          enabled: discordEnabled,
+          clientId: customDiscordId || undefined
+        });
+      }
+
+      if (typeof window !== "undefined" && "mediaSession" in navigator) {
+        try {
+          if (typeof MediaMetadata !== "undefined") {
+            navigator.mediaSession.metadata = new MediaMetadata({
+              title: activeFm.name,
+              artist: subtitle,
+              album: "AeroMusic Live FM",
+              artwork: activeFm.logo
+                ? [{ src: activeFm.logo, sizes: "512x512", type: "image/png" }]
+                : [],
+            });
+          }
+          navigator.mediaSession.playbackState = "playing";
+        } catch (_) {}
+      }
+      return;
+    }
+
     if (!currentTrack) {
       MediaNotification.dismiss().catch(() => {});
       if (typeof window !== "undefined" && window.electronAPI?.updateThumbarState) {
@@ -2180,7 +2230,7 @@ export default function App() {
         navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
       } catch (_) {}
     }
-  }, [isPlaying, currentTrack, duration, privateSession]);
+  }, [isPlaying, currentTrack, duration, privateSession, activeFm, isFmPlaying]);
 
   // Register native notification button callbacks + HTML5 Media Session handlers.
   // IMPORTANT: the listener is registered ONCE (empty deps) to avoid thrashing.
@@ -2189,13 +2239,21 @@ export default function App() {
 
   useEffect(() => {
     mediaActionHandlerRef.current = (data) => {
+      if (isFmPlaying) {
+        if (data.action === "pause" || data.action === "stop") { stopFmPlayback(); return; }
+        if (data.action === "play") return;
+      }
+      if (data.action === "play" && !isPlaying && !currentTrack && activeFm) {
+        playFmStation(activeFm);
+        return;
+      }
       if (data.action === "play")  { setIsPlaying(true);  if (activeRoomId && isHost) handleBroadcastPlayback(currentTrack, true,  progressRef.current); }
       if (data.action === "pause") { setIsPlaying(false); if (activeRoomId && isHost) handleBroadcastPlayback(currentTrack, false, progressRef.current); }
       if (data.action === "next")  handleNext();
       if (data.action === "prev")  handlePrevious();
       if (data.action === "seek" && data.position !== undefined) handleSeek(data.position);
     };
-  }, [handlePrevious, handleNext, currentTrack, activeRoomId, isHost, handleBroadcastPlayback, handleSeek]);
+  }, [handlePrevious, handleNext, currentTrack, activeRoomId, isHost, handleBroadcastPlayback, handleSeek, isFmPlaying, isPlaying, activeFm, playFmStation, stopFmPlayback]);
 
   useEffect(() => {
     // Register the native listener ONCE — delegate to the ref for the actual logic
