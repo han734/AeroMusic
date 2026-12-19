@@ -455,6 +455,133 @@ public class MediaNotificationPlugin extends Plugin {
         });
     }
 
+    /**
+     * Resolves a direct playable googlevideo.com audio stream URL directly from the user's mobile IP
+     * using YouTube InnerTube (ANDROID_VR / ANDROID clients), bypassing datacenter IP blocks and dead mirrors.
+     */
+    @PluginMethod
+    public void resolveAudioStream(PluginCall call) {
+        String videoId = call.getString("videoId");
+        if (videoId == null || videoId.trim().isEmpty()) {
+            call.reject("videoId is required");
+            return;
+        }
+        final String cleanId = videoId.trim();
+
+        downloadExecutor.execute(() -> {
+            String[][] clients = new String[][] {
+                {
+                    "ANDROID_VR",
+                    "1.60.19",
+                    "32",
+                    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                },
+                {
+                    "ANDROID",
+                    "20.10.38",
+                    "34",
+                    "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
+                }
+            };
+
+            for (String[] client : clients) {
+                HttpURLConnection conn = null;
+                try {
+                    URL url = new URL("https://www.youtube.com/youtubei/v1/player");
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setConnectTimeout(6000);
+                    conn.setReadTimeout(8000);
+                    conn.setDoOutput(true);
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    conn.setRequestProperty("User-Agent", client[3]);
+
+                    org.json.JSONObject clientObj = new org.json.JSONObject();
+                    clientObj.put("clientName", client[0]);
+                    clientObj.put("clientVersion", client[1]);
+                    clientObj.put("androidSdkVersion", Integer.parseInt(client[2]));
+                    clientObj.put("hl", "en");
+                    clientObj.put("gl", "US");
+
+                    org.json.JSONObject contextObj = new org.json.JSONObject();
+                    contextObj.put("client", clientObj);
+
+                    org.json.JSONObject payload = new org.json.JSONObject();
+                    payload.put("videoId", cleanId);
+                    payload.put("context", contextObj);
+
+                    byte[] body = payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(body);
+                    }
+
+                    int code = conn.getResponseCode();
+                    if (code < 200 || code >= 300) continue;
+
+                    java.io.BufferedReader br = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(conn.getInputStream(), java.nio.charset.StandardCharsets.UTF_8)
+                    );
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                    br.close();
+
+                    org.json.JSONObject root = new org.json.JSONObject(sb.toString());
+                    org.json.JSONObject playability = root.optJSONObject("playabilityStatus");
+                    if (playability != null && !"OK".equals(playability.optString("status"))) continue;
+
+                    org.json.JSONObject streamingData = root.optJSONObject("streamingData");
+                    if (streamingData == null) continue;
+                    org.json.JSONArray formats = streamingData.optJSONArray("adaptiveFormats");
+                    if (formats == null) continue;
+
+                    org.json.JSONObject best = null;
+                    int bestScore = -1;
+                    for (int i = 0; i < formats.length(); i++) {
+                        org.json.JSONObject f = formats.optJSONObject(i);
+                        if (f == null) continue;
+                        String streamUrl = f.optString("url", "");
+                        String mime = f.optString("mimeType", "");
+                        if (streamUrl.isEmpty() || !mime.startsWith("audio/")) continue;
+
+                        int itag = f.optInt("itag", 0);
+                        int score = 0;
+                        if (itag == 140) score = 100; // AAC 128kbps MP4 (best Android compatibility)
+                        else if (mime.startsWith("audio/mp4")) score = 80;
+                        else if (itag == 139) score = 70;
+                        else if (itag == 251) score = 60; // Opus WebM
+                        else score = 40;
+
+                        if (score > bestScore) {
+                            bestScore = score;
+                            best = f;
+                        }
+                    }
+
+                    if (best != null) {
+                        JSObject ret = new JSObject();
+                        ret.put("success", true);
+                        ret.put("url", best.optString("url"));
+                        ret.put("mimeType", best.optString("mimeType", "audio/mp4"));
+                        ret.put("itag", best.optInt("itag", 140));
+                        ret.put("bitrate", best.optInt("bitrate", 128000));
+                        ret.put("client", client[0]);
+                        call.resolve(ret);
+                        return;
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+
+            JSObject fail = new JSObject();
+            fail.put("success", false);
+            fail.put("error", "No direct audio stream found");
+            call.resolve(fail);
+        });
+    }
+
     private void copyFile(File src, File dst) throws IOException {
         try (InputStream srcIn = new FileInputStream(src); OutputStream dstOut = new FileOutputStream(dst)) {
             byte[] buf = new byte[16384];

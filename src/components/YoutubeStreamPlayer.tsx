@@ -228,50 +228,63 @@ export default function YoutubeStreamPlayer({
     const apiBase = getApiBaseUrl();
     const isLocalOrLanServer = !apiBase || /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(apiBase);
 
-    // Client-side mirror resolver runs from the user's residential/mobile IP (zero server egress, avoids datacenter IP blocks)
-    const resolveClientDirectStream = async (): Promise<string | null> => {
-      const pipedInstances = [
-        "https://pipedapi.adminforge.de",
-        "https://pipedapi.owo.si",
-        "https://api.piped.private.coffee",
-        "https://pipedapi.ducks.party",
-      ];
+    // Native Android direct InnerTube resolver runs straight from the user's mobile IP (zero Render proxy, zero dead mirrors)
+    const resolveNativeAndroidStream = async (): Promise<string | null> => {
+      if (!isCapacitor) return null;
       try {
-        return await Promise.any(
-          pipedInstances.map(async (inst) => {
-            const res = await fetch(`${inst}/streams/${encodeURIComponent(videoId)}`, { signal: controller.signal });
-            if (!res.ok) throw new Error("mirror failed");
-            const data = await res.json();
-            const audioUrl = data?.audioStreams?.[0]?.url;
-            if (!audioUrl) throw new Error("no audio");
-            return audioUrl as string;
-          })
-        );
-      } catch {
-        return null;
+        const res = await MediaNotification.resolveAudioStream({ videoId });
+        if (res?.success && res?.url) {
+          console.log(`[YoutubeStreamPlayer] Resolved direct Android audio via ${res.client} (itag ${res.itag})`);
+          return String(res.url);
+        }
+      } catch (e) {
+        console.warn("[YoutubeStreamPlayer] Native Android resolver failed:", e);
       }
+      return null;
     };
 
-    const serverPromise = aeroFetch(`/api/stream-url?id=${encodeURIComponent(videoId)}`, {
-      signal: controller.signal,
-      timeout: isLocalOrLanServer ? 20000 : 6500,
-    })
-      .then((r) => r.json())
-      .catch(() => null);
+    const serverPromise = isCapacitor
+      ? Promise.resolve(null)
+      : aeroFetch(`/api/stream-url?id=${encodeURIComponent(videoId)}`, {
+          signal: controller.signal,
+          timeout: isLocalOrLanServer ? 20000 : 6500,
+        })
+          .then((r) => r.json())
+          .catch(() => null);
 
     (async () => {
       try {
-        // When using a cloud host (e.g. Render), race client-side mirror lookup alongside /api/stream-url
-        const clientMirrorPromise = !isLocalOrLanServer ? resolveClientDirectStream() : Promise.resolve(null);
-        const [data, clientDirectUrl] = await Promise.all([serverPromise, clientMirrorPromise]);
+        if (isCapacitor) {
+          const nativeUrl = await resolveNativeAndroidStream();
+          if (!active) return;
+          if (nativeUrl) {
+            setStreamUrl(nativeUrl);
+            return;
+          }
+          // Fast fallback to /api/stream-url if native InnerTube didn't return a direct stream
+          const fallbackData = await aeroFetch(`/api/stream-url?id=${encodeURIComponent(videoId)}`, {
+            signal: controller.signal,
+            timeout: 8000,
+          })
+            .then((r) => r.json())
+            .catch(() => null);
+          if (!active) return;
+          if (fallbackData?.success && (fallbackData?.directUrl || fallbackData?.url)) {
+            fallbackProxyUrlRef.current = fallbackData.directUrl ? fallbackData.url : null;
+            setStreamUrl(fallbackData.directUrl || fallbackData.url);
+            return;
+          }
+          console.warn("[AeroMusic] Android direct + server stream resolution failed, falling back to YouTube IFrame");
+          setStreamUrl(null);
+          return;
+        }
+
+        const data = await serverPromise;
         if (!active) return;
 
         if (data?.success && data?.directEligible && data?.directUrl) {
           fallbackProxyUrlRef.current = data.url || null;
           setStreamUrl(data.directUrl);
-        } else if (clientDirectUrl) {
-          fallbackProxyUrlRef.current = (data?.success && data?.url) ? data.url : null;
-          setStreamUrl(clientDirectUrl);
         } else if (data?.success && data?.url) {
           setStreamUrl(data.url);
         } else {
@@ -410,7 +423,7 @@ export default function YoutubeStreamPlayer({
           rel: 0,
           showinfo: 0,
           iv_load_policy: 3,
-          origin: typeof window !== "undefined" ? window.location.origin : undefined,
+          ...(isCapacitor ? {} : { origin: typeof window !== "undefined" ? window.location.origin : undefined }),
         },
         events: {
           onReady: (event: any) => {
