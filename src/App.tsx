@@ -579,9 +579,23 @@ export default function App() {
   // Downloaded Playlists state (separate from downloadedTracks)
   const [downloadedPlaylists, setDownloadedPlaylists] = useState<Playlist[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
-  const [privateSession, setPrivateSession] = useState<boolean>(() => {
-    return typeof window !== "undefined" && localStorage.getItem("aero-private-session") === "true";
-  });
+  // Spotify-style Private Session: starts OFF on every app launch and resets after 6 hours
+  const [privateSession, setPrivateSession] = useState<boolean>(false);
+  const privateSessionRef = useRef<boolean>(false);
+  privateSessionRef.current = privateSession;
+
+  useEffect(() => {
+    try { localStorage.removeItem("aero-private-session"); } catch {}
+  }, []);
+
+  useEffect(() => {
+    if (!privateSession) return;
+    const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+    const timer = setTimeout(() => {
+      setPrivateSession(false);
+    }, SIX_HOURS_MS);
+    return () => clearTimeout(timer);
+  }, [privateSession]);
 
   const [activeAnnouncement, setActiveAnnouncement] = useState<SystemAnnouncement | null>(null);
   const [isAnnouncementDismissed, setIsAnnouncementDismissed] = useState<boolean>(false);
@@ -1646,9 +1660,9 @@ export default function App() {
 
   const statsSyncCounterRef = useRef<number>(0);
 
-  // Track real-time listening duration stats
+  // Track real-time listening duration stats (paused during Private Session)
   useEffect(() => {
-    if (!isPlaying || !currentTrack) return;
+    if (!isPlaying || !currentTrack || privateSession) return;
     const interval = setInterval(() => {
       if (progressRef.current <= 0) return; // Don't count buffered/stalled 0:00 time
       try {
@@ -1684,7 +1698,7 @@ export default function App() {
       }
     }, 2000);
     return () => clearInterval(interval);
-  }, [isPlaying, currentTrack, currentUser, isOfflineMode]);
+  }, [isPlaying, currentTrack, currentUser, isOfflineMode, privateSession]);
 
   // Pre-resolve and pre-warm the next queued track while currentTrack plays for instant gapless transitions
   useEffect(() => {
@@ -1728,8 +1742,8 @@ export default function App() {
 
   const handleTrackSelect = useCallback(async (track: Track, context: Track[]) => {
     const selectionSeq = ++trackSelectionSeqRef.current;
-    // Record listening pattern history and play statistics
-    if (track) {
+    // Record listening pattern history and play statistics (skipped during Private Session)
+    if (track && !privateSessionRef.current) {
       try {
         recordListeningHistory(track, currentUser?.username);
 
@@ -2002,7 +2016,7 @@ export default function App() {
 
     // Windows Taskbar & Discord RPC sync on seek
     if (typeof window !== "undefined" && window.electronAPI?.updateThumbarState && currentTrack) {
-      const discordEnabled = localStorage.getItem("aero_discord_rpc_enabled") !== "false";
+      const discordEnabled = !privateSession && localStorage.getItem("aero_discord_rpc_enabled") !== "false";
       const customDiscordId = localStorage.getItem("aero_discord_client_id") || "";
       window.electronAPI.updateThumbarState({
         isPlaying,
@@ -2043,7 +2057,7 @@ export default function App() {
 
     // Windows Taskbar Thumbnail Toolbar Controls & Discord Rich Presence (Electron)
     if (typeof window !== "undefined" && window.electronAPI?.updateThumbarState) {
-      const discordEnabled = localStorage.getItem("aero_discord_rpc_enabled") !== "false";
+      const discordEnabled = !privateSession && localStorage.getItem("aero_discord_rpc_enabled") !== "false";
       const customDiscordId = localStorage.getItem("aero_discord_client_id") || "";
       window.electronAPI.updateThumbarState({
         isPlaying,
@@ -2074,7 +2088,7 @@ export default function App() {
         navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
       } catch (_) {}
     }
-  }, [isPlaying, currentTrack, duration]);
+  }, [isPlaying, currentTrack, duration, privateSession]);
 
   // Register native notification button callbacks + HTML5 Media Session handlers.
   // IMPORTANT: the listener is registered ONCE (empty deps) to avoid thrashing.

@@ -231,7 +231,6 @@ export default function GlobalHeader({
                   onClick={() => {
                     const nextVal = !privateSession;
                     setPrivateSession(nextVal);
-                    localStorage.setItem("aero-private-session", String(nextVal));
                   }}
                   className="w-full text-left px-4 py-2.5 hover:bg-white/10 flex items-center justify-between transition cursor-pointer"
                 >
