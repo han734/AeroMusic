@@ -1931,8 +1931,9 @@ app.delete("/api/downloaded/:id", (req, res) => {
 });
 
 // 2c. Track / Song Radio — Powered by native YouTube Music Automix
-app.get("/api/radio/:videoId", async (req, res) => {
+app.get("/api/radio/:videoId", async (req, res, next) => {
   const { videoId } = req.params;
+  if (videoId === "fm" || videoId === "personalized") return next();
   const limitVal = parseInt((req.query.limit as string) || "25", 10);
   if (!videoId) {
     return res.status(400).json({ success: false, error: "videoId is required" });

@@ -128,7 +128,7 @@ export default function RadioHub({
         source: src,
         limit: "60"
       });
-      const res = await aeroFetch(`/api/radio/fm?${qs.toString()}`);
+      const res = await aeroFetch(`/api/radio/fm?${qs.toString()}`, { timeout: 25000 });
       const data = await res.json();
       if (data?.success && Array.isArray(data.stations)) {
         setFmStations(data.stations);
@@ -278,6 +278,7 @@ export default function RadioHub({
       const res = await aeroFetch("/api/radio/personalized", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        timeout: 30000,
         body: JSON.stringify({
           seedType: nextType,
           seedTrack: opts?.track ?? (nextType === "track" ? currentTrack : undefined),

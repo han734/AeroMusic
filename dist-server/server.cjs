@@ -65722,8 +65722,9 @@ app.delete("/api/downloaded/:id", (req, res) => {
     res.status(500).json({ success: false, error: "Deletion failed" });
   }
 });
-app.get("/api/radio/:videoId", async (req, res) => {
+app.get("/api/radio/:videoId", async (req, res, next) => {
   const { videoId } = req.params;
+  if (videoId === "fm" || videoId === "personalized") return next();
   const limitVal = parseInt(req.query.limit || "25", 10);
   if (!videoId) {
     return res.status(400).json({ success: false, error: "videoId is required" });
