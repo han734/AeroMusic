@@ -2656,7 +2656,11 @@ export default function App() {
               onProgress={handleProgress}
               onSongFinished={handleNext}
               showVideo={showVideo}
-              onCloseVideo={() => setShowVideo(false)}
+              forceVideoIframe={!!activeVideoIdOverride && showVideo}
+              onCloseVideo={() => {
+                setShowVideo(false);
+                setActiveVideoIdOverride(null);
+              }}
               offlineAudioUrl={currentTrack.offlineFile || null}
               trackTitle={currentTrack.title}
               trackArtist={currentTrack.artist}

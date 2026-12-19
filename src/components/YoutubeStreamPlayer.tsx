@@ -14,6 +14,7 @@ interface YoutubeStreamPlayerProps {
   onSongFinished?: () => void;
   onReady?: () => void;
   showVideo: boolean;
+  forceVideoIframe?: boolean;
   onCloseVideo?: () => void;
   offlineAudioUrl?: string | null;
   trackTitle?: string;
@@ -40,6 +41,7 @@ export default function YoutubeStreamPlayer({
   onSongFinished,
   onReady,
   showVideo,
+  forceVideoIframe = false,
   onCloseVideo,
   offlineAudioUrl,
   trackTitle,
@@ -62,7 +64,8 @@ export default function YoutubeStreamPlayer({
   // Effective audio URL: prefer locally-downloaded file on DEVICE, then server cache, then live stream
   // When this is set the component uses <audio> instead of the YouTube IFrame,
   // which means background playback works natively on Android.
-  const effectiveAudioUrl = localFileUri || offlineAudioUrl || streamUrl;
+  // When MV video mode is explicitly active, force the YouTube IFrame so the actual music video renders and plays.
+  const effectiveAudioUrl = (forceVideoIframe && showVideo) ? null : (localFileUri || offlineAudioUrl || streamUrl);
 
   const audioContextRef = useRef<AudioContext | null>(null);
   const filtersRef = useRef<BiquadFilterNode[]>([]);
@@ -192,6 +195,11 @@ export default function YoutubeStreamPlayer({
   // Playing it via <audio> bypasses all YouTube IFrame background-pause logic.
   // ---------------------------------------------------------------------------
   useEffect(() => {
+    if (forceVideoIframe && showVideo) {
+      setStreamUrl(null);
+      setStreamLoading(false);
+      return;
+    }
     if (offlineAudioUrl) return; // offline file takes priority
     if (!videoId) return;
     if (
@@ -308,7 +316,7 @@ export default function YoutubeStreamPlayer({
       fallbackProxyUrlRef.current = null;
       setStreamUrl(null);
     };
-  }, [videoId, offlineAudioUrl]);
+  }, [videoId, offlineAudioUrl, forceVideoIframe, showVideo]);
 
   // Initialize YouTube IFrame API (preloaded for instant fallback readiness)
   useEffect(() => {

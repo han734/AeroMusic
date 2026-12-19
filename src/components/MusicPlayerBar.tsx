@@ -281,14 +281,6 @@ export default function MusicPlayerBar({
         {/* Right Column: Volume & Utilities */}
         <div className="flex items-center justify-end gap-2 w-[30%] min-w-[200px]">
           <button
-            onClick={onToggleShowVideo}
-            disabled={!currentTrack}
-            className={`p-2 rounded-full hover:bg-zinc-900 transition ${showVideo && !activeVideoIdOverride ? "text-violet-400" : "text-zinc-400 hover:text-zinc-200"}`}
-            title="Toggle Video Feed"
-          >
-            <Video size={16} />
-          </button>
-          <button
             onClick={async () => {
               if (onToggleMv) {
                 setLoadingMv(true);
