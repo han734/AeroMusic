@@ -16,7 +16,8 @@ import {
   SlidersHorizontal,
   Loader2,
   Wifi,
-  AlertCircle
+  AlertCircle,
+  Maximize2
 } from "lucide-react";
 import { Track } from "../types";
 import { aeroFetch, getPlaceholderUrl } from "../lib/api";
@@ -56,6 +57,7 @@ interface RadioHubProps {
   // Persistent Live FM state lifted to App.tsx so audio keeps playing across tabs
   activeFm: FmStation | null;
   isFmPlaying: boolean;
+  isFmBuffering?: boolean;
   fmError: string | null;
   fmCorsBlockedIds?: string[];
   isWebOnly?: boolean;
@@ -66,6 +68,8 @@ interface RadioHubProps {
   onToggleFmMute: () => void;
   onPlayFmStation: (station: FmStation) => void;
   onStopFmPlayback: () => void;
+  onOpenFmExtended?: () => void;
+  onFmStationsChange?: (stations: FmStation[]) => void;
 }
 
 const FEEDBACK_STORAGE_KEY = "aeromusic_radio_feedback_v1";
@@ -101,6 +105,7 @@ export default function RadioHub({
   allowExplicit = true,
   activeFm,
   isFmPlaying,
+  isFmBuffering = false,
   fmError,
   fmCorsBlockedIds = [],
   isWebOnly = false,
@@ -110,7 +115,9 @@ export default function RadioHub({
   onSetFmVolume,
   onToggleFmMute,
   onPlayFmStation,
-  onStopFmPlayback
+  onStopFmPlayback,
+  onOpenFmExtended,
+  onFmStationsChange
 }: RadioHubProps) {
   // Two strictly separate sections: Live FM Radio vs. Personalized Algorithmic Radio
   const [section, setSection] = useState<"fm" | "personalized">("fm");
@@ -209,6 +216,10 @@ export default function RadioHub({
     }
     return null;
   }, [visibleFmStations, activeFm, isWebOnly, supportsNativeHls, blockedIdSet]);
+
+  useEffect(() => {
+    onFmStationsChange?.(visibleFmStations);
+  }, [visibleFmStations, onFmStationsChange]);
 
   const handleTryAnotherStation = () => {
     if (nextAlternativeStation) {
@@ -362,30 +373,50 @@ export default function RadioHub({
           {/* Active Live FM Tuner Bar */}
           {activeFm && (
             <div className="bg-gradient-to-r from-violet-950/70 via-zinc-900 to-zinc-900 border border-violet-500/40 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg">
-              <div className="flex items-center gap-3.5 min-w-0">
-                <img
-                  src={activeFm.logo || getPlaceholderUrl(activeFm.name)}
-                  alt={activeFm.name}
-                  className="w-12 h-12 rounded-xl object-cover bg-zinc-800 border border-zinc-700 shrink-0"
-                  onError={(e) => { (e.currentTarget as HTMLImageElement).src = getPlaceholderUrl(activeFm.name); }}
-                />
+              <button
+                type="button"
+                onClick={() => onOpenFmExtended?.()}
+                className="flex items-center gap-3.5 min-w-0 text-left cursor-pointer group"
+                title="Open extended FM player"
+              >
+                <div className="relative shrink-0">
+                  <img
+                    src={activeFm.logo || getPlaceholderUrl(activeFm.name)}
+                    alt={activeFm.name}
+                    className={`w-12 h-12 rounded-xl object-cover bg-zinc-800 border transition ${
+                      isFmBuffering ? "border-violet-400/60 brightness-75" : "border-zinc-700 group-hover:border-violet-400/50"
+                    }`}
+                    onError={(e) => { (e.currentTarget as HTMLImageElement).src = getPlaceholderUrl(activeFm.name); }}
+                  />
+                  {isFmBuffering && (
+                    <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-zinc-950/45">
+                      <Loader2 size={18} className="animate-spin text-violet-300" />
+                    </div>
+                  )}
+                </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                      isFmPlaying ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40" : "bg-zinc-800 text-zinc-400"
+                      isFmBuffering
+                        ? "bg-violet-500/25 text-violet-200 border border-violet-400/40"
+                        : isFmPlaying
+                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                        : "bg-zinc-800 text-zinc-400"
                     }`}>
-                      <Wifi size={10} />
-                      {isFmPlaying ? "LIVE" : "READY"}
+                      {isFmBuffering ? <Loader2 size={10} className="animate-spin" /> : <Wifi size={10} />}
+                      {isFmBuffering ? "BUFFERING..." : isFmPlaying ? "LIVE" : "READY"}
                     </span>
                     <span className="text-[11px] text-zinc-400 truncate">
                       {activeFm.country} • {activeFm.codec} {activeFm.bitrate}kbps
                     </span>
                   </div>
-                  <h3 className="text-sm sm:text-base font-bold text-white truncate mt-0.5">{activeFm.name}</h3>
+                  <h3 className="text-sm sm:text-base font-bold text-white group-hover:text-violet-200 transition truncate mt-0.5">
+                    {activeFm.name}
+                  </h3>
                 </div>
-              </div>
+              </button>
 
-              <div className="flex items-center gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 shrink-0">
                 <div className="flex items-center gap-2 bg-zinc-950/70 px-2.5 py-1.5 rounded-xl border border-zinc-800">
                   <button
                     onClick={onToggleFmMute}
@@ -408,16 +439,34 @@ export default function RadioHub({
                   />
                 </div>
 
+                {onOpenFmExtended && (
+                  <button
+                    onClick={onOpenFmExtended}
+                    className="p-2 rounded-xl bg-zinc-950/70 border border-zinc-800 text-zinc-300 hover:text-white hover:border-violet-500/40 transition cursor-pointer"
+                    title="Expand FM player"
+                  >
+                    <Maximize2 size={15} />
+                  </button>
+                )}
+
                 <button
-                  onClick={() => (isFmPlaying ? stopFmPlayback() : playFmStation(activeFm))}
+                  onClick={() => (isFmPlaying || isFmBuffering ? stopFmPlayback() : playFmStation(activeFm))}
                   className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-                    isFmPlaying
+                    isFmBuffering
+                      ? "bg-violet-500/25 text-violet-200 border border-violet-400/40 hover:bg-violet-500/35"
+                      : isFmPlaying
                       ? "bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30"
                       : "bg-violet-600 text-white hover:bg-violet-500"
                   }`}
                 >
-                  {isFmPlaying ? <Square size={14} /> : <Play size={14} />}
-                  <span>{isFmPlaying ? "Stop" : "Play"}</span>
+                  {isFmBuffering ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : isFmPlaying ? (
+                    <Square size={14} />
+                  ) : (
+                    <Play size={14} />
+                  )}
+                  <span>{isFmBuffering ? "Loading..." : isFmPlaying ? "Stop" : "Play"}</span>
                 </button>
               </div>
             </div>
@@ -526,12 +575,13 @@ export default function RadioHub({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {visibleFmStations.map((station) => {
                 const isActive = activeFm?.id === station.id && isFmPlaying;
+                const isLoadingThis = activeFm?.id === station.id && isFmBuffering;
                 const isFav = feedback.favoriteFmIds.includes(station.id);
                 return (
                   <div
                     key={station.id}
                     className={`group flex items-center gap-3 p-3 rounded-xl border transition-all ${
-                      isActive
+                      isActive || isLoadingThis
                         ? "bg-violet-950/40 border-violet-500/60 shadow-md shadow-violet-500/10"
                         : "bg-zinc-900/60 border-zinc-800/70 hover:bg-zinc-800/70 hover:border-zinc-700"
                     }`}
@@ -570,13 +620,21 @@ export default function RadioHub({
                       <button
                         onClick={() => playFmStation(station)}
                         className={`p-2.5 rounded-xl transition cursor-pointer ${
-                          isActive
+                          isLoadingThis
+                            ? "bg-violet-500/80 text-white hover:bg-violet-400"
+                            : isActive
                             ? "bg-rose-500 text-white hover:bg-rose-400"
                             : "bg-violet-600 text-white hover:bg-violet-500"
                         }`}
-                        title={isActive ? "Stop station" : "Tune in"}
+                        title={isLoadingThis ? "Loading stream..." : isActive ? "Stop station" : "Tune in"}
                       >
-                        {isActive ? <Square size={14} /> : <Play size={14} />}
+                        {isLoadingThis ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : isActive ? (
+                          <Square size={14} />
+                        ) : (
+                          <Play size={14} />
+                        )}
                       </button>
                     </div>
                   </div>

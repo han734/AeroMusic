@@ -22,6 +22,8 @@ import LandingPage from "./components/LandingPage";
 import UserProfileView from "./components/UserProfileView";
 import AeroWrapped from "./components/AeroWrapped";
 import RadioHub, { FmStation } from "./components/RadioHub";
+import FmExtendedPlayer from "./components/FmExtendedPlayer";
+import { AnimatePresence } from "motion/react";
 import Hls from "hls.js";
 import ShareSongModal from "./components/ShareSongModal";
 import { Track, Playlist, UserProfile, ListeningStats, SupportTicket, SystemAnnouncement } from "./types";
@@ -302,6 +304,10 @@ export default function App() {
       }
 
       // 3. Extended Player modal
+      if (isFmExtendedOpen) {
+        setIsFmExtendedOpen(false);
+        return;
+      }
       if (isExtendedPlayer) {
         setIsExtendedPlayer(false);
         return;
@@ -1664,6 +1670,9 @@ export default function App() {
   // Persistent Live FM Radio state (stays alive when switching tabs)
   const [activeFm, setActiveFm] = useState<FmStation | null>(null);
   const [isFmPlaying, setIsFmPlaying] = useState(false);
+  const [isFmBuffering, setIsFmBuffering] = useState(false);
+  const [isFmExtendedOpen, setIsFmExtendedOpen] = useState(false);
+  const [fmStationsList, setFmStationsList] = useState<FmStation[]>([]);
   const [fmError, setFmError] = useState<string | null>(null);
   const [fmCorsBlockedIds, setFmCorsBlockedIds] = useState<string[]>([]);
   const [fmVolume, setFmVolume] = useState(0.85);
@@ -1682,10 +1691,11 @@ export default function App() {
       fmAudioRef.current.load();
     }
     setIsFmPlaying(false);
+    setIsFmBuffering(false);
   }, []);
 
   const playFmStation = useCallback(async (station: FmStation) => {
-    if (activeFm?.id === station.id && isFmPlaying) {
+    if (activeFm?.id === station.id && (isFmPlaying || isFmBuffering)) {
       stopFmPlayback();
       return;
     }
@@ -1693,9 +1703,13 @@ export default function App() {
     stopFmPlayback();
     setActiveFm(station);
     setFmError(null);
+    setIsFmBuffering(true);
 
     const audio = fmAudioRef.current;
-    if (!audio) return;
+    if (!audio) {
+      setIsFmBuffering(false);
+      return;
+    }
     audio.volume = fmMuted ? 0 : fmVolume;
 
     const isHttpsPage = typeof window !== "undefined" && window.location.protocol === "https:";
@@ -1706,6 +1720,7 @@ export default function App() {
 
     if (isHttpsPage && !station.isHttps) {
       setFmError(`"${station.name}" uses an unencrypted HTTP stream which browsers block on HTTPS. Use the Desktop/Android app or choose an HTTPS station.`);
+      setIsFmBuffering(false);
       return;
     }
 
@@ -1722,15 +1737,18 @@ export default function App() {
           audio.src = station.streamUrl;
           await audio.play();
           setIsFmPlaying(true);
+          setIsFmBuffering(false);
           return;
         } catch {
           setFmError(`"${station.name}" stream could not be played in this browser.`);
           setIsFmPlaying(false);
+          setIsFmBuffering(false);
           return;
         }
       }
       setFmError(`"${station.name}" is blocked by browser CORS restrictions on Web. Please try another station or use the Desktop/Android app.`);
       setIsFmPlaying(false);
+      setIsFmBuffering(false);
       return;
     }
 
@@ -1741,8 +1759,12 @@ export default function App() {
         hls.loadSource(station.streamUrl);
         hls.attachMedia(audio);
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          audio.play().then(() => setIsFmPlaying(true)).catch(() => {
+          audio.play().then(() => {
+            setIsFmPlaying(true);
+            setIsFmBuffering(false);
+          }).catch(() => {
             setFmError(`Stream "${station.name}" could not auto-play or is offline.`);
+            setIsFmBuffering(false);
           });
         });
         hls.on(Hls.Events.ERROR, (_e, data) => {
@@ -1762,9 +1784,13 @@ export default function App() {
               markCorsBlocked(station.id);
               if (supportsNativeHls) {
                 audio.src = station.streamUrl;
-                audio.play().then(() => setIsFmPlaying(true)).catch(() => {
+                audio.play().then(() => {
+                  setIsFmPlaying(true);
+                  setIsFmBuffering(false);
+                }).catch(() => {
                   setFmError(`"${station.name}" is blocked by browser CORS restrictions on Web. Please try another station or use the Desktop/Android app.`);
                   setIsFmPlaying(false);
+                  setIsFmBuffering(false);
                 });
                 return;
               }
@@ -1773,18 +1799,46 @@ export default function App() {
               setFmError(`"${station.name}" stream is currently unavailable.`);
             }
             setIsFmPlaying(false);
+            setIsFmBuffering(false);
           }
         });
       } else {
         audio.src = station.streamUrl;
         await audio.play();
         setIsFmPlaying(true);
+        setIsFmBuffering(false);
       }
     } catch {
       setFmError(`Unable to connect to "${station.name}". It may be offline right now.`);
       setIsFmPlaying(false);
+      setIsFmBuffering(false);
     }
-  }, [activeFm, isFmPlaying, fmMuted, fmVolume, fmCorsBlockedIds, isElectron, stopFmPlayback]);
+  }, [activeFm, isFmPlaying, isFmBuffering, fmMuted, fmVolume, fmCorsBlockedIds, isElectron, stopFmPlayback]);
+
+  const handleFmNext = useCallback(() => {
+    if (fmStationsList.length === 0) return;
+    const currentIdx = activeFm ? fmStationsList.findIndex((s) => s.id === activeFm.id) : -1;
+    for (let offset = 1; offset <= fmStationsList.length; offset++) {
+      const candidate = fmStationsList[(currentIdx + offset) % fmStationsList.length];
+      if (candidate && candidate.id !== activeFm?.id) {
+        playFmStation(candidate);
+        return;
+      }
+    }
+  }, [fmStationsList, activeFm, playFmStation]);
+
+  const handleFmPrevious = useCallback(() => {
+    if (fmStationsList.length === 0) return;
+    const currentIdx = activeFm ? fmStationsList.findIndex((s) => s.id === activeFm.id) : 0;
+    for (let offset = 1; offset <= fmStationsList.length; offset++) {
+      const idx = (currentIdx - offset + fmStationsList.length) % fmStationsList.length;
+      const candidate = fmStationsList[idx];
+      if (candidate && candidate.id !== activeFm?.id) {
+        playFmStation(candidate);
+        return;
+      }
+    }
+  }, [fmStationsList, activeFm, playFmStation]);
 
   useEffect(() => {
     if (fmAudioRef.current) {
@@ -2771,6 +2825,7 @@ export default function App() {
               allowExplicit={getAllowExplicitContent()}
               activeFm={activeFm}
               isFmPlaying={isFmPlaying}
+              isFmBuffering={isFmBuffering}
               fmError={fmError}
               fmCorsBlockedIds={fmCorsBlockedIds}
               isWebOnly={!isElectron && !Capacitor.isNativePlatform()}
@@ -2781,6 +2836,8 @@ export default function App() {
               onToggleFmMute={() => setFmMuted((m) => !m)}
               onPlayFmStation={playFmStation}
               onStopFmPlayback={stopFmPlayback}
+              onOpenFmExtended={() => setIsFmExtendedOpen(true)}
+              onFmStationsChange={setFmStationsList}
             />
           )}
 
@@ -2876,21 +2933,53 @@ export default function App() {
           )}
 
           {/* Persistent Live FM Radio Audio Element (plays seamlessly across all tabs) */}
-          <audio ref={fmAudioRef} className="hidden" preload="none" />
+          <audio
+            ref={fmAudioRef}
+            className="hidden"
+            preload="none"
+            onLoadStart={() => {
+              if (fmAudioRef.current?.getAttribute("src")) setIsFmBuffering(true);
+            }}
+            onWaiting={() => setIsFmBuffering(true)}
+            onStalled={() => setIsFmBuffering(true)}
+            onCanPlay={() => setIsFmBuffering(false)}
+            onPlaying={() => {
+              setIsFmBuffering(false);
+              setIsFmPlaying(true);
+              setFmError(null);
+            }}
+            onPause={() => setIsFmBuffering(false)}
+            onEnded={() => {
+              setIsFmBuffering(false);
+              setIsFmPlaying(false);
+            }}
+            onError={() => {
+              if (fmAudioRef.current?.getAttribute("src")) {
+                setIsFmBuffering(false);
+                setIsFmPlaying(false);
+              }
+            }}
+          />
 
           {/* Floating Live FM Indicator when listening on another tab */}
-          {activeFm && isFmPlaying && activeTab !== "radio" && (
+          {activeFm && (isFmPlaying || isFmBuffering) && activeTab !== "radio" && !isFmExtendedOpen && (
             <div className="fixed bottom-24 right-4 z-40 flex items-center gap-3 bg-zinc-900/95 border border-violet-500/40 backdrop-blur-md rounded-2xl px-3.5 py-2.5 shadow-2xl">
               <button
-                onClick={() => setActiveTab("radio")}
+                onClick={() => setIsFmExtendedOpen(true)}
                 className="flex items-center gap-2.5 text-left cursor-pointer"
-                title="Open Radio Hub"
+                title="Expand FM Player"
               >
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                {isFmBuffering ? (
+                  <Loader2 size={15} className="text-violet-300 animate-spin shrink-0" />
+                ) : (
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                )}
                 <Radio size={15} className="text-violet-400 shrink-0" />
                 <div className="min-w-0 max-w-[160px]">
                   <p className="text-xs font-bold text-white truncate">{activeFm.name}</p>
-                  <p className="text-[10px] text-emerald-400 font-mono uppercase leading-none">Live FM</p>
+                  <p className={`text-[10px] font-mono uppercase leading-none ${isFmBuffering ? "text-violet-300" : "text-emerald-400"}`}>
+                    {isFmBuffering ? "Buffering..." : "Live FM"}
+                  </p>
                 </div>
               </button>
               <button
@@ -3028,6 +3117,29 @@ export default function App() {
           onRestore={() => setIsMiniPlayer(false)}
         />
       )}
+
+      {/* Render Immersive Extended FM Radio Player Overlay */}
+      <AnimatePresence>
+        {isFmExtendedOpen && activeFm && (
+          <FmExtendedPlayer
+            station={activeFm}
+            isPlaying={isFmPlaying}
+            isBuffering={isFmBuffering}
+            error={fmError}
+            volume={fmVolume}
+            muted={fmMuted}
+            hasMultipleStations={fmStationsList.length > 1}
+            onPlayToggle={() => playFmStation(activeFm)}
+            onStop={stopFmPlayback}
+            onNext={handleFmNext}
+            onPrevious={handleFmPrevious}
+            onVolumeChange={(v) => setFmVolume(v)}
+            onToggleMute={() => setFmMuted((m) => !m)}
+            onOpenDirectory={() => setActiveTab("radio")}
+            onClose={() => setIsFmExtendedOpen(false)}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Render Immersive Extended Player Overlay */}
       {isExtendedPlayer && (
