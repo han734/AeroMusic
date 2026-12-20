@@ -1,10 +1,10 @@
 @import "tailwindcss";
 
 :root {
-  --bg-body: #09090b;
-  --bg-panel: #121212;
-  --bg-header: #181818;
-  --border-color: #27272a;
+  --bg-body: #000000;
+  --bg-panel: #0b0b0e;
+  --bg-header: #121216;
+  --border-color: rgba(255, 255, 255, 0.1);
   --text-main: #ffffff;
   --text-muted: #a1a1aa;
   --text-inverse: #000000;
@@ -21,6 +21,8 @@
 }
 
 @theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-montserrat: "Montserrat", "Inter", ui-sans-serif, system-ui, sans-serif;
   --color-zinc-950: var(--bg-body);
   --color-zinc-900: var(--bg-panel);
   --color-zinc-800: var(--bg-header);
@@ -32,8 +34,13 @@
 
 @layer base {
   html, body {
+    font-family: var(--font-sans);
+    background-color: var(--bg-body);
+    color: var(--text-main);
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: contain;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 }
 

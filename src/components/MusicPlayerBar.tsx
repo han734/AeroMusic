@@ -95,17 +95,34 @@ export default function MusicPlayerBar({
   return (
     <footer
       id="spotify-player-bar"
-      className="bg-transparent md:bg-zinc-950/80 border-none md:border-t md:border-zinc-900/60 p-0 md:px-3 md:py-3 select-none text-white font-sans z-40 backdrop-none md:backdrop-blur-md"
+      className="relative isolate overflow-hidden bg-transparent md:bg-black/75 border-none md:border-t md:border-white/10 p-0 md:px-4 md:py-2.5 select-none text-white font-sans z-40 md:shadow-[0_-12px_40px_rgba(0,0,0,0.55)]"
     >
+      {/* Dynamic blurred artwork frosted glass backdrop (Desktop) */}
+      {currentTrack?.thumbnail && (
+        <div className="hidden md:block pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+          <img
+            src={currentTrack.thumbnail}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover scale-150 blur-3xl saturate-150 opacity-35 transition-all duration-700"
+          />
+          <div className="absolute inset-0 bg-black/55 backdrop-blur-3xl" />
+        </div>
+      )}
       {/* ───────────────────────────────────────────────────────────────────────
-          DESKTOP LAYOUT (Spotify / YT Music 3-Column Aligned Row)
+          DESKTOP LAYOUT (Frosted Glass 3-Column Row)
           ─────────────────────────────────────────────────────────────────────── */}
       <div className="hidden md:flex items-center justify-between w-full gap-4">
         {/* Left Column: Artwork, Titles, Actions */}
         <div className="flex items-center gap-3 w-[30%] min-w-[200px] max-w-[320px]">
           {currentTrack ? (
             <>
-              <div className="w-14 h-14 rounded-lg overflow-hidden shrink-0 border border-zinc-800 shadow shadow-black/40">
+              <div
+                onClick={() => onToggleExtendedPlayer()}
+                className="w-12 h-12 rounded-lg overflow-hidden shrink-0 ring-1 ring-white/15 shadow-lg shadow-black/60 cursor-pointer hover:scale-[1.03] transition"
+                title="Expand to Fullscreen View"
+              >
                 <img
                   src={currentTrack.thumbnail}
                   alt={currentTrack.title}
@@ -114,8 +131,14 @@ export default function MusicPlayerBar({
                 />
               </div>
               <div className="min-w-0 flex-1">
+                <p
+                  className="text-[10px] uppercase tracking-[0.2em] text-white/65 truncate hover:text-white cursor-pointer font-medium"
+                  onClick={() => onArtistClick && onArtistClick(currentTrack.artist)}
+                >
+                  {currentTrack.artist}
+                </p>
                 <p 
-                  className="text-sm font-semibold line-clamp-2 leading-snug hover:text-violet-400 hover:underline cursor-pointer break-words flex items-center gap-1.5" 
+                  className="text-sm font-bold truncate leading-tight text-white hover:text-white/80 cursor-pointer flex items-center gap-1.5 mt-0.5" 
                   onClick={() => onToggleExtendedPlayer()}
                   title="Expand to Fullscreen View"
                 >
@@ -261,9 +284,9 @@ export default function MusicPlayerBar({
                 disabled={!currentTrack}
                 className="absolute inset-0 w-full opacity-0 cursor-pointer z-10 disabled:cursor-not-allowed"
               />
-              <div className="w-full h-1 group-hover:h-1.5 bg-zinc-800 rounded-full relative overflow-hidden transition-all duration-150">
+              <div className="w-full h-1 group-hover:h-1.5 bg-white/20 rounded-full relative overflow-hidden transition-all duration-150">
                 <div
-                  className="absolute left-0 top-0 bottom-0 bg-violet-500 group-hover:bg-violet-400 rounded-full transition-all"
+                  className="absolute left-0 top-0 bottom-0 bg-white group-hover:bg-white rounded-full transition-all"
                   style={{ width: `${percentProgress}%` }}
                 />
               </div>
@@ -333,7 +356,7 @@ export default function MusicPlayerBar({
           </button>
 
           {/* Volume Control widget */}
-          <div className="flex items-center gap-1.5 bg-zinc-900/50 hover:bg-zinc-900 border border-zinc-800/40 rounded-full px-2.5 py-1.5 transition">
+          <div className="flex items-center gap-1.5 bg-white/[0.08] hover:bg-white/[0.12] border border-white/10 backdrop-blur-xl rounded-full px-3 py-1.5 transition">
             <button
               onClick={() => onVolumeChange(volume === 0 ? 50 : 0)}
               className="text-zinc-400 hover:text-zinc-200"
@@ -358,9 +381,21 @@ export default function MusicPlayerBar({
       <div className="md:hidden flex flex-col w-full px-2.5 pt-1 pb-1.5">
         {currentTrack ? (
           <div 
-            className="bg-zinc-900/95 border border-white/10 backdrop-blur-2xl rounded-2xl px-2.5 py-2 shadow-[0_8px_30px_rgba(0,0,0,0.65)] flex items-center justify-between relative overflow-hidden cursor-pointer transition active:scale-[0.99]"
+            className="relative isolate overflow-hidden bg-black/70 border border-white/10 backdrop-blur-3xl rounded-2xl px-2.5 py-2 shadow-[0_12px_36px_rgba(0,0,0,0.75)] flex items-center justify-between cursor-pointer transition active:scale-[0.99]"
             onClick={() => onToggleExtendedPlayer()}
           >
+            {currentTrack.thumbnail && (
+              <div className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+                <img
+                  src={currentTrack.thumbnail}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover scale-150 blur-2xl saturate-150 opacity-40"
+                />
+                <div className="absolute inset-0 bg-black/50" />
+              </div>
+            )}
             {/* Left side: Artwork & Metadata */}
             <div className="flex items-center gap-2.5 min-w-0 flex-1 overflow-hidden pr-1.5">
               <div className="w-11 h-11 rounded-xl overflow-hidden shrink-0 border border-white/10 bg-zinc-800 shadow-md">
@@ -410,7 +445,7 @@ export default function MusicPlayerBar({
             {/* Integrated Edge-Running Bottom Progress Line */}
             <div className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-white/10">
               <div
-                className="h-full bg-gradient-to-r from-violet-500 to-indigo-400 rounded-r-full transition-all duration-300"
+                className="h-full bg-white rounded-r-full transition-all duration-300"
                 style={{ width: `${percentProgress}%` }}
               />
             </div>

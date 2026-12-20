@@ -427,130 +427,149 @@ export default function ExtendedPlayer({
       className="fixed inset-0 z-50 bg-black text-white font-sans overflow-hidden select-none flex flex-col justify-between"
     >
       {/* Immersive Blurred Background Artwork */}
-      <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none opacity-40 scale-110 filter blur-3xl transition-all duration-1000">
+      {/* Multi-layered Apple Music-style ambient blurred artwork backdrop */}
+      <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
         <img
           src={currentTrack.thumbnail}
           alt=""
-          className="w-full h-full object-cover"
+          aria-hidden="true"
+          className="w-full h-full object-cover scale-125 opacity-65 transition-all duration-1000"
+          style={{ filter: "blur(64px) saturate(2.2) brightness(0.68)" }}
           referrerPolicy="no-referrer"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-black via-black/85 to-zinc-950/50" />
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(255,255,255,0.08),transparent_55%),linear-gradient(to_bottom,rgba(9,9,11,0.18)_0%,rgba(9,9,11,0.55)_65%,rgba(9,9,11,0.92)_100%)]" />
       </div>
 
-      {/* Top Bar with Safe Area and Drag Handle */}
-      <header className="relative z-10 pt-safe px-4 md:pl-8 md:pr-44 py-2 md:py-4 flex flex-col gap-1 border-b border-white/5 backdrop-blur-md bg-black/30">
+      {/* Floating Corner Chrome (Back button top-left, Volume pill top-right) */}
+      <header className="relative z-20 pt-safe px-4 md:px-7 pt-3 md:pt-5 pb-1 flex flex-col gap-1 shrink-0">
         {/* Swipe Handle Indicator (Mobile) */}
-        <div className="w-12 h-1.5 rounded-full bg-white/25 mx-auto mb-1 md:hidden cursor-grab" />
-        
+        <div className="w-10 h-1 rounded-full bg-white/30 mx-auto mb-1.5 md:hidden" />
+
         <div className="flex items-center justify-between w-full">
           <button
             onClick={onClose}
-            className="text-zinc-400 hover:text-white transition-all p-2 rounded-full border border-white/10 hover:bg-white/5 bg-zinc-950/40 backdrop-blur cursor-pointer flex items-center justify-center active:scale-95"
+            className="w-10 h-10 md:w-11 md:h-11 rounded-full border border-white/15 bg-black/30 hover:bg-white/15 backdrop-blur-xl shadow-lg text-white transition flex items-center justify-center cursor-pointer active:scale-95"
             title="Collapse Player (Esc)"
           >
             <ChevronDown size={20} />
           </button>
 
-          <div className="text-center px-2 flex-1 min-w-0">
-            <p className="text-[10px] text-zinc-400 font-mono tracking-widest uppercase font-bold truncate">
-              Playing from {currentTrack.genre || "AeroMusic"}
-            </p>
-            <h3 className="text-xs md:text-sm font-extrabold line-clamp-2 max-w-full px-1 mx-auto text-zinc-100 leading-tight">
-              {currentTrack.title}
-            </h3>
-          </div>
-
-          {/* Mode Switcher on Mobile (Artwork vs Lyrics) / Desktop Minimize */}
-          <div className="flex items-center gap-2">
+          {/* Right corner controls: Mobile Lyrics toggle / Desktop Volume pill */}
+          <div className="flex items-center gap-2.5">
             <button
               onClick={() => setMobileView(prev => prev === "artwork" ? "lyrics" : "artwork")}
-              className={`md:hidden text-xs font-mono font-bold px-3 py-1.5 rounded-full border transition cursor-pointer flex items-center gap-1.5 active:scale-95 ${
+              className={`md:hidden text-xs font-semibold px-3.5 py-2 rounded-full border backdrop-blur-xl transition cursor-pointer flex items-center gap-1.5 active:scale-95 ${
                 mobileView === "lyrics"
-                  ? "bg-violet-600 text-white border-violet-500 shadow-md shadow-violet-600/30"
-                  : "bg-zinc-900/80 text-zinc-300 border-white/10 hover:bg-zinc-800"
+                  ? "bg-white text-black border-white shadow-lg"
+                  : "bg-black/30 text-white border-white/15 hover:bg-white/15"
               }`}
             >
-              <Music size={13} />
+              <ListMusic size={14} />
               <span>{mobileView === "lyrics" ? "Cover" : "Lyrics"}</span>
             </button>
 
+            <div className="hidden md:flex items-center gap-2.5 h-9 w-[160px] rounded-full border border-white/12 bg-white/[0.08] hover:bg-white/[0.12] backdrop-blur-2xl px-3 transition">
+              <button
+                onClick={() => onVolumeChange(volume === 0 ? 50 : 0)}
+                className="text-white/80 hover:text-white transition cursor-pointer shrink-0"
+                title="Mute / Unmute"
+              >
+                {volume === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
+              </button>
+              <div className="flex-1 relative py-2 flex items-center">
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={volume}
+                  onChange={(e) => onVolumeChange(Number(e.target.value))}
+                  className="absolute inset-0 w-full opacity-0 cursor-pointer z-10"
+                />
+                <div className="w-full h-[3px] bg-white/20 rounded-full relative overflow-hidden">
+                  <div
+                    className="absolute left-0 top-0 bottom-0 bg-white rounded-full"
+                    style={{ width: `${volume}%` }}
+                  />
+                </div>
+                <div
+                  className="absolute w-3 h-2.5 bg-white rounded-full shadow -translate-x-1/2 pointer-events-none"
+                  style={{ left: `${volume}%` }}
+                />
+              </div>
+            </div>
+
             <button
               onClick={onClose}
-              className="hidden md:flex text-zinc-400 hover:text-white transition-all hover:scale-110 p-2.5 rounded-full border border-white/10 hover:bg-white/5 bg-zinc-950/40 backdrop-blur cursor-pointer items-center justify-center"
-              title="Exit Extended View (Esc)"
+              className="hidden md:flex w-10 h-10 rounded-full border border-white/15 bg-black/30 hover:bg-white/15 backdrop-blur-xl text-white/80 hover:text-white transition items-center justify-center cursor-pointer"
+              title="Minimize (Esc)"
             >
-              <Minimize2 size={18} />
+              <Minimize2 size={16} />
             </button>
           </div>
         </div>
       </header>
 
-      {/* Main Container: Split columns for Cover Art (Left) and Lyrics (Right) */}
-      <main className="relative z-10 flex-1 px-4 md:px-12 py-3 md:py-6 overflow-hidden flex flex-col md:flex-row gap-6 md:gap-16 max-w-7xl mx-auto w-full min-h-0">
-        {/* Left column: Vinyl Cover art & Equalizer visualization */}
-        <div className={`flex-1 flex-col justify-center items-center gap-4 md:gap-5 shrink-0 md:max-w-md lg:max-w-lg min-h-0 ${mobileView === "artwork" ? "flex" : "hidden md:flex"}`}>
-          {/* Rounded-Square Cover Art */}
-          <div className="relative group w-64 h-64 sm:w-72 sm:h-72 md:w-64 md:h-64 lg:w-72 lg:h-72 max-h-[42vh] max-w-[80vw] shrink-0 aspect-square select-none flex items-center justify-center rounded-3xl overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.8)] border border-white/10 bg-zinc-900">
+      {/* Main Stage: Centered Apple Music–style Artwork + Controls (plus Lyrics panel when toggled) */}
+      <main className="relative z-10 flex-1 px-5 md:px-12 pb-safe md:pb-6 overflow-hidden flex flex-col md:flex-row items-center justify-center gap-6 md:gap-14 max-w-[1440px] mx-auto w-full min-h-0">
+        {/* Left / Primary Stage: Artwork + Metadata + Scrubber + Transport */}
+        <div className={`w-full max-w-[min(44vh,430px)] md:max-w-[min(46vh,460px)] flex-col justify-center shrink-0 min-h-0 ${mobileView === "artwork" ? "flex" : "hidden md:flex"}`}>
+          {/* Clean Large Square Artwork */}
+          <div className="relative w-full aspect-square rounded-2xl overflow-hidden shadow-[0_28px_80px_rgba(0,0,0,0.5)] ring-1 ring-white/10 bg-black/30 select-none">
             {showVideo ? (
-              <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-black/80 backdrop-blur-md">
-                <div className="w-10 h-10 bg-violet-600/20 border border-violet-500/30 rounded-2xl flex items-center justify-center text-violet-400 mb-2 animate-pulse">
+              <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-black/75 backdrop-blur-md">
+                <div className="w-11 h-11 bg-white/10 border border-white/20 rounded-2xl flex items-center justify-center text-white mb-2.5">
                   <Tv size={20} />
                 </div>
-                <h4 className="text-xs font-bold text-zinc-100 mb-1">Music Video Active</h4>
-                <p className="text-[10px] text-zinc-400 max-w-xs leading-normal">
-                  The official MV is playing. View it in the picture-in-picture box or maximize it to full screen.
+                <h4 className="text-sm font-bold text-white mb-1">Music Video Active</h4>
+                <p className="text-xs text-white/60 max-w-xs leading-relaxed">
+                  The official video is playing in the floating window.
                 </p>
               </div>
             ) : (
               <img
                 src={currentTrack.thumbnail}
                 alt={currentTrack.title}
-                className="w-full h-full object-cover rounded-3xl group-hover:scale-[1.03] transition duration-500"
+                className="w-full h-full object-cover"
                 referrerPolicy="no-referrer"
               />
             )}
-
-            {/* Integrated glassmorphic equalizer overlay at the bottom of cover art */}
-            <div className="absolute bottom-2.5 left-2.5 right-2.5 h-8 bg-black/40 border border-white/10 backdrop-blur-md rounded-xl flex items-end justify-between px-2.5 py-1.5 gap-0.5 opacity-80 group-hover:opacity-100 transition-opacity">
-              {eqBars.map((val, idx) => (
-                <div
-                  key={idx}
-                  className="w-1 rounded-full bg-gradient-to-t from-violet-500 via-violet-400 to-violet-300 transition-all duration-100"
-                  style={{ height: `${Math.max(val, 15)}%` }}
-                />
-              ))}
-            </div>
           </div>
 
-          {/* Track details header */}
-          <div className="text-center w-full max-w-md shrink-0 px-4">
-            <h1 className="text-lg sm:text-xl md:text-2xl font-black tracking-tight leading-snug line-clamp-3 break-words text-zinc-100 flex items-center justify-center gap-2">
-              <span>{currentTrack.title}</span>
-              <ExplicitBadge track={currentTrack} />
-            </h1>
-            <p 
-              className="text-xs md:text-sm text-zinc-400 font-semibold mt-1.5 hover:underline cursor-pointer line-clamp-1"
-              onClick={() => {
-                onArtistClick && onArtistClick(currentTrack.artist);
-                onClose();
-              }}
-            >
-              {currentTrack.artist}
-            </p>
-            <span className="inline-block mt-2 px-3 py-0.5 bg-violet-500/10 border border-violet-500/20 text-violet-400 text-[10px] font-mono tracking-widest rounded-full uppercase font-bold">
-              {currentTrack.genre || "Audio Track"}
-            </span>
+          {/* Metadata Row: Title + Artist — Album left, circular frosted actions right */}
+          <div className="mt-5 flex items-start gap-3">
+            <div className="flex-1 min-w-0">
+              <h1 className="text-xl sm:text-2xl md:text-[26px] font-bold tracking-tight text-white leading-tight truncate flex items-center gap-2">
+                <span className="truncate">{currentTrack.title}</span>
+                <ExplicitBadge track={currentTrack} />
+              </h1>
+              <p
+                className="mt-1 text-sm sm:text-[15px] text-white/75 truncate hover:underline cursor-pointer"
+                onClick={() => {
+                  onArtistClick && onArtistClick(currentTrack.artist);
+                  onClose();
+                }}
+              >
+                <span>{currentTrack.artist}</span>
+                {currentTrack.album && (
+                  <>
+                    <span className="text-white/35 mx-1.5">—</span>
+                    <span className="text-white/60">{currentTrack.album}</span>
+                  </>
+                )}
+              </p>
+            </div>
 
-            {/* Mobile quick actions bar */}
-            <div className="flex md:hidden items-center justify-center gap-3 mt-4">
+            <div className="shrink-0 flex items-center gap-1.5 pt-0.5">
               <button
                 onClick={() => onToggleLike(currentTrack)}
-                className={`p-3 rounded-2xl bg-zinc-900/80 border border-white/10 transition active:scale-90 ${
-                  isLiked ? "text-violet-500 border-violet-500/30 shadow-md shadow-violet-500/20" : "text-zinc-400 hover:text-white"
+                className={`w-9 h-9 rounded-full backdrop-blur-lg flex items-center justify-center transition cursor-pointer active:scale-90 ${
+                  isLiked
+                    ? "bg-white/25 text-white"
+                    : "bg-white/10 hover:bg-white/20 text-white/80 hover:text-white"
                 }`}
-                title="Like Track"
+                title={isLiked ? "Unlike" : "Add to Favorites"}
               >
-                <Heart size={20} fill={isLiked ? "currentColor" : "none"} />
+                <Heart size={16} fill={isLiked ? "currentColor" : "none"} />
               </button>
               {(() => {
                 const isDownloading = Boolean(currentTrack && downloadingTrackId === currentTrack.id);
@@ -558,12 +577,8 @@ export default function ExtendedPlayer({
                   <button
                     onClick={() => onDownloadTrack(currentTrack)}
                     disabled={isDownloading}
-                    className={`p-3 rounded-2xl bg-zinc-900/80 border border-white/10 transition active:scale-90 flex items-center justify-center ${
-                      isDownloaded
-                        ? "text-violet-400 border-violet-500/30"
-                        : isDownloading
-                        ? "text-violet-400 border-violet-500/50 bg-violet-500/10"
-                        : "text-zinc-400 hover:text-white"
+                    className={`w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 backdrop-blur-lg flex items-center justify-center transition cursor-pointer active:scale-90 ${
+                      isDownloaded || isDownloading ? "text-emerald-300" : "text-white/80 hover:text-white"
                     }`}
                     title={
                       isDownloading
@@ -574,58 +589,131 @@ export default function ExtendedPlayer({
                     }
                   >
                     {isDownloading ? (
-                      <div className="flex items-center gap-1">
-                        <Loader2 size={18} className="animate-spin text-violet-400" />
-                        <span className="text-[10px] font-mono font-bold text-violet-300">
-                          {downloadPercent ?? 0}%
-                        </span>
-                      </div>
+                      <Loader2 size={15} className="animate-spin" />
                     ) : isDownloaded ? (
-                      <Check size={20} className="stroke-[3]" />
+                      <Check size={16} className="stroke-[2.5]" />
                     ) : (
-                      <Download size={20} />
+                      <Download size={15} />
                     )}
                   </button>
                 );
               })()}
-              <button
-                onClick={async () => {
-                  if (onToggleMv) {
-                    setLoadingMv(true);
-                    await onToggleMv(!activeVideoIdOverride);
-                    setLoadingMv(false);
-                  }
-                }}
-                disabled={loadingMv || !onToggleMv}
-                className={`p-3 rounded-2xl bg-zinc-900/80 border border-white/10 flex items-center justify-center transition active:scale-90 ${
-                  activeVideoIdOverride ? "text-violet-400 border-violet-500/30 bg-violet-500/10" : "text-zinc-400 hover:text-white"
-                } disabled:opacity-50`}
-                title="Watch Official Music Video"
-              >
-                {loadingMv ? <Loader2 className="w-5 h-5 animate-spin text-violet-400" /> : <Tv size={20} />}
-              </button>
-              <button
-                onClick={() => setMobileView("lyrics")}
-                className="p-3 rounded-2xl bg-zinc-900/80 border border-white/10 text-zinc-400 hover:text-white transition active:scale-90 flex items-center gap-1.5"
-                title="View Full Lyrics"
-              >
-                <ListMusic size={20} />
-              </button>
               {onShareTrack && (
                 <button
                   onClick={() => onShareTrack(currentTrack)}
-                  className="p-3 rounded-2xl bg-zinc-900/80 border border-white/10 text-zinc-400 hover:text-white transition active:scale-90 flex items-center justify-center"
-                  title="Share Song (Instagram, WhatsApp)"
+                  className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 backdrop-blur-lg text-white/80 hover:text-white flex items-center justify-center transition cursor-pointer active:scale-90"
+                  title="Share Song"
                 >
-                  <Share2 size={20} />
+                  <Share2 size={15} />
                 </button>
               )}
             </div>
           </div>
+
+          {/* Crisp White Seek Bar with Elapsed & Remaining Time */}
+          <div className="mt-5">
+            <div className="relative group py-2 flex items-center cursor-pointer">
+              <input
+                type="range"
+                min={0}
+                max={duration || 100}
+                value={progress}
+                onChange={(e) => onSeek(Number(e.target.value))}
+                className="absolute inset-0 w-full opacity-0 cursor-pointer z-10"
+              />
+              <div className="w-full h-1.5 bg-white/20 rounded-full relative overflow-hidden">
+                <div
+                  className="absolute left-0 top-0 bottom-0 bg-white rounded-full"
+                  style={{ width: `${percentProgress}%` }}
+                />
+              </div>
+              <div
+                className="absolute w-3.5 h-3.5 bg-white rounded-full shadow-md shadow-black/50 -translate-x-1/2 pointer-events-none transition-transform group-hover:scale-110"
+                style={{ left: `${percentProgress}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[11px] font-medium tabular-nums text-white/60 mt-1 select-none">
+              <span>{formatTime(progress)}</span>
+              <span>
+                {duration > 0
+                  ? `-${formatTime(Math.max(0, duration - progress))}`
+                  : (currentTrack?.duration || "0:00")}
+              </span>
+            </div>
+          </div>
+
+          {/* Evenly Spaced 5-Button White Transport Controls */}
+          <div className="mt-3 flex items-center justify-between px-1">
+            <button
+              onClick={onToggleShuffle}
+              className={`p-2.5 rounded-full transition cursor-pointer active:scale-90 ${
+                shuffle ? "text-white bg-white/15" : "text-white/55 hover:text-white"
+              }`}
+              title="Shuffle"
+            >
+              <Shuffle size={18} />
+            </button>
+
+            <button
+              onClick={onPrevious}
+              className="p-2.5 rounded-full text-white hover:bg-white/10 transition cursor-pointer active:scale-90"
+              title="Previous"
+            >
+              <SkipBack size={26} fill="currentColor" />
+            </button>
+
+            <button
+              onClick={onPlayPauseToggle}
+              className="w-16 h-16 rounded-full hover:bg-white/10 text-white flex items-center justify-center transition cursor-pointer active:scale-90 shrink-0"
+              title={isPlaying ? "Pause" : "Play"}
+            >
+              {isPlaying ? <Pause size={38} fill="currentColor" /> : <Play size={38} fill="currentColor" className="ml-1" />}
+            </button>
+
+            <button
+              onClick={onNext}
+              className="p-2.5 rounded-full text-white hover:bg-white/10 transition cursor-pointer active:scale-90"
+              title="Next"
+            >
+              <SkipForward size={26} fill="currentColor" />
+            </button>
+
+            <button
+              onClick={onToggleRepeat}
+              className={`p-2.5 rounded-full transition cursor-pointer active:scale-90 ${
+                repeat ? "text-white bg-white/15" : "text-white/55 hover:text-white"
+              }`}
+              title="Repeat"
+            >
+              <Repeat size={18} />
+            </button>
+          </div>
+
+          {/* Mobile quick row: MV toggle only if available */}
+          {onToggleMv && (
+            <div className="mt-2 flex md:hidden items-center justify-center">
+              <button
+                onClick={async () => {
+                  setLoadingMv(true);
+                  await onToggleMv(!activeVideoIdOverride);
+                  setLoadingMv(false);
+                }}
+                disabled={loadingMv}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium border transition cursor-pointer ${
+                  activeVideoIdOverride
+                    ? "bg-white/20 border-white/30 text-white"
+                    : "bg-white/5 border-white/10 text-white/70 hover:text-white"
+                }`}
+              >
+                {loadingMv ? <Loader2 size={12} className="animate-spin" /> : <Tv size={12} />}
+                <span>{activeVideoIdOverride ? "Hide Video" : "Music Video"}</span>
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Right column: Interactive Scrolling Sync Lyrics */}
-        <div className={`flex-1 flex-col overflow-hidden bg-black/40 md:bg-black/30 border border-white/10 md:border-white/5 rounded-3xl p-4 md:p-6 backdrop-blur-xl md:backdrop-blur-md min-h-0 ${mobileView === "lyrics" ? "flex" : "hidden md:flex"}`}>
+        {/* Right column: Interactive Scrolling Sync Lyrics (desktop side-by-side or mobile full tab) */}
+        <div className={`w-full md:flex-1 h-full max-h-[76vh] flex-col overflow-hidden bg-black/25 border border-white/10 rounded-3xl p-4 md:p-6 backdrop-blur-2xl min-h-0 ${mobileView === "lyrics" ? "flex" : "hidden md:flex"}`}>
           <div className="flex items-center justify-between pb-4 border-b border-white/5 mb-4">
             <div className="flex items-center gap-2">
               <ListMusic size={16} className="text-zinc-400" />
@@ -817,189 +905,46 @@ export default function ExtendedPlayer({
         </div>
       </main>
 
-      {/* Footer Controls & Scrubber */}
-      <footer className="relative z-10 bg-black/70 backdrop-blur-2xl border-t border-white/5 pt-3 pb-safe px-4 md:px-8 flex flex-col gap-3">
-        {/* Scrubber slider bar */}
-        <div className="w-full flex items-center gap-3 max-w-5xl mx-auto">
-          <span className="text-[11px] font-mono text-zinc-400 w-10 text-right font-bold select-none">
-            {formatTime(progress)}
-          </span>
-          <div className="flex-1 relative group py-2.5 flex items-center">
-            <input
-              type="range"
-              min={0}
-              max={duration || 100}
-              value={progress}
-              onChange={(e) => onSeek(Number(e.target.value))}
-              className="absolute inset-0 w-full opacity-0 cursor-pointer z-10"
-            />
-            <div className="w-full h-1.5 bg-zinc-800 rounded-full relative overflow-hidden">
-              <div
-                className="absolute left-0 top-0 bottom-0 bg-gradient-to-r from-violet-600 to-violet-400 rounded-full"
-                style={{ width: `${percentProgress}%` }}
-              />
-            </div>
-            <div
-              className="absolute w-3.5 h-3.5 bg-white rounded-full transition shadow-md shadow-black/50 -translate-x-1/2 pointer-events-none"
-              style={{ left: `${percentProgress}%` }}
-            />
-          </div>
-          <span className="text-[11px] font-mono text-zinc-400 w-10 text-left font-bold select-none">
-            {duration > 0 ? formatTime(duration) : (currentTrack?.duration || "0:00")}
-          </span>
-        </div>
-
-        {/* Buttons Row */}
-        <div className="w-full flex items-center justify-between gap-2 max-w-5xl mx-auto pb-1">
-          {/* Quick Actions (Desktop only - on mobile these are under the cover art) */}
-          <div className="hidden md:flex items-center gap-3 min-w-0 flex-1 justify-start">
-            <button
-              onClick={() => onToggleLike(currentTrack)}
-              className={`transition cursor-pointer p-2.5 rounded-xl bg-zinc-900 border border-white/5 ${
-                isLiked ? "text-violet-500 border-violet-500/30 scale-105" : "text-zinc-400 hover:text-white"
-              }`}
-              title="Like Track"
-            >
-              <Heart size={18} fill={isLiked ? "currentColor" : "none"} />
-            </button>
-            {onShareTrack && (
-              <button
-                onClick={() => onShareTrack(currentTrack)}
-                className="transition cursor-pointer p-2.5 rounded-xl bg-zinc-900 border border-white/5 text-zinc-400 hover:text-white"
-                title="Share Song (Instagram, WhatsApp)"
-              >
-                <Share2 size={18} />
-              </button>
-            )}
-            {(() => {
-              const isDownloading = Boolean(currentTrack && downloadingTrackId === currentTrack.id);
-              return (
-                <button
-                  onClick={() => onDownloadTrack(currentTrack)}
-                  disabled={isDownloading}
-                  className={`transition cursor-pointer p-2.5 rounded-xl bg-zinc-900 border border-white/5 flex items-center justify-center ${
-                    isDownloaded
-                      ? "text-violet-400 border-violet-500/30"
-                      : isDownloading
-                      ? "text-violet-400 border-violet-500/50 bg-violet-500/10"
-                      : "text-zinc-400 hover:text-white"
-                  }`}
-                  title={
-                    isDownloading
-                      ? `Downloading: ${downloadPercent ?? 0}%`
-                      : isDownloaded
-                      ? "Downloaded"
-                      : "Download Track"
-                  }
-                >
-                  {isDownloading ? (
-                    <div className="flex items-center gap-1.5 px-1">
-                      <Loader2 size={16} className="animate-spin text-violet-400" />
-                      <span className="text-[11px] font-mono font-bold text-violet-300">
-                        {downloadPercent ?? 0}%
-                      </span>
-                    </div>
-                  ) : isDownloaded ? (
-                    <Check size={18} className="stroke-[3]" />
-                  ) : (
-                    <Download size={18} />
-                  )}
-                </button>
-              );
-            })()}
-            <button
-              onClick={async () => {
-                if (onToggleMv) {
-                  setLoadingMv(true);
-                  await onToggleMv(!activeVideoIdOverride);
-                  setLoadingMv(false);
-                }
-              }}
-              disabled={loadingMv || !onToggleMv}
-              className={`transition cursor-pointer p-2.5 rounded-xl bg-zinc-900 border border-white/5 flex items-center justify-center ${
-                activeVideoIdOverride ? "text-violet-400 border-violet-500/30 bg-violet-500/10" : "text-zinc-400 hover:text-white"
-              } disabled:opacity-50`}
-              title="Watch Official Music Video"
-            >
-              {loadingMv ? <Loader2 className="w-4 h-4 animate-spin text-violet-400" /> : <Tv size={18} />}
-            </button>
-          </div>
-
-          {/* Central Controls (Responsive: spread across mobile width with large touch targets) */}
-          <div className="flex items-center justify-between md:justify-center w-full md:w-auto gap-4 md:gap-8 px-2 md:px-0">
-            <button
-              onClick={onToggleShuffle}
-              className={`transition cursor-pointer p-2 rounded-xl active:scale-90 ${
-                shuffle ? "text-violet-400 scale-110" : "text-zinc-500 hover:text-white"
-              }`}
-              title="Shuffle"
-            >
-              <Shuffle size={20} />
-            </button>
-
-            <button
-              onClick={onPrevious}
-              className="text-zinc-300 hover:text-white transition cursor-pointer p-2 active:scale-90"
-              title="Previous"
-            >
-              <SkipBack size={26} fill="currentColor" />
-            </button>
-
-            <button
-              onClick={onPlayPauseToggle}
-              className="bg-white hover:bg-zinc-100 text-black w-16 h-16 rounded-full transition-all duration-200 active:scale-95 shadow-2xl shadow-white/30 flex items-center justify-center cursor-pointer shrink-0"
-              title={isPlaying ? "Pause" : "Play"}
-            >
-              {isPlaying ? <Pause size={28} fill="black" /> : <Play size={28} fill="black" className="ml-1" />}
-            </button>
-
-            <button
-              onClick={onNext}
-              className="text-zinc-300 hover:text-white transition cursor-pointer p-2 active:scale-90"
-              title="Next"
-            >
-              <SkipForward size={26} fill="currentColor" />
-            </button>
-
-            <button
-              onClick={onToggleRepeat}
-              className={`transition cursor-pointer p-2 rounded-xl active:scale-90 ${
-                repeat ? "text-violet-400 scale-110" : "text-zinc-500 hover:text-white"
-              }`}
-              title="Repeat"
-            >
-              <Repeat size={20} />
-            </button>
-          </div>
-
-          {/* Right Volume Controller (Desktop only) */}
-          <div className="hidden md:flex items-center gap-3 w-36 justify-end">
-            <button
-              onClick={() => onVolumeChange(volume === 0 ? 50 : 0)}
-              className="text-zinc-400 hover:text-zinc-200 transition cursor-pointer"
-              title="Mute / Unmute"
-            >
-              {volume === 0 ? <VolumeX size={18} /> : <Volume2 size={18} />}
-            </button>
-            <div className="flex-1 relative py-2 flex items-center">
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={volume}
-                onChange={(e) => onVolumeChange(Number(e.target.value))}
-                className="absolute inset-0 w-full opacity-0 cursor-pointer z-10"
-              />
-              <div className="w-full h-1 bg-zinc-800 rounded-full relative overflow-hidden">
-                <div
-                  className="absolute left-0 top-0 bottom-0 bg-zinc-400 group-hover:bg-violet-400 rounded-full"
-                  style={{ width: `${volume}%` }}
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-      </footer>
+      {/* Floating Bottom-Right Frosted Pill Dock (Desktop) */}
+      <div className="hidden md:flex fixed bottom-5 right-7 z-20 items-center gap-1 rounded-full border border-white/15 bg-white/10 p-1 shadow-xl backdrop-blur-xl">
+        <button
+          onClick={() => setMobileView("lyrics")}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white/80 hover:text-white hover:bg-white/10 transition cursor-pointer"
+          title="Interactive Lyrics"
+        >
+          <ListMusic size={14} />
+          <span>Lyrics</span>
+        </button>
+        {onToggleMv && (
+          <button
+            onClick={async () => {
+              setLoadingMv(true);
+              await onToggleMv(!activeVideoIdOverride);
+              setLoadingMv(false);
+            }}
+            disabled={loadingMv}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition cursor-pointer ${
+              activeVideoIdOverride
+                ? "bg-white/20 text-white"
+                : "text-white/80 hover:text-white hover:bg-white/10"
+            }`}
+            title="Watch Official Music Video"
+          >
+            {loadingMv ? <Loader2 size={14} className="animate-spin" /> : <Tv size={14} />}
+            <span>Video</span>
+          </button>
+        )}
+        {onShareTrack && (
+          <button
+            onClick={() => onShareTrack(currentTrack)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white/80 hover:text-white hover:bg-white/10 transition cursor-pointer"
+            title="Share Song"
+          >
+            <Share2 size={14} />
+            <span>Share</span>
+          </button>
+        )}
+      </div>
     </motion.div>
   );
 }
