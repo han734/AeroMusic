@@ -2252,6 +2252,7 @@ export default function App() {
           album: "AeroMusic Live FM",
           artwork: activeFm.logo || "",
           isPlaying: true,
+          url: "__WEBVIEW__",
           duration: 0,
           position: 0,
         }).catch((e: any) => console.warn("Native Live FM MediaNotification update failed:", e));

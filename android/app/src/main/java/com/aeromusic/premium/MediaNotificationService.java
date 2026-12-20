@@ -93,6 +93,7 @@ public class MediaNotificationService extends Service implements
     private String  lastArtist     = "";
     private String  lastArtwork    = "";
     private boolean lastIsPlaying  = false;
+    private float   lastVolume     = 1.0f;
     private long    lastDurationMs = 0;
     private long    lastPositionMs = 0;
     private Bitmap  lastBitmap     = null;
@@ -221,6 +222,7 @@ public class MediaNotificationService extends Service implements
         }
         mediaPlayer = new MediaPlayer();
         mediaPlayer.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
+        mediaPlayer.setVolume(lastVolume, lastVolume);
         mediaPlayer.setOnPreparedListener(this);
         mediaPlayer.setOnCompletionListener(this);
         mediaPlayer.setOnErrorListener(this);
@@ -260,6 +262,11 @@ public class MediaNotificationService extends Service implements
                 return START_STICKY;
             case ACTION_STOP:
                 lastIsPlaying = false;
+                currentUrl = "";
+                isPrepared = false;
+                try {
+                    if (mediaPlayer != null) mediaPlayer.reset();
+                } catch (Exception ignored) {}
                 releaseWakeLock();
                 stopForeground(true);
                 stopSelf();
@@ -295,18 +302,42 @@ public class MediaNotificationService extends Service implements
 
         String url = intent.getStringExtra("url");
         int seekToMs = intent.getIntExtra("seekTo", -1);
+        float volume = intent.getFloatExtra("volume", -1f);
+        if (volume >= 0f && volume <= 1f) {
+            lastVolume = volume;
+            if (mediaPlayer != null) {
+                try { mediaPlayer.setVolume(lastVolume, lastVolume); } catch (Exception ignored) {}
+            }
+        }
 
-        // Handle URL change / play start if a direct stream URL was provided
-        if (url != null && !url.isEmpty() && !url.equals(currentUrl)) {
+        // Explicit handoff back to WebView (e.g., HLS Live FM or Music Video mode)
+        if ("__WEBVIEW__".equals(url)) {
+            currentUrl = "";
+            isPrepared = false;
+            try {
+                if (mediaPlayer != null) mediaPlayer.reset();
+            } catch (Exception ignored) {}
+        } else if (url != null && !url.isEmpty() && !url.equals(currentUrl)) {
             currentUrl = url;
             isPrepared = false;
             startPositionMs = Math.max(seekToMs, 0);
             try {
+                String dataSource = url;
+                // Convert Capacitor virtual file URL back to real device path for native MediaPlayer
+                int capIdx = url.indexOf("/_capacitor_file_/");
+                if (capIdx >= 0) {
+                    dataSource = android.net.Uri.decode(url.substring(capIdx + "/_capacitor_file_".length()));
+                    if (!dataSource.startsWith("/")) dataSource = "/" + dataSource;
+                }
                 mediaPlayer.reset();
-                mediaPlayer.setDataSource(url);
+                mediaPlayer.setVolume(lastVolume, lastVolume);
+                mediaPlayer.setDataSource(dataSource);
                 mediaPlayer.prepareAsync();
             } catch (Exception e) {
                 android.util.Log.e("AeroMusicService", "Error setting data source: " + e.getMessage());
+                currentUrl = "";
+                isPrepared = false;
+                broadcastAction("error");
             }
         } else {
             // Handle simple play/pause update
@@ -353,8 +384,11 @@ public class MediaNotificationService extends Service implements
             mp.seekTo(startPositionMs);
             startPositionMs = 0;
         }
+        mp.setVolume(lastVolume, lastVolume);
         if (lastIsPlaying) {
-            handlePlayAction();
+            acquireWakeLock();
+            requestAudioFocus();
+            playMediaPlayer();
         }
         broadcastAction("prepared");
         updateMediaSession();
@@ -374,9 +408,10 @@ public class MediaNotificationService extends Service implements
     @Override
     public boolean onError(MediaPlayer mp, int what, int extra) {
         android.util.Log.e("AeroMusicService", "MediaPlayer error: " + what + ", " + extra);
-        // Reset player on severe errors
-        initMediaPlayer();
+        // Reset player on severe errors and clear currentUrl so JS can fall back cleanly
+        currentUrl = "";
         isPrepared = false;
+        initMediaPlayer();
         broadcastAction("error");
         return true;
     }
@@ -553,7 +588,7 @@ public class MediaNotificationService extends Service implements
         switch (focusChange) {
             case AudioManager.AUDIOFOCUS_GAIN:
                 if (mediaPlayer != null) {
-                    mediaPlayer.setVolume(1.0f, 1.0f);
+                    mediaPlayer.setVolume(lastVolume, lastVolume);
                 }
                 if (resumeOnFocusGain) {
                     handlePlayAction();

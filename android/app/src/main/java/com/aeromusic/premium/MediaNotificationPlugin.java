@@ -89,7 +89,7 @@ public class MediaNotificationPlugin extends Plugin {
         if (playing == null) playing = false;
 
         String url       = call.getString("url");
-        if (url == null) url = "";
+        Double volumeDouble = call.getDouble("volume");
 
         Double seekToDouble = call.getDouble("seekTo");
         int seekTo = seekToDouble != null ? seekToDouble.intValue() : -1;
@@ -107,7 +107,12 @@ public class MediaNotificationPlugin extends Plugin {
         serviceIntent.putExtra("album",      album);
         serviceIntent.putExtra("artwork",    artwork);
         serviceIntent.putExtra("isPlaying",  playing);
-        serviceIntent.putExtra("url",        url);
+        if (url != null) {
+            serviceIntent.putExtra("url", url);
+        }
+        if (volumeDouble != null) {
+            serviceIntent.putExtra("volume", volumeDouble.floatValue());
+        }
         serviceIntent.putExtra("seekTo",     seekTo);
         serviceIntent.putExtra("durationMs", durationMs);
         serviceIntent.putExtra("positionMs", positionMs);

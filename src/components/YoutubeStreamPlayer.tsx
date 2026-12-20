@@ -62,6 +62,14 @@ export default function YoutubeStreamPlayer({
   const fallbackProxyUrlRef = useRef<string | null>(null);
   const lastNativeClientRef = useRef<string | null>(null);
   const retriedNativeClientRef = useRef<boolean>(false);
+  const nativeActiveRef = useRef<boolean>(false);
+  const nativeTimeRef = useRef<number>(0);
+  const trackTitleRef = useRef(trackTitle);
+  trackTitleRef.current = trackTitle;
+  const trackArtistRef = useRef(trackArtist);
+  trackArtistRef.current = trackArtist;
+  const trackArtworkRef = useRef(trackArtwork);
+  trackArtworkRef.current = trackArtwork;
 
   // Effective audio URL: prefer locally-downloaded file on DEVICE, then server cache, then live stream
   // When this is set the component uses <audio> instead of the YouTube IFrame,
@@ -180,6 +188,17 @@ export default function YoutubeStreamPlayer({
         audioRef.current.removeAttribute("src");
         audioRef.current.load();
       } catch (_) {}
+    }
+    nativeTimeRef.current = 0;
+    if (isCapacitor && nativeActiveRef.current && forceVideoIframe && showVideo) {
+      nativeActiveRef.current = false;
+      MediaNotification.update({
+        title: trackTitleRef.current || "AeroMusic",
+        artist: trackArtistRef.current || "",
+        artwork: trackArtworkRef.current || "",
+        isPlaying: false,
+        url: "__WEBVIEW__",
+      }).catch(() => {});
     }
     if (playerRef.current) {
       try {
@@ -492,9 +511,111 @@ export default function YoutubeStreamPlayer({
     };
   }, [apiReady, videoId, offlineAudioUrl, effectiveAudioUrl, streamLoading]);
 
-  // Native audio path — used for BOTH offline files AND live stream URLs
+  // Native audio path — on Android Capacitor, route playback into the Foreground
+  // MediaNotificationService MediaPlayer so audio NEVER stops when leaving the app
+  // or locking the screen. On Web/Desktop, use HTML5 <audio>.
+  useEffect(() => {
+    if (!isCapacitor) return;
+
+    const timeSub = MediaNotification.addListener("timeUpdate", (data: any) => {
+      if (!nativeActiveRef.current) return;
+      const cur = Number(data?.currentTime || 0);
+      const dur = Number(data?.duration || 0);
+      if (cur > 0) nativeTimeRef.current = cur;
+      if (onProgressRef.current && dur > 0) {
+        onProgressRef.current(cur, dur);
+      }
+    });
+
+    const actionSub = MediaNotification.addListener("mediaAction", (data: any) => {
+      if (!nativeActiveRef.current) return;
+      if (data?.action === "prepared") {
+        onReadyRef.current?.();
+      } else if (data?.action === "ended") {
+        onSongFinishedRef.current?.();
+      } else if (data?.action === "error") {
+        const currentVid = videoIdRef.current;
+        if (lastNativeClientRef.current && !retriedNativeClientRef.current && currentVid) {
+          retriedNativeClientRef.current = true;
+          const failedClient = lastNativeClientRef.current;
+          console.warn(`[YoutubeStreamPlayer] Native MediaPlayer error; retrying skipping ${failedClient}...`);
+          MediaNotification.resolveAudioStream({ videoId: currentVid, skipClient: failedClient })
+            .then((res: any) => {
+              if (videoIdRef.current !== currentVid) return;
+              if (res?.success && res?.url) {
+                lastNativeClientRef.current = res.client || null;
+                setStreamUrl(String(res.url));
+              } else {
+                nativeActiveRef.current = false;
+                setStreamUrl(null);
+              }
+            })
+            .catch(() => {
+              if (videoIdRef.current === currentVid) {
+                nativeActiveRef.current = false;
+                setStreamUrl(null);
+              }
+            });
+          return;
+        }
+        console.warn("[YoutubeStreamPlayer] Native MediaPlayer failed; falling back to YouTube IFrame");
+        nativeActiveRef.current = false;
+        setStreamUrl(null);
+      }
+    });
+
+    return () => {
+      try { timeSub?.remove?.(); } catch (_) {}
+      try { actionSub?.remove?.(); } catch (_) {}
+    };
+  }, []);
+
   useEffect(() => {
     if (!audioRef.current) return;
+
+    // On Android Capacitor, hand off direct audio URLs to the native Foreground Service
+    if (isCapacitor) {
+      // Ensure WebView <audio> is completely silent so there is never double playback
+      try {
+        audioRef.current.pause();
+        if (audioRef.current.getAttribute("src")) {
+          audioRef.current.removeAttribute("src");
+          audioRef.current.load();
+        }
+      } catch (_) {}
+
+      if (!resolvedAudioUrl) {
+        if (nativeActiveRef.current) {
+          nativeActiveRef.current = false;
+          MediaNotification.update({
+            title: trackTitleRef.current || "AeroMusic",
+            artist: trackArtistRef.current || "",
+            artwork: trackArtworkRef.current || "",
+            isPlaying: false,
+            url: "__WEBVIEW__",
+          }).catch(() => {});
+        }
+        return;
+      }
+
+      nativeActiveRef.current = true;
+      nativeTimeRef.current = 0;
+      MediaNotification.update({
+        title: trackTitleRef.current || "AeroMusic",
+        artist: trackArtistRef.current || "",
+        album: "AeroMusic Premium",
+        artwork: trackArtworkRef.current || "",
+        isPlaying: isPlayingRef.current,
+        url: resolvedAudioUrl,
+        volume: Math.max(0, Math.min(1, volumeRef.current / 100)),
+        seekTo: -1,
+      }).catch((err: any) => {
+        console.warn("[YoutubeStreamPlayer] Failed to start native service playback:", err);
+        nativeActiveRef.current = false;
+      });
+      return;
+    }
+
     if (!resolvedAudioUrl) {
       audioRef.current.pause();
       if (audioRef.current.src) {
@@ -625,10 +746,22 @@ export default function YoutubeStreamPlayer({
     };
   }, [resolvedAudioUrl]);
 
-  // Play / pause / volume control for native audio
+  // Play / pause / volume control for native audio (and Android Foreground Service)
   useEffect(() => {
-    if (!resolvedAudioUrl || !audioRef.current) return;
+    if (!resolvedAudioUrl) return;
 
+    if (isCapacitor && nativeActiveRef.current) {
+      MediaNotification.update({
+        title: trackTitleRef.current || "AeroMusic",
+        artist: trackArtistRef.current || "",
+        artwork: trackArtworkRef.current || "",
+        isPlaying,
+        volume: Math.max(0, Math.min(1, volume / 100)),
+      }).catch(() => {});
+      return;
+    }
+
+    if (!audioRef.current) return;
     const audio = audioRef.current;
     audio.volume = volume / 100;
     if (isPlaying) {
@@ -641,12 +774,23 @@ export default function YoutubeStreamPlayer({
     }
   }, [resolvedAudioUrl, isPlaying, volume]);
 
-  // Seek for native audio
+  // Seek for native audio (and Android Foreground Service)
   useEffect(() => {
-    if (!resolvedAudioUrl || !audioRef.current) return;
+    if (!resolvedAudioUrl || seekToTime === null || seekToTime === undefined) return;
 
+    if (isCapacitor && nativeActiveRef.current) {
+      MediaNotification.update({
+        title: trackTitleRef.current || "AeroMusic",
+        artist: trackArtistRef.current || "",
+        artwork: trackArtworkRef.current || "",
+        isPlaying: isPlayingRef.current,
+        seekTo: Math.max(0, Math.floor(seekToTime * 1000)),
+      }).catch(() => {});
+      return;
+    }
+
+    if (!audioRef.current) return;
     const audio = audioRef.current;
-    if (seekToTime === null || seekToTime === undefined) return;
     audio.currentTime = seekToTime;
     if (isPlaying) {
       audio.play().catch(() => undefined);
@@ -703,6 +847,12 @@ export default function YoutubeStreamPlayer({
     const interval = setInterval(() => {
       // If user paused, do not count as stall
       if (userPausedRef.current || !isPlayingRef.current) {
+        stallSeconds = 0;
+        return;
+      }
+
+      // Check native Android Foreground Service playback progress
+      if (isCapacitor && nativeActiveRef.current && nativeTimeRef.current > 0) {
         stallSeconds = 0;
         return;
       }
