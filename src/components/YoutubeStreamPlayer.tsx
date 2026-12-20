@@ -533,11 +533,27 @@ export default function YoutubeStreamPlayer({
       }
     }
 
-    audio.src = resolvedAudioUrl;
-    audio.load();
+    if (audio.src !== resolvedAudioUrl) {
+      audio.src = resolvedAudioUrl;
+      audio.load();
+    }
+
+    const tryPlayIfActive = () => {
+      if (!isPlayingRef.current) return;
+      if (audioContextRef.current && audioContextRef.current.state === "suspended") {
+        audioContextRef.current.resume().catch(() => {});
+      }
+      audio.play().catch((err) => {
+        console.warn("[YoutubeStreamPlayer] Native audio play() rejected:", err?.name || err);
+      });
+    };
 
     const onLoaded = () => {
       if (onReadyRef.current) onReadyRef.current();
+      tryPlayIfActive();
+    };
+    const onCanPlay = () => {
+      tryPlayIfActive();
     };
     const onTimeUpdate = () => {
       if (onProgressRef.current && audio.duration) {
@@ -548,6 +564,9 @@ export default function YoutubeStreamPlayer({
       if (onSongFinishedRef.current) onSongFinishedRef.current();
     };
     const onError = (e: any) => {
+      const code = audio.error?.code;
+      const msg = audio.error?.message;
+      console.warn(`[YoutubeStreamPlayer] Native audio error (code=${code}, msg=${msg}):`, e);
       if (fallbackProxyUrlRef.current) {
         const proxyUrl = fallbackProxyUrlRef.current;
         fallbackProxyUrlRef.current = null;
@@ -555,18 +574,20 @@ export default function YoutubeStreamPlayer({
         setStreamUrl(proxyUrl);
         return;
       }
-      console.warn("[YoutubeStreamPlayer] Native audio element error, falling back to YouTube IFrame:", e);
+      console.warn("[YoutubeStreamPlayer] Falling back to YouTube IFrame");
       // Immediately fallback to YouTube IFrame player so playback never stalls
       setStreamUrl(null);
     };
 
     audio.addEventListener("loadedmetadata", onLoaded);
+    audio.addEventListener("canplay", onCanPlay);
     audio.addEventListener("timeupdate", onTimeUpdate);
     audio.addEventListener("ended", onEnded);
     audio.addEventListener("error", onError);
 
     return () => {
       audio.removeEventListener("loadedmetadata", onLoaded);
+      audio.removeEventListener("canplay", onCanPlay);
       audio.removeEventListener("timeupdate", onTimeUpdate);
       audio.removeEventListener("ended", onEnded);
       audio.removeEventListener("error", onError);

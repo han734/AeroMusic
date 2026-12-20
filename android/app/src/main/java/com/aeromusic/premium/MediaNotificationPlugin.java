@@ -35,6 +35,7 @@ public class MediaNotificationPlugin extends Plugin {
 
     private BroadcastReceiver receiver;
     private final ExecutorService downloadExecutor = Executors.newFixedThreadPool(2);
+    private final ExecutorService streamExecutor = Executors.newCachedThreadPool();
     private final ConcurrentHashMap<String, HttpURLConnection> activeDownloads = new ConcurrentHashMap<>();
 
     @Override
@@ -468,7 +469,7 @@ public class MediaNotificationPlugin extends Plugin {
         }
         final String cleanId = videoId.trim();
 
-        downloadExecutor.execute(() -> {
+        streamExecutor.execute(() -> {
             String[][] clients = new String[][] {
                 {
                     "ANDROID_VR",
@@ -602,5 +603,6 @@ public class MediaNotificationPlugin extends Plugin {
         }
         activeDownloads.clear();
         downloadExecutor.shutdownNow();
+        streamExecutor.shutdownNow();
     }
 }
