@@ -712,8 +712,8 @@ export default function ExtendedPlayer({
           )}
         </div>
 
-        {/* Right column: Interactive Scrolling Sync Lyrics (desktop side-by-side or mobile full tab) */}
-        <div className={`w-full md:flex-1 h-full max-h-[76vh] flex-col overflow-hidden bg-black/25 border border-white/10 rounded-3xl p-4 md:p-6 backdrop-blur-2xl min-h-0 ${mobileView === "lyrics" ? "flex" : "hidden md:flex"}`}>
+        {/* Right column: Interactive Scrolling Sync Lyrics (hidden by default; click Lyrics to show) */}
+        <div className={`w-full md:flex-1 h-full max-h-[76vh] flex-col overflow-hidden bg-black/25 border border-white/10 rounded-3xl p-4 md:p-6 backdrop-blur-2xl min-h-0 ${mobileView === "lyrics" ? "flex" : "hidden"}`}>
           <div className="flex items-center justify-between pb-4 border-b border-white/5 mb-4">
             <div className="flex items-center gap-2">
               <ListMusic size={16} className="text-zinc-400" />
@@ -908,9 +908,13 @@ export default function ExtendedPlayer({
       {/* Floating Bottom-Right Frosted Pill Dock (Desktop) */}
       <div className="hidden md:flex fixed bottom-5 right-7 z-20 items-center gap-1 rounded-full border border-white/15 bg-white/10 p-1 shadow-xl backdrop-blur-xl">
         <button
-          onClick={() => setMobileView("lyrics")}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white/80 hover:text-white hover:bg-white/10 transition cursor-pointer"
-          title="Interactive Lyrics"
+          onClick={() => setMobileView(prev => prev === "lyrics" ? "artwork" : "lyrics")}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition cursor-pointer ${
+            mobileView === "lyrics"
+              ? "bg-white text-black shadow-md"
+              : "text-white/80 hover:text-white hover:bg-white/10"
+          }`}
+          title={mobileView === "lyrics" ? "Hide Lyrics" : "Show Interactive Lyrics"}
         >
           <ListMusic size={14} />
           <span>Lyrics</span>
