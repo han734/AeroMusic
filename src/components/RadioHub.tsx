@@ -33,6 +33,7 @@ export interface FmStation {
   codec: string;
   isHls: boolean;
   isHttps: boolean;
+  corsBlocked?: boolean;
   source: "tamilradios" | "radiobrowser";
 }
 
@@ -56,6 +57,8 @@ interface RadioHubProps {
   activeFm: FmStation | null;
   isFmPlaying: boolean;
   fmError: string | null;
+  fmCorsBlockedIds?: string[];
+  isWebOnly?: boolean;
   fmVolume: number;
   fmMuted: boolean;
   onSetFmError: (err: string | null) => void;
@@ -99,6 +102,8 @@ export default function RadioHub({
   activeFm,
   isFmPlaying,
   fmError,
+  fmCorsBlockedIds = [],
+  isWebOnly = false,
   fmVolume,
   fmMuted,
   onSetFmError,
@@ -169,10 +174,48 @@ export default function RadioHub({
     });
   };
 
+  const supportsNativeHls = useMemo(() => {
+    if (typeof document === "undefined") return false;
+    const probe = document.createElement("audio");
+    return (
+      probe.canPlayType("application/vnd.apple.mpegurl") !== "" ||
+      probe.canPlayType("application/x-mpegURL") !== ""
+    );
+  }, []);
+
+  const blockedIdSet = useMemo(() => new Set(fmCorsBlockedIds), [fmCorsBlockedIds]);
+
+  const isStationCorsBlockedOnWeb = (s: FmStation) =>
+    isWebOnly && !supportsNativeHls && s.isHls && (Boolean(s.corsBlocked) || blockedIdSet.has(s.id));
+
   const visibleFmStations = useMemo(() => {
-    if (!fmFavoritesOnly) return fmStations;
-    return fmStations.filter((s) => feedback.favoriteFmIds.includes(s.id));
-  }, [fmStations, fmFavoritesOnly, feedback.favoriteFmIds]);
+    let list = fmStations;
+    if (isWebOnly && !supportsNativeHls) {
+      list = list.filter((s) => !(s.isHls && (s.corsBlocked || blockedIdSet.has(s.id))));
+    }
+    if (!fmFavoritesOnly) return list;
+    return list.filter((s) => feedback.favoriteFmIds.includes(s.id));
+  }, [fmStations, fmFavoritesOnly, feedback.favoriteFmIds, isWebOnly, supportsNativeHls, blockedIdSet]);
+
+  const nextAlternativeStation = useMemo(() => {
+    if (visibleFmStations.length === 0) return null;
+    const currentIdx = activeFm ? visibleFmStations.findIndex((s) => s.id === activeFm.id) : -1;
+    // Prefer a non-HLS or unblocked station starting right after the active one
+    for (let offset = 1; offset <= visibleFmStations.length; offset++) {
+      const candidate = visibleFmStations[(currentIdx + offset) % visibleFmStations.length];
+      if (candidate && candidate.id !== activeFm?.id && !isStationCorsBlockedOnWeb(candidate)) {
+        return candidate;
+      }
+    }
+    return null;
+  }, [visibleFmStations, activeFm, isWebOnly, supportsNativeHls, blockedIdSet]);
+
+  const handleTryAnotherStation = () => {
+    if (nextAlternativeStation) {
+      onSetFmError(null);
+      playFmStation(nextAlternativeStation);
+    }
+  };
 
   // ── SECTION 2: PERSONALIZED ALGORITHMIC RADIO STATE ──────────────────────
   const [seedInput, setSeedInput] = useState("");
@@ -381,9 +424,20 @@ export default function RadioHub({
           )}
 
           {fmError && (
-            <div className="flex items-center gap-2.5 bg-amber-500/10 border border-amber-500/30 text-amber-200 px-4 py-3 rounded-xl text-xs">
-              <AlertCircle size={16} className="shrink-0 text-amber-400" />
-              <span>{fmError}</span>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-amber-500/10 border border-amber-500/30 text-amber-200 px-4 py-3 rounded-xl text-xs">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <AlertCircle size={16} className="shrink-0 text-amber-400" />
+                <span>{fmError}</span>
+              </div>
+              {nextAlternativeStation && (
+                <button
+                  onClick={handleTryAnotherStation}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 font-bold text-xs transition cursor-pointer shrink-0"
+                >
+                  <RefreshCw size={13} />
+                  <span>Try another station</span>
+                </button>
+              )}
             </div>
           )}
 

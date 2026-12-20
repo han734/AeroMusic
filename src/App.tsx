@@ -1665,6 +1665,7 @@ export default function App() {
   const [activeFm, setActiveFm] = useState<FmStation | null>(null);
   const [isFmPlaying, setIsFmPlaying] = useState(false);
   const [fmError, setFmError] = useState<string | null>(null);
+  const [fmCorsBlockedIds, setFmCorsBlockedIds] = useState<string[]>([]);
   const [fmVolume, setFmVolume] = useState(0.85);
   const [fmMuted, setFmMuted] = useState(false);
   const fmAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -1698,8 +1699,38 @@ export default function App() {
     audio.volume = fmMuted ? 0 : fmVolume;
 
     const isHttpsPage = typeof window !== "undefined" && window.location.protocol === "https:";
+    const isWebBrowser = !isElectron && !Capacitor.isNativePlatform();
+    const supportsNativeHls =
+      audio.canPlayType("application/vnd.apple.mpegurl") !== "" ||
+      audio.canPlayType("application/x-mpegURL") !== "";
+
     if (isHttpsPage && !station.isHttps) {
       setFmError(`"${station.name}" uses an unencrypted HTTP stream which browsers block on HTTPS. Use the Desktop/Android app or choose an HTTPS station.`);
+      return;
+    }
+
+    const markCorsBlocked = (stationId: string) => {
+      setFmCorsBlockedIds((prev) => (prev.includes(stationId) ? prev : [...prev, stationId]));
+    };
+
+    // Known non-CORS HLS stream on Web: avoid hls.js XHR failure.
+    // Fall back to plain <audio> on browsers with native HLS (e.g. Safari),
+    // otherwise show a friendly message so the user can pick another station.
+    if (isWebBrowser && station.isHls && (station.corsBlocked || fmCorsBlockedIds.includes(station.id))) {
+      if (supportsNativeHls) {
+        try {
+          audio.src = station.streamUrl;
+          await audio.play();
+          setIsFmPlaying(true);
+          return;
+        } catch {
+          setFmError(`"${station.name}" stream could not be played in this browser.`);
+          setIsFmPlaying(false);
+          return;
+        }
+      }
+      setFmError(`"${station.name}" is blocked by browser CORS restrictions on Web. Please try another station or use the Desktop/Android app.`);
+      setIsFmPlaying(false);
       return;
     }
 
@@ -1716,7 +1747,31 @@ export default function App() {
         });
         hls.on(Hls.Events.ERROR, (_e, data) => {
           if (data.fatal) {
-            setFmError(`"${station.name}" stream is currently unavailable.`);
+            if (fmHlsRef.current === hls) {
+              hls.destroy();
+              fmHlsRef.current = null;
+            }
+            const isNetworkCorsError =
+              data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+              (data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR ||
+                data.details === Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT ||
+                data.details === Hls.ErrorDetails.LEVEL_LOAD_ERROR ||
+                data.response?.code === 0);
+
+            if (isWebBrowser && isNetworkCorsError) {
+              markCorsBlocked(station.id);
+              if (supportsNativeHls) {
+                audio.src = station.streamUrl;
+                audio.play().then(() => setIsFmPlaying(true)).catch(() => {
+                  setFmError(`"${station.name}" is blocked by browser CORS restrictions on Web. Please try another station or use the Desktop/Android app.`);
+                  setIsFmPlaying(false);
+                });
+                return;
+              }
+              setFmError(`"${station.name}" is blocked by browser CORS restrictions on Web. Please try another station or use the Desktop/Android app.`);
+            } else {
+              setFmError(`"${station.name}" stream is currently unavailable.`);
+            }
             setIsFmPlaying(false);
           }
         });
@@ -1729,7 +1784,7 @@ export default function App() {
       setFmError(`Unable to connect to "${station.name}". It may be offline right now.`);
       setIsFmPlaying(false);
     }
-  }, [activeFm, isFmPlaying, fmMuted, fmVolume, stopFmPlayback]);
+  }, [activeFm, isFmPlaying, fmMuted, fmVolume, fmCorsBlockedIds, isElectron, stopFmPlayback]);
 
   useEffect(() => {
     if (fmAudioRef.current) {
@@ -2717,6 +2772,8 @@ export default function App() {
               activeFm={activeFm}
               isFmPlaying={isFmPlaying}
               fmError={fmError}
+              fmCorsBlockedIds={fmCorsBlockedIds}
+              isWebOnly={!isElectron && !Capacitor.isNativePlatform()}
               fmVolume={fmVolume}
               fmMuted={fmMuted}
               onSetFmError={setFmError}

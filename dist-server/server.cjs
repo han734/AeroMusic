@@ -66013,6 +66013,46 @@ app.post("/api/recommendations/personalized", async (req, res) => {
     timeSlot
   });
 });
+async function probeHlsCors(url) {
+  const checkHeaders = (res) => {
+    const acao = (res.headers.get("access-control-allow-origin") || "").trim();
+    return acao !== "*";
+  };
+  try {
+    const headRes = await fetch(url, {
+      method: "HEAD",
+      headers: {
+        "Origin": "https://aeromusic.app",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AeroMusic/1.0"
+      },
+      signal: AbortSignal.timeout(2500)
+    });
+    if (headRes.ok || headRes.status >= 300 && headRes.status < 400) {
+      return checkHeaders(headRes);
+    }
+    if (headRes.status === 405 || headRes.status === 403) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 2500);
+      try {
+        const getRes = await fetch(url, {
+          method: "GET",
+          headers: {
+            "Origin": "https://aeromusic.app",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AeroMusic/1.0"
+          },
+          signal: controller.signal
+        });
+        const blocked = checkHeaders(getRes);
+        controller.abort();
+        return blocked;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  } catch {
+  }
+  return false;
+}
 var fmRadioCache = /* @__PURE__ */ new Map();
 var tamilRadiosCache = null;
 var RADIO_BROWSER_MIRRORS = [
@@ -66061,6 +66101,15 @@ async function fetchTamilRadiosDirectory() {
     } catch (err) {
       console.warn(`[Radio/TamilRadios] Fetch failed for ${pagePath}:`, err?.message || err);
     }
+  }
+  const hlsStations = collected.filter((s) => s.isHls);
+  if (hlsStations.length > 0) {
+    await Promise.allSettled(
+      hlsStations.map(async (st) => {
+        const blocked = await probeHlsCors(st.streamUrl);
+        if (blocked) st.corsBlocked = true;
+      })
+    );
   }
   if (collected.length > 0) {
     tamilRadiosCache = { stations: collected, cachedAt: Date.now() };

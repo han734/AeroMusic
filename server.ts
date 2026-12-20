@@ -2319,7 +2319,54 @@ interface FmStation {
   codec: string;
   isHls: boolean;
   isHttps: boolean;
+  corsBlocked?: boolean;
   source: "tamilradios" | "radiobrowser";
+}
+
+async function probeHlsCors(url: string): Promise<boolean> {
+  // Returns true if we get a response whose Access-Control-Allow-Origin
+  // header does not allow arbitrary cross-origin XHR (e.g. missing or pinned
+  // to a specific origin like https://dev.tamilradios.com).
+  const checkHeaders = (res: Response): boolean => {
+    const acao = (res.headers.get("access-control-allow-origin") || "").trim();
+    return acao !== "*";
+  };
+
+  try {
+    const headRes = await fetch(url, {
+      method: "HEAD",
+      headers: {
+        "Origin": "https://aeromusic.app",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AeroMusic/1.0"
+      },
+      signal: AbortSignal.timeout(2500)
+    });
+    if (headRes.ok || (headRes.status >= 300 && headRes.status < 400)) {
+      return checkHeaders(headRes);
+    }
+    if (headRes.status === 405 || headRes.status === 403) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 2500);
+      try {
+        const getRes = await fetch(url, {
+          method: "GET",
+          headers: {
+            "Origin": "https://aeromusic.app",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AeroMusic/1.0"
+          },
+          signal: controller.signal
+        });
+        const blocked = checkHeaders(getRes);
+        controller.abort();
+        return blocked;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  } catch {
+    // Do not falsely mark as CORS-blocked on transient network errors/timeouts.
+  }
+  return false;
 }
 
 const fmRadioCache = new Map<string, { stations: FmStation[]; cachedAt: number }>();
@@ -2380,6 +2427,19 @@ async function fetchTamilRadiosDirectory(): Promise<FmStation[]> {
     } catch (err: any) {
       console.warn(`[Radio/TamilRadios] Fetch failed for ${pagePath}:`, err?.message || err);
     }
+  }
+
+  // Probe HLS streams for CORS headers so Web browsers can filter/fall back
+  // instead of hitting failed hls.js XHR errors (e.g. hosts returning
+  // Access-Control-Allow-Origin: https://dev.tamilradios.com).
+  const hlsStations = collected.filter((s) => s.isHls);
+  if (hlsStations.length > 0) {
+    await Promise.allSettled(
+      hlsStations.map(async (st) => {
+        const blocked = await probeHlsCors(st.streamUrl);
+        if (blocked) st.corsBlocked = true;
+      })
+    );
   }
 
   if (collected.length > 0) {
