@@ -86,6 +86,39 @@ export function getPlaceholderUrl(url: string): string {
   return url;
 }
 
+/**
+ * Upgrades low-resolution thumbnail URLs (YouTube Music lh3, ytimg, iTunes, Spotify)
+ * to crisp high-resolution artwork for large displays like ExtendedPlayer.
+ */
+export function getHighResArtwork(url?: string): string {
+  if (!url || url.includes("unsplash.com")) {
+    return DEFAULT_COVER_SVG;
+  }
+  let high = url.trim();
+  // Google / YouTube Music thumbnails (=w120-h120-l90-rj, =s120, etc.) -> 1200x1200
+  if (/googleusercontent\.com|ggpht\.com/i.test(high)) {
+    if (/=w\d+-h\d+[^&]*/i.test(high)) {
+      high = high.replace(/=w\d+-h\d+[^&]*/i, "=w1200-h1200-l90-rj");
+    } else if (/=s\d+[^&]*/i.test(high)) {
+      high = high.replace(/=s\d+[^&]*/i, "=s1200");
+    }
+    return high;
+  }
+  // YouTube video thumbnails -> maxresdefault.jpg (caller should fall back onError)
+  if (/ytimg\.com|img\.youtube\.com/i.test(high)) {
+    return high.replace(/\/(default|mqdefault|hqdefault|sddefault)(\.(?:jpg|webp))(\?.*)?$/i, "/maxresdefault$2$3");
+  }
+  // Apple / iTunes artwork -> 1200x1200
+  if (/mzstatic\.com/i.test(high)) {
+    return high.replace(/\/\d+x\d+(bb|sr)\./i, "/1200x1200$1.");
+  }
+  // Spotify CDN artwork -> 640x640
+  if (/i\.scdn\.co/i.test(high)) {
+    return high.replace(/ab67616d0000(?:4851|1e02)/i, "ab67616d0000b273");
+  }
+  return high;
+}
+
 export function saveApiBaseUrl(url: string): void {
   try {
     // Ensure no trailing slash

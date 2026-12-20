@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { Play, Pause, SkipBack, SkipForward, Minimize2, Shuffle, Repeat, Heart, Check, Download, Volume2, VolumeX, Music, Languages, Loader2, ListMusic, Sparkles, Tv, ChevronDown, Share2 } from "lucide-react";
 import { Track } from "../types";
-import { aeroFetch } from "../lib/api";
+import { aeroFetch, getHighResArtwork } from "../lib/api";
 import ExplicitBadge from "./ExplicitBadge";
 
 interface ExtendedPlayerProps {
@@ -63,7 +63,12 @@ export default function ExtendedPlayer({
   onShareTrack,
 }: ExtendedPlayerProps) {
   const [mobileView, setMobileView] = useState<"artwork" | "lyrics">("artwork");
+  const [artworkSrc, setArtworkSrc] = useState<string>("");
   const [loadingMv, setLoadingMv] = useState(false);
+
+  useEffect(() => {
+    setArtworkSrc(getHighResArtwork(currentTrack?.thumbnail));
+  }, [currentTrack?.thumbnail]);
   const [lyrics, setLyrics] = useState("");
   const [translation, setTranslation] = useState("");
   const [lang, setLang] = useState(""); // empty means original
@@ -430,7 +435,7 @@ export default function ExtendedPlayer({
       {/* Multi-layered Apple Music-style ambient blurred artwork backdrop */}
       <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
         <img
-          src={currentTrack.thumbnail}
+          src={artworkSrc || currentTrack.thumbnail}
           alt=""
           aria-hidden="true"
           className="w-full h-full object-cover scale-125 opacity-65 transition-all duration-1000"
@@ -527,10 +532,21 @@ export default function ExtendedPlayer({
               </div>
             ) : (
               <img
-                src={currentTrack.thumbnail}
+                src={artworkSrc || currentTrack.thumbnail}
                 alt={currentTrack.title}
                 className="w-full h-full object-cover"
                 referrerPolicy="no-referrer"
+                onLoad={(e) => {
+                  // YouTube returns a 120x90 grey placeholder (HTTP 200) when maxresdefault is missing
+                  if (e.currentTarget.naturalWidth > 0 && e.currentTarget.naturalWidth <= 200 && currentTrack.thumbnail && artworkSrc !== currentTrack.thumbnail) {
+                    setArtworkSrc(currentTrack.thumbnail);
+                  }
+                }}
+                onError={() => {
+                  if (currentTrack.thumbnail && artworkSrc !== currentTrack.thumbnail) {
+                    setArtworkSrc(currentTrack.thumbnail);
+                  }
+                }}
               />
             )}
           </div>
