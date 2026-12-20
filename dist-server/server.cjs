@@ -66066,24 +66066,26 @@ async function fetchTamilRadiosDirectory() {
   }
   const collected = [];
   const seenUrls = /* @__PURE__ */ new Set();
-  for (const pagePath of ["/", "/page/2"]) {
+  const regex = /"slug":"([^"]+)","name":"([^"]+)",[^}]*?"genre":"([^"]*)","country":"([^"]*)","is_active":(true|false),"url":"([^"]*)","web_stream_url":"([^"]*)","image":"([^"]*)"/g;
+  const fetchPage = async (pageNum) => {
+    const pagePath = pageNum === 1 ? "/" : `/page/${pageNum}`;
     try {
       const res = await fetch(`https://www.tamilradios.com${pagePath}`, {
         headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AeroMusic/1.0" },
-        signal: AbortSignal.timeout(7e3)
+        signal: AbortSignal.timeout(8e3)
       });
-      if (!res.ok) continue;
+      if (!res.ok) return [];
       const html = (await res.text()).replace(/\\"/g, '"');
-      const regex = /"slug":"([^"]+)","name":"([^"]+)",[^}]*?"genre":"([^"]*)","country":"([^"]*)","is_active":(true|false),"url":"([^"]*)","web_stream_url":"([^"]*)","image":"([^"]*)"/g;
+      const items = [];
+      regex.lastIndex = 0;
       let m;
       while ((m = regex.exec(html)) !== null) {
         if (m[5] !== "true") continue;
         const rawUrl = (m[7] || m[6] || "").replace(/\\u0026/g, "&").trim();
-        if (!rawUrl || !/^https?:\/\//i.test(rawUrl) || seenUrls.has(rawUrl)) continue;
-        seenUrls.add(rawUrl);
+        if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) continue;
         const rawImg = (m[8] || "").trim();
         const logo = rawImg ? rawImg.startsWith("http") ? rawImg : `https://www.tamilradios.com${rawImg}` : "";
-        collected.push({
+        items.push({
           id: `tr-${m[1]}`,
           name: m[2].trim(),
           streamUrl: rawUrl,
@@ -66098,14 +66100,43 @@ async function fetchTamilRadiosDirectory() {
           source: "tamilradios"
         });
       }
+      return items;
     } catch (err) {
       console.warn(`[Radio/TamilRadios] Fetch failed for ${pagePath}:`, err?.message || err);
+      return [];
     }
+  };
+  const MAX_PAGES = 25;
+  const BATCH_SIZE = 5;
+  for (let startPage = 1; startPage <= MAX_PAGES; startPage += BATCH_SIZE) {
+    const pageNums = [];
+    for (let p = startPage; p < startPage + BATCH_SIZE && p <= MAX_PAGES; p++) {
+      pageNums.push(p);
+    }
+    const batchResults = await Promise.all(pageNums.map(fetchPage));
+    let anyEmpty = false;
+    let addedInBatch = 0;
+    for (const items of batchResults) {
+      if (items.length === 0) {
+        anyEmpty = true;
+        continue;
+      }
+      for (const st of items) {
+        const key = st.streamUrl.toLowerCase();
+        if (seenUrls.has(key)) continue;
+        seenUrls.add(key);
+        collected.push(st);
+        addedInBatch++;
+      }
+    }
+    if (anyEmpty || addedInBatch === 0) break;
   }
   const hlsStations = collected.filter((s) => s.isHls);
-  if (hlsStations.length > 0) {
+  const CORS_BATCH = 20;
+  for (let i = 0; i < hlsStations.length; i += CORS_BATCH) {
+    const chunk = hlsStations.slice(i, i + CORS_BATCH);
     await Promise.allSettled(
-      hlsStations.map(async (st) => {
+      chunk.map(async (st) => {
         const blocked = await probeHlsCors(st.streamUrl);
         if (blocked) st.corsBlocked = true;
       })
@@ -66113,6 +66144,7 @@ async function fetchTamilRadiosDirectory() {
   }
   if (collected.length > 0) {
     tamilRadiosCache = { stations: collected, cachedAt: Date.now() };
+    console.log(`[Radio/TamilRadios] Cached ${collected.length} active stations (${hlsStations.length} HLS)`);
   }
   return collected;
 }
@@ -66120,7 +66152,7 @@ async function fetchRadioBrowserStations(params) {
   const q = (params.q || "").trim();
   const language = (params.language || "").trim().toLowerCase();
   const country = (params.country || "").trim().toUpperCase();
-  const limit = Math.min(Math.max(params.limit || 60, 10), 100);
+  const limit = Math.min(Math.max(params.limit || 500, 10), 2e3);
   const cacheKey = `${q}|${language}|${country}|${limit}`;
   const cached = fmRadioCache.get(cacheKey);
   if (cached && Date.now() - cached.cachedAt < 10 * 60 * 1e3) {
@@ -66140,7 +66172,7 @@ async function fetchRadioBrowserStations(params) {
     try {
       const res = await fetch(`${mirror}${endpointPath}`, {
         headers: { "User-Agent": "AeroMusic/1.0" },
-        signal: AbortSignal.timeout(6500)
+        signal: AbortSignal.timeout(1e4)
       });
       if (!res.ok) continue;
       const raw = await res.json();
@@ -66176,12 +66208,14 @@ app.get("/api/radio/fm", async (req, res) => {
   const language = String(req.query.language || "all").trim();
   const country = String(req.query.country || "ALL").trim();
   const source = String(req.query.source || "all").trim().toLowerCase();
-  const limit = Math.min(Math.max(parseInt(String(req.query.limit || "60"), 10) || 60, 10), 120);
+  const rawLimit = String(req.query.limit || "1000").toLowerCase();
+  const limit = rawLimit === "all" ? 5e3 : Math.min(Math.max(parseInt(rawLimit, 10) || 1e3, 10), 5e3);
+  const offset = Math.max(parseInt(String(req.query.offset || "0"), 10) || 0, 0);
   const includeTamilRadios = source === "tamilradios" || source === "all" && (language.toLowerCase() === "tamil" || language.toLowerCase() === "all" || q.length > 0);
   const includeRadioBrowser = source !== "tamilradios";
   const [trStations, rbStations] = await Promise.all([
     includeTamilRadios ? fetchTamilRadiosDirectory() : Promise.resolve([]),
-    includeRadioBrowser ? fetchRadioBrowserStations({ q, language, country, limit }) : Promise.resolve([])
+    includeRadioBrowser ? fetchRadioBrowserStations({ q, language, country, limit: Math.min(limit, 2e3) }) : Promise.resolve([])
   ]);
   let filteredTr = trStations;
   if (q) {
@@ -66201,11 +66235,15 @@ app.get("/api/radio/fm", async (req, res) => {
     seenStreams.add(key);
     merged.push(st);
   }
+  const slice = merged.slice(offset, offset + limit);
   return res.json({
     success: true,
-    stations: merged.slice(0, limit),
+    stations: slice,
     counts: {
       total: merged.length,
+      returned: slice.length,
+      offset,
+      hasMore: offset + slice.length < merged.length,
       tamilRadios: filteredTr.length,
       radioBrowser: rbStations.length
     }

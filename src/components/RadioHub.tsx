@@ -132,6 +132,8 @@ export default function RadioHub({
 
   // ── SECTION 1: LIVE FM RADIO STATE ─────────────────────────────────────────
   const [fmStations, setFmStations] = useState<FmStation[]>([]);
+  const [fmCounts, setFmCounts] = useState<{ total: number; tamilRadios: number; radioBrowser: number } | null>(null);
+  const [fmRenderLimit, setFmRenderLimit] = useState(90);
   const [fmLoading, setFmLoading] = useState(false);
   const [fmQuery, setFmQuery] = useState("");
   const [fmLanguage, setFmLanguage] = useState("tamil");
@@ -140,20 +142,23 @@ export default function RadioHub({
 
   const fetchFmStations = async (lang = fmLanguage, q = fmQuery, src = fmSource) => {
     setFmLoading(true);
+    setFmRenderLimit(90);
     onSetFmError(null);
     try {
       const qs = new URLSearchParams({
         language: lang,
         q,
         source: src,
-        limit: "60"
+        limit: "2000"
       });
-      const res = await aeroFetch(`/api/radio/fm?${qs.toString()}`, { timeout: 25000 });
+      const res = await aeroFetch(`/api/radio/fm?${qs.toString()}`, { timeout: 45000 });
       const data = await res.json();
       if (data?.success && Array.isArray(data.stations)) {
         setFmStations(data.stations);
+        setFmCounts(data.counts || null);
       } else {
         setFmStations([]);
+        setFmCounts(null);
       }
     } catch (err: any) {
       onSetFmError("Could not reach the FM directory right now.");
@@ -565,15 +570,37 @@ export default function RadioHub({
           {fmLoading ? (
             <div className="flex items-center justify-center py-16 text-zinc-400 gap-2.5">
               <Loader2 size={20} className="animate-spin text-violet-400" />
-              <span className="text-sm font-medium">Loading live FM directory...</span>
+              <span className="text-sm font-medium">Loading full live FM directory...</span>
             </div>
           ) : visibleFmStations.length === 0 ? (
             <div className="text-center py-14 bg-zinc-900/30 border border-zinc-800/60 rounded-2xl text-zinc-400 text-sm">
               No FM stations matched this filter. Try switching language or clearing your search.
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {visibleFmStations.map((station) => {
+            <div className="flex flex-col gap-3">
+              {/* Station Count Summary */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-zinc-400">
+                <span>
+                  Showing <strong className="text-zinc-200">{Math.min(fmRenderLimit, visibleFmStations.length)}</strong> of{" "}
+                  <strong className="text-zinc-200">{visibleFmStations.length}</strong> stations
+                  {fmCounts && (
+                    <span className="text-zinc-500">
+                      {" "}({fmCounts.tamilRadios} TamilRadios • {fmCounts.radioBrowser} RadioBrowser)
+                    </span>
+                  )}
+                </span>
+                {fmRenderLimit < visibleFmStations.length && (
+                  <button
+                    onClick={() => setFmRenderLimit(visibleFmStations.length)}
+                    className="text-violet-400 hover:text-violet-300 font-semibold cursor-pointer"
+                  >
+                    Show all ({visibleFmStations.length})
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {visibleFmStations.slice(0, fmRenderLimit).map((station) => {
                 const isActive = activeFm?.id === station.id && isFmPlaying;
                 const isLoadingThis = activeFm?.id === station.id && isFmBuffering;
                 const isFav = feedback.favoriteFmIds.includes(station.id);
@@ -640,6 +667,24 @@ export default function RadioHub({
                   </div>
                 );
               })}
+              </div>
+
+              {fmRenderLimit < visibleFmStations.length && (
+                <div className="flex items-center justify-center gap-3 pt-2">
+                  <button
+                    onClick={() => setFmRenderLimit((prev) => prev + 120)}
+                    className="px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-bold text-white transition cursor-pointer"
+                  >
+                    Load more (+{Math.min(120, visibleFmStations.length - fmRenderLimit)})
+                  </button>
+                  <button
+                    onClick={() => setFmRenderLimit(visibleFmStations.length)}
+                    className="px-4 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-bold text-zinc-200 transition cursor-pointer"
+                  >
+                    Show all ({visibleFmStations.length})
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
