@@ -2,9 +2,12 @@ import { DEFAULT_API_ENDPOINT } from "./default_endpoint";
 
 // Client API Helper with dynamic server endpoint support for standalone APK/EXE builds.
 
+const isLanUrl = (url: string): boolean =>
+  /^https?:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.|localhost|127\.0\.0\.1)/i.test(url.trim());
+
 export const CLOUD_API_ENDPOINT =
   (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_API_ENDPOINT) ||
-  DEFAULT_API_ENDPOINT ||
+  (DEFAULT_API_ENDPOINT && !isLanUrl(DEFAULT_API_ENDPOINT) ? DEFAULT_API_ENDPOINT : "") ||
   "https://aeromusic.onrender.com";
 
 // Returns the saved API base URL or defaults to the current origin
@@ -27,6 +30,12 @@ export function getApiBaseUrl(): string {
   try {
     const saved = localStorage.getItem("aero-api-endpoint");
     if (saved) {
+      // Auto-migrate stale local LAN IPs on Android/mobile back to the public HTTPS backend
+      const isMobile = typeof window !== "undefined" && (!!(window as any).Capacitor || /Android|iPhone|iPad|iPod/i.test(window.navigator.userAgent));
+      if (isMobile && isLanUrl(saved)) {
+        localStorage.removeItem("aero-api-endpoint");
+        return CLOUD_API_ENDPOINT;
+      }
       return saved;
     }
   } catch (e) {
@@ -50,13 +59,13 @@ export function getApiBaseUrl(): string {
     /Android|iPhone|iPad|iPod/i.test(window.navigator.userAgent)
   );
 
-  // 5. Default to configured endpoint or cloud server for standalone mobile builds
-  const endpointStr: string = DEFAULT_API_ENDPOINT;
-  if (endpointStr) {
-    return endpointStr;
-  }
+  // 5. Default to public HTTPS cloud server for standalone mobile builds (never trap mobile on a LAN IP)
   if (isCapacitorOrMobile) {
     return CLOUD_API_ENDPOINT;
+  }
+  const endpointStr: string = DEFAULT_API_ENDPOINT;
+  if (endpointStr && !isLanUrl(endpointStr)) {
+    return endpointStr;
   }
 
   // 6. If running in a standard desktop browser accessing localhost directly (not inside Android WebView)
