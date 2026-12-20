@@ -23,6 +23,7 @@ import UserProfileView from "./components/UserProfileView";
 import AeroWrapped from "./components/AeroWrapped";
 import RadioHub, { FmStation } from "./components/RadioHub";
 import FmExtendedPlayer from "./components/FmExtendedPlayer";
+import FmIdentifyModal from "./components/FmIdentifyModal";
 import { AnimatePresence } from "motion/react";
 import Hls from "hls.js";
 import ShareSongModal from "./components/ShareSongModal";
@@ -304,6 +305,10 @@ export default function App() {
       }
 
       // 3. Extended Player modal
+      if (isFmIdentifyOpen) {
+        setIsFmIdentifyOpen(false);
+        return;
+      }
       if (isFmExtendedOpen) {
         setIsFmExtendedOpen(false);
         return;
@@ -1672,6 +1677,7 @@ export default function App() {
   const [isFmPlaying, setIsFmPlaying] = useState(false);
   const [isFmBuffering, setIsFmBuffering] = useState(false);
   const [isFmExtendedOpen, setIsFmExtendedOpen] = useState(false);
+  const [isFmIdentifyOpen, setIsFmIdentifyOpen] = useState(false);
   const [fmStationsList, setFmStationsList] = useState<FmStation[]>([]);
   const [fmError, setFmError] = useState<string | null>(null);
   const [fmCorsBlockedIds, setFmCorsBlockedIds] = useState<string[]>([]);
@@ -2837,6 +2843,7 @@ export default function App() {
               onPlayFmStation={playFmStation}
               onStopFmPlayback={stopFmPlayback}
               onOpenFmExtended={() => setIsFmExtendedOpen(true)}
+              onIdentifyFm={() => setIsFmIdentifyOpen(true)}
               onFmStationsChange={setFmStationsList}
             />
           )}
@@ -3135,8 +3142,26 @@ export default function App() {
             onPrevious={handleFmPrevious}
             onVolumeChange={(v) => setFmVolume(v)}
             onToggleMute={() => setFmMuted((m) => !m)}
+            onIdentify={() => setIsFmIdentifyOpen(true)}
             onOpenDirectory={() => setActiveTab("radio")}
             onClose={() => setIsFmExtendedOpen(false)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Render Hybrid FM Song Identifier Modal */}
+      <AnimatePresence>
+        {isFmIdentifyOpen && activeFm && (
+          <FmIdentifyModal
+            station={activeFm}
+            likedTracks={likedTracks}
+            onToggleLike={handleToggleLike}
+            onPlayTrack={(track, context) => {
+              stopFmPlayback();
+              setIsFmExtendedOpen(false);
+              handleTrackSelect(track, context);
+            }}
+            onClose={() => setIsFmIdentifyOpen(false)}
           />
         )}
       </AnimatePresence>

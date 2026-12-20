@@ -69,6 +69,7 @@ interface RadioHubProps {
   onPlayFmStation: (station: FmStation) => void;
   onStopFmPlayback: () => void;
   onOpenFmExtended?: () => void;
+  onIdentifyFm?: () => void;
   onFmStationsChange?: (stations: FmStation[]) => void;
 }
 
@@ -117,6 +118,7 @@ export default function RadioHub({
   onPlayFmStation,
   onStopFmPlayback,
   onOpenFmExtended,
+  onIdentifyFm,
   onFmStationsChange
 }: RadioHubProps) {
   // Two strictly separate sections: Live FM Radio vs. Personalized Algorithmic Radio
@@ -443,6 +445,17 @@ export default function RadioHub({
                     className="w-20 accent-violet-500 cursor-pointer"
                   />
                 </div>
+
+                {onIdentifyFm && (
+                  <button
+                    onClick={onIdentifyFm}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-violet-500/15 border border-violet-400/35 text-violet-200 hover:bg-violet-500/25 text-[11px] font-bold transition cursor-pointer"
+                    title="Identify the currently playing song in AeroMusic"
+                  >
+                    <Sparkles size={13} />
+                    <span className="hidden md:inline">Identify</span>
+                  </button>
+                )}
 
                 {onOpenFmExtended && (
                   <button

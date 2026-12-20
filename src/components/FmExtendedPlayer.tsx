@@ -16,7 +16,8 @@ import {
   Globe,
   ShieldCheck,
   Heart,
-  ListMusic
+  ListMusic,
+  Sparkles
 } from "lucide-react";
 import { FmStation } from "./RadioHub";
 import { getPlaceholderUrl } from "../lib/api";
@@ -37,6 +38,7 @@ interface FmExtendedPlayerProps {
   onVolumeChange: (vol: number) => void;
   onToggleMute: () => void;
   onToggleFavorite?: () => void;
+  onIdentify?: () => void;
   onOpenDirectory: () => void;
   onClose: () => void;
 }
@@ -57,6 +59,7 @@ export default function FmExtendedPlayer({
   onVolumeChange,
   onToggleMute,
   onToggleFavorite,
+  onIdentify,
   onOpenDirectory,
   onClose
 }: FmExtendedPlayerProps) {
@@ -405,30 +408,43 @@ export default function FmExtendedPlayer({
           </button>
         </div>
 
-        {/* Volume Slider */}
-        <div className="flex items-center gap-3 w-full max-w-xs bg-white/5 border border-white/10 px-4 py-2.5 rounded-2xl">
-          <button
-            onClick={onToggleMute}
-            className="text-zinc-300 hover:text-white cursor-pointer shrink-0"
-            title={muted ? "Unmute" : "Mute"}
-          >
-            {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
-          </button>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.02}
-            value={muted ? 0 : volume}
-            onChange={(e) => {
-              if (muted) onToggleMute();
-              onVolumeChange(parseFloat(e.target.value));
-            }}
-            className="w-full accent-violet-500 cursor-pointer"
-          />
-          <span className="text-[11px] font-mono text-zinc-400 w-8 text-right shrink-0">
-            {Math.round((muted ? 0 : volume) * 100)}%
-          </span>
+        {/* Volume Slider + Identify Song */}
+        <div className="flex flex-col sm:flex-row items-center gap-3 w-full max-w-md justify-center">
+          <div className="flex items-center gap-3 w-full sm:flex-1 bg-white/5 border border-white/10 px-4 py-2.5 rounded-2xl">
+            <button
+              onClick={onToggleMute}
+              className="text-zinc-300 hover:text-white cursor-pointer shrink-0"
+              title={muted ? "Unmute" : "Mute"}
+            >
+              {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.02}
+              value={muted ? 0 : volume}
+              onChange={(e) => {
+                if (muted) onToggleMute();
+                onVolumeChange(parseFloat(e.target.value));
+              }}
+              className="w-full accent-violet-500 cursor-pointer"
+            />
+            <span className="text-[11px] font-mono text-zinc-400 w-8 text-right shrink-0">
+              {Math.round((muted ? 0 : volume) * 100)}%
+            </span>
+          </div>
+
+          {onIdentify && (
+            <button
+              onClick={onIdentify}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-violet-600/25 hover:bg-violet-600/40 border border-violet-400/40 text-violet-100 text-xs font-bold transition cursor-pointer shrink-0 w-full sm:w-auto"
+              title="Identify the currently playing song in AeroMusic"
+            >
+              <Sparkles size={15} className="text-violet-300" />
+              <span>Identify Song</span>
+            </button>
+          )}
         </div>
       </div>
     </motion.div>

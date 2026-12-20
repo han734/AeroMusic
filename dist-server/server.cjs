@@ -66249,6 +66249,210 @@ app.get("/api/radio/fm", async (req, res) => {
     }
   });
 });
+function cleanIcyTitle(raw, stationName = "") {
+  const decoded = raw.replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/\s+/g, " ").trim();
+  if (!decoded || decoded.length < 3) return "";
+  const low = decoded.toLowerCase();
+  const lowStation = stationName.toLowerCase().trim();
+  if (low === "unknown" || low === "advertisement" || low === "live" || low === "on air" || low === "commercial" || lowStation && low === lowStation || /^(listening to|now playing:?\s*$)/i.test(decoded)) {
+    return "";
+  }
+  return decoded.replace(/^now playing:?\s*/i, "").trim();
+}
+async function extractIcyStreamTitle(streamUrl, stationName = "") {
+  if (!/^https?:\/\//i.test(streamUrl) || streamUrl.toLowerCase().includes(".m3u8")) {
+    return null;
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5500);
+  try {
+    const res = await fetch(streamUrl, {
+      method: "GET",
+      headers: {
+        "Icy-MetaData": "1",
+        "User-Agent": "AeroMusic/1.0 (ICY Metadata Reader)"
+      },
+      signal: controller.signal
+    });
+    if (!res.ok || !res.body) return null;
+    const metaInt = parseInt(res.headers.get("icy-metaint") || "0", 10);
+    if (!metaInt || metaInt <= 0 || metaInt > 262144) {
+      return null;
+    }
+    const reader = res.body.getReader();
+    let audioBytesRead = 0;
+    let metaLengthExpected = null;
+    const metaChunks = [];
+    let metaBytesCollected = 0;
+    const maxBytes = metaInt + 4096 + 65536;
+    let totalBytes = 0;
+    while (totalBytes < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      totalBytes += value.byteLength;
+      let offset = 0;
+      if (audioBytesRead < metaInt) {
+        const remainingAudio = metaInt - audioBytesRead;
+        const consume = Math.min(remainingAudio, value.byteLength);
+        audioBytesRead += consume;
+        offset += consume;
+      }
+      if (audioBytesRead >= metaInt && offset < value.byteLength) {
+        if (metaLengthExpected === null) {
+          metaLengthExpected = value[offset] * 16;
+          offset += 1;
+          if (metaLengthExpected === 0) {
+            return null;
+          }
+        }
+        if (offset < value.byteLength) {
+          const need = metaLengthExpected - metaBytesCollected;
+          const take = Math.min(need, value.byteLength - offset);
+          metaChunks.push(value.subarray(offset, offset + take));
+          metaBytesCollected += take;
+          if (metaBytesCollected >= metaLengthExpected) {
+            const combined = new Uint8Array(metaLengthExpected);
+            let pos = 0;
+            for (const c of metaChunks) {
+              combined.set(c, pos);
+              pos += c.byteLength;
+            }
+            const metaText = new TextDecoder("utf-8", { fatal: false }).decode(combined);
+            const match = metaText.match(/StreamTitle='([^']*)'/i) || metaText.match(/StreamTitle="([^"]*)"/i);
+            const cleaned = match?.[1] ? cleanIcyTitle(match[1], stationName) : "";
+            return cleaned || null;
+          }
+        }
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+    controller.abort();
+  }
+}
+async function fingerprintStreamWithAudD(streamUrl, apiToken) {
+  const ffmpegPath = findFfmpegBinary() || "ffmpeg";
+  try {
+    const audioBuffer = await new Promise((resolve) => {
+      const chunks = [];
+      const proc = (0, import_child_process.spawn)(
+        ffmpegPath,
+        [
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-reconnect",
+          "1",
+          "-reconnect_streamed",
+          "1",
+          "-t",
+          "7",
+          "-i",
+          streamUrl,
+          "-vn",
+          "-ac",
+          "1",
+          "-ar",
+          "44100",
+          "-b:a",
+          "96k",
+          "-f",
+          "mp3",
+          "pipe:1"
+        ],
+        { stdio: ["ignore", "pipe", "ignore"] }
+      );
+      const killTimer = setTimeout(() => {
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+        }
+        resolve(null);
+      }, 16e3);
+      proc.stdout.on("data", (d) => chunks.push(d));
+      proc.on("error", () => {
+        clearTimeout(killTimer);
+        resolve(null);
+      });
+      proc.on("close", () => {
+        clearTimeout(killTimer);
+        const buf = Buffer.concat(chunks);
+        resolve(buf.length > 4e3 ? buf : null);
+      });
+    });
+    if (!audioBuffer) return null;
+    const form = new FormData();
+    form.append("api_token", apiToken);
+    form.append("file", new Blob([new Uint8Array(audioBuffer)], { type: "audio/mpeg" }), "sample.mp3");
+    const res = await fetch("https://api.audd.io/", {
+      method: "POST",
+      body: form,
+      signal: AbortSignal.timeout(15e3)
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data?.status === "success" && data?.result?.title) {
+      return {
+        title: String(data.result.title).trim(),
+        artist: String(data.result.artist || "").trim(),
+        album: data.result.album ? String(data.result.album).trim() : void 0
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+app.post("/api/radio/identify", async (req, res) => {
+  const streamUrl = String(req.body?.streamUrl || "").trim();
+  const stationName = String(req.body?.stationName || "").trim();
+  const auddToken = (process.env.AUDD_API_TOKEN || "").trim();
+  if (!streamUrl || !/^https?:\/\//i.test(streamUrl)) {
+    return res.status(400).json({ success: false, error: "Valid streamUrl is required." });
+  }
+  let method = "none";
+  let identified = null;
+  const icyTitle = await extractIcyStreamTitle(streamUrl, stationName);
+  if (icyTitle) {
+    method = "icy";
+    const parts = icyTitle.split(/\s+[-–—]\s+/);
+    const artist = parts.length >= 2 ? parts[0].trim() : "";
+    const title = parts.length >= 2 ? parts.slice(1).join(" - ").trim() : icyTitle;
+    identified = { raw: icyTitle, title, artist };
+  }
+  if (!identified && auddToken) {
+    const fp = await fingerprintStreamWithAudD(streamUrl, auddToken);
+    if (fp) {
+      method = "audd";
+      identified = {
+        raw: fp.artist ? `${fp.artist} - ${fp.title}` : fp.title,
+        title: fp.title,
+        artist: fp.artist,
+        album: fp.album
+      };
+    }
+  }
+  let matches = [];
+  if (identified?.raw) {
+    try {
+      const searchQuery = identified.artist ? `${identified.artist} ${identified.title}` : identified.title;
+      matches = await ytMusicSearchSongs(searchQuery, 8);
+    } catch (err) {
+      console.warn("[Radio/Identify] Catalog cross-check failed:", err?.message || err);
+    }
+  }
+  return res.json({
+    success: true,
+    method,
+    identified,
+    matches,
+    fingerprintConfigured: Boolean(auddToken),
+    message: identified ? void 0 : auddToken ? "Could not recognize the currently playing song. Try again during the chorus or search manually." : "This station does not broadcast live song titles (ICY metadata). You can search AeroMusic manually below, or set AUDD_API_TOKEN on the server to enable audio fingerprinting."
+  });
+});
 app.post("/api/radio/personalized", async (req, res) => {
   const {
     seedType = "personal",
