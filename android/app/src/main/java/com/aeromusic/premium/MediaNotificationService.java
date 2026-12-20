@@ -188,7 +188,9 @@ public class MediaNotificationService extends Service implements
     private void handlePlayAction() {
         lastIsPlaying = true;
         acquireWakeLock();
-        requestAudioFocus();
+        if (currentUrl != null && !currentUrl.isEmpty()) {
+            requestAudioFocus();
+        }
         playMediaPlayer();
         broadcastAction("play");
         updateMediaSession();
@@ -277,7 +279,16 @@ public class MediaNotificationService extends Service implements
 
         if (lastIsPlaying) {
             acquireWakeLock();
-            requestAudioFocus();
+            // CRITICAL: Only request AudioFocus when this service's own native MediaPlayer
+            // is actually playing a URL. When audio is played inside the Android WebView
+            // (<audio> / YouTube IFrame / HLS), requesting AudioFocus here causes the
+            // WebView's audio.play() to steal focus back immediately, triggering
+            // AUDIOFOCUS_LOSS -> handlePauseAction() -> broadcastAction("pause") ->
+            // App.tsx sets isPlaying=false and kills EVERY song and FM stream at 0:00!
+            String pendingUrl = intent.getStringExtra("url");
+            if ((pendingUrl != null && !pendingUrl.isEmpty()) || !currentUrl.isEmpty()) {
+                requestAudioFocus();
+            }
         } else {
             releaseWakeLock();
         }
@@ -534,6 +545,11 @@ public class MediaNotificationService extends Service implements
 
     @Override
     public void onAudioFocusChange(int focusChange) {
+        // Ignore audio focus changes when this service is only displaying notification
+        // controls for WebView playback (the WebView owns AudioFocus itself).
+        if (currentUrl == null || currentUrl.isEmpty()) {
+            return;
+        }
         switch (focusChange) {
             case AudioManager.AUDIOFOCUS_GAIN:
                 if (mediaPlayer != null) {

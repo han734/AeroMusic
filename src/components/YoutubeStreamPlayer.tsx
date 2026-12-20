@@ -60,6 +60,8 @@ export default function YoutubeStreamPlayer({
   const [streamLoading, setStreamLoading] = useState(false);
   const [localFileUri, setLocalFileUri] = useState<string | null>(null);
   const fallbackProxyUrlRef = useRef<string | null>(null);
+  const lastNativeClientRef = useRef<string | null>(null);
+  const retriedNativeClientRef = useRef<boolean>(false);
 
   // Effective audio URL: prefer locally-downloaded file on DEVICE, then server cache, then live stream
   // When this is set the component uses <audio> instead of the YouTube IFrame,
@@ -217,6 +219,8 @@ export default function YoutubeStreamPlayer({
     }
 
     fallbackProxyUrlRef.current = null;
+    lastNativeClientRef.current = null;
+    retriedNativeClientRef.current = false;
 
     // Instant gapless hit if next-track preloader already warmed this videoId
     const preloaded = getPreloadedStream(videoId);
@@ -237,13 +241,17 @@ export default function YoutubeStreamPlayer({
     const isLocalOrLanServer = !apiBase || /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(apiBase);
 
     // Native Android direct InnerTube resolver runs straight from the user's mobile IP (zero Render proxy, zero dead mirrors)
-    const resolveNativeAndroidStream = async (): Promise<string | null> => {
+    const resolveNativeAndroidStream = async (skipClient?: string): Promise<string | null> => {
       if (!isCapacitor) return null;
       try {
-        const res = await MediaNotification.resolveAudioStream({ videoId });
+        const res = await MediaNotification.resolveAudioStream(skipClient ? { videoId, skipClient } : { videoId });
         if (res?.success && res?.url) {
+          lastNativeClientRef.current = res.client || null;
           console.log(`[YoutubeStreamPlayer] Resolved direct Android audio via ${res.client} (itag ${res.itag})`);
           return String(res.url);
+        }
+        if (res?.error) {
+          console.warn("[YoutubeStreamPlayer] Native Android resolver reported:", res.error);
         }
       } catch (e) {
         console.warn("[YoutubeStreamPlayer] Native Android resolver failed:", e);
@@ -431,7 +439,7 @@ export default function YoutubeStreamPlayer({
           rel: 0,
           showinfo: 0,
           iv_load_policy: 3,
-          ...(isCapacitor ? {} : { origin: typeof window !== "undefined" ? window.location.origin : undefined }),
+          ...(typeof window !== "undefined" && /^https?:/.test(window.location.origin) ? { origin: window.location.origin } : {}),
         },
         events: {
           onReady: (event: any) => {
@@ -567,6 +575,29 @@ export default function YoutubeStreamPlayer({
       const code = audio.error?.code;
       const msg = audio.error?.message;
       console.warn(`[YoutubeStreamPlayer] Native audio error (code=${code}, msg=${msg}):`, e);
+      // On Android, if the first InnerTube client URL failed, retry once with a different client (e.g. ANDROID / IOS)
+      if (isCapacitor && lastNativeClientRef.current && !retriedNativeClientRef.current && videoIdRef.current) {
+        retriedNativeClientRef.current = true;
+        const failedClient = lastNativeClientRef.current;
+        const currentVid = videoIdRef.current;
+        console.warn(`[YoutubeStreamPlayer] Retrying native Android resolver skipping ${failedClient}...`);
+        MediaNotification.resolveAudioStream({ videoId: currentVid, skipClient: failedClient })
+          .then((res: any) => {
+            if (videoIdRef.current !== currentVid) return;
+            if (res?.success && res?.url) {
+              lastNativeClientRef.current = res.client || null;
+              console.log(`[YoutubeStreamPlayer] Retry succeeded via ${res.client} (itag ${res.itag})`);
+              setStreamUrl(String(res.url));
+            } else {
+              console.warn("[YoutubeStreamPlayer] Retry failed, falling back to YouTube IFrame");
+              setStreamUrl(null);
+            }
+          })
+          .catch(() => {
+            if (videoIdRef.current === currentVid) setStreamUrl(null);
+          });
+        return;
+      }
       if (fallbackProxyUrlRef.current) {
         const proxyUrl = fallbackProxyUrlRef.current;
         fallbackProxyUrlRef.current = null;

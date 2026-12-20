@@ -458,7 +458,7 @@ public class MediaNotificationPlugin extends Plugin {
 
     /**
      * Resolves a direct playable googlevideo.com audio stream URL directly from the user's mobile IP
-     * using YouTube InnerTube (ANDROID_VR / ANDROID clients), bypassing datacenter IP blocks and dead mirrors.
+     * using YouTube InnerTube (ANDROID_VR / ANDROID / IOS clients), bypassing datacenter IP blocks and dead mirrors.
      */
     @PluginMethod
     public void resolveAudioStream(PluginCall call) {
@@ -468,24 +468,40 @@ public class MediaNotificationPlugin extends Plugin {
             return;
         }
         final String cleanId = videoId.trim();
+        final String skipClient = call.getString("skipClient", "");
 
         streamExecutor.execute(() -> {
+            // { clientName, clientVersion, osOrSdk, userAgent, youtubeClientNameId }
             String[][] clients = new String[][] {
                 {
                     "ANDROID_VR",
                     "1.60.19",
                     "32",
-                    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+                    "28"
                 },
                 {
                     "ANDROID",
                     "20.10.38",
                     "34",
-                    "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
+                    "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
+                    "3"
+                },
+                {
+                    "IOS",
+                    "20.10.4",
+                    "18.3.2.22D82",
+                    "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                    "5"
                 }
             };
 
+            String lastError = "No direct audio stream found";
+
             for (String[] client : clients) {
+                if (!skipClient.isEmpty() && skipClient.equalsIgnoreCase(client[0])) {
+                    continue;
+                }
                 HttpURLConnection conn = null;
                 try {
                     URL url = new URL("https://www.youtube.com/youtubei/v1/player");
@@ -496,11 +512,20 @@ public class MediaNotificationPlugin extends Plugin {
                     conn.setDoOutput(true);
                     conn.setRequestProperty("Content-Type", "application/json");
                     conn.setRequestProperty("User-Agent", client[3]);
+                    conn.setRequestProperty("X-YouTube-Client-Name", client[4]);
+                    conn.setRequestProperty("X-YouTube-Client-Version", client[1]);
 
                     org.json.JSONObject clientObj = new org.json.JSONObject();
                     clientObj.put("clientName", client[0]);
                     clientObj.put("clientVersion", client[1]);
-                    clientObj.put("androidSdkVersion", Integer.parseInt(client[2]));
+                    if ("IOS".equals(client[0])) {
+                        clientObj.put("deviceMake", "Apple");
+                        clientObj.put("deviceModel", "iPhone16,2");
+                        clientObj.put("osName", "iPhone");
+                        clientObj.put("osVersion", client[2]);
+                    } else {
+                        clientObj.put("androidSdkVersion", Integer.parseInt(client[2]));
+                    }
                     clientObj.put("hl", "en");
                     clientObj.put("gl", "US");
 
@@ -517,7 +542,10 @@ public class MediaNotificationPlugin extends Plugin {
                     }
 
                     int code = conn.getResponseCode();
-                    if (code < 200 || code >= 300) continue;
+                    if (code < 200 || code >= 300) {
+                        lastError = client[0] + " returned HTTP " + code;
+                        continue;
+                    }
 
                     java.io.BufferedReader br = new java.io.BufferedReader(
                         new java.io.InputStreamReader(conn.getInputStream(), java.nio.charset.StandardCharsets.UTF_8)
@@ -529,12 +557,22 @@ public class MediaNotificationPlugin extends Plugin {
 
                     org.json.JSONObject root = new org.json.JSONObject(sb.toString());
                     org.json.JSONObject playability = root.optJSONObject("playabilityStatus");
-                    if (playability != null && !"OK".equals(playability.optString("status"))) continue;
+                    if (playability != null && !"OK".equals(playability.optString("status"))) {
+                        lastError = client[0] + " playability=" + playability.optString("status")
+                            + " (" + playability.optString("reason", "") + ")";
+                        continue;
+                    }
 
                     org.json.JSONObject streamingData = root.optJSONObject("streamingData");
-                    if (streamingData == null) continue;
+                    if (streamingData == null) {
+                        lastError = client[0] + " missing streamingData";
+                        continue;
+                    }
                     org.json.JSONArray formats = streamingData.optJSONArray("adaptiveFormats");
-                    if (formats == null) continue;
+                    if (formats == null) {
+                        lastError = client[0] + " missing adaptiveFormats";
+                        continue;
+                    }
 
                     org.json.JSONObject best = null;
                     int bestScore = -1;
@@ -569,8 +607,11 @@ public class MediaNotificationPlugin extends Plugin {
                         ret.put("client", client[0]);
                         call.resolve(ret);
                         return;
+                    } else {
+                        lastError = client[0] + " had no direct audio URLs";
                     }
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    lastError = client[0] + " error: " + (e.getMessage() != null ? e.getMessage() : e.toString());
                 } finally {
                     if (conn != null) conn.disconnect();
                 }
@@ -578,7 +619,7 @@ public class MediaNotificationPlugin extends Plugin {
 
             JSObject fail = new JSObject();
             fail.put("success", false);
-            fail.put("error", "No direct audio stream found");
+            fail.put("error", lastError);
             call.resolve(fail);
         });
     }
