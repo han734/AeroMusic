@@ -254,7 +254,8 @@ public class MediaNotificationService extends Service implements AudioManager.On
                 .setConnectTimeoutMs(10000)
                 .setReadTimeoutMs(15000);
 
-        DataSource.Factory upstreamFactory = new DefaultDataSource.Factory(getApplicationContext(), httpFactory);
+        DataSource.Factory chunkedHttpFactory = new ChunkedGooglevideoDataSource.Factory(httpFactory);
+        DataSource.Factory upstreamFactory = new DefaultDataSource.Factory(getApplicationContext(), chunkedHttpFactory);
         SimpleCache cache = getAudioCache();
         DataSource.Factory dataSourceFactory = (cache != null)
                 ? new CacheDataSource.Factory()

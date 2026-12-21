@@ -55,14 +55,8 @@ public final class InnerTubeResolver {
     }
 
     // { clientName, clientVersion, osOrSdk, userAgent, youtubeClientNameId }
+    // Try ANDROID first (most reliable without bot check), then IOS, then ANDROID_VR
     private static final String[][] CLIENTS = new String[][]{
-        {
-            "ANDROID_VR",
-            "1.60.19",
-            "32",
-            "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-            "28"
-        },
         {
             "ANDROID",
             "20.10.38",
@@ -76,6 +70,13 @@ public final class InnerTubeResolver {
             "18.3.2.22D82",
             "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
             "5"
+        },
+        {
+            "ANDROID_VR",
+            "1.60.19",
+            "32",
+            "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            "28"
         }
     };
 
