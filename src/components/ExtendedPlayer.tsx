@@ -445,8 +445,8 @@ export default function ExtendedPlayer({
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(255,255,255,0.08),transparent_55%),linear-gradient(to_bottom,rgba(9,9,11,0.18)_0%,rgba(9,9,11,0.55)_65%,rgba(9,9,11,0.92)_100%)]" />
       </div>
 
-      {/* Floating Corner Chrome (Back button top-left, Volume pill top-right) */}
-      <header className="relative z-20 pt-safe px-4 md:px-7 pt-3 md:pt-5 pb-1 flex flex-col gap-1 shrink-0">
+      {/* Floating Corner Chrome (Back button top-left, Volume pill top-right; md:pr-44 clears Electron window controls) */}
+      <header className="relative z-20 pt-safe px-4 md:pl-8 md:pr-44 pt-3 md:pt-5 pb-1 flex flex-col gap-1 shrink-0">
         {/* Swipe Handle Indicator (Mobile) */}
         <div className="w-10 h-1 rounded-full bg-white/30 mx-auto mb-1.5 md:hidden" />
 

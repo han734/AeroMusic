@@ -135,8 +135,8 @@ export default function FmExtendedPlayer({
         />
       </div>
 
-      {/* Header bar */}
-      <div className="relative z-10 flex items-center justify-between px-4 sm:px-8 pt-5 pb-3">
+      {/* Header bar (md:pr-44 clears Electron frameless window controls on desktop) */}
+      <div className="relative z-10 flex items-center justify-between px-4 sm:px-8 md:pr-44 pt-5 pb-3">
         <button
           onClick={onClose}
           className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 transition cursor-pointer"
