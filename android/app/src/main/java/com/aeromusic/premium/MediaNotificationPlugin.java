@@ -56,6 +56,10 @@ public class MediaNotificationPlugin extends Plugin {
                     } else if ("seek".equals(action)) {
                         data.put("position", intent.getDoubleExtra("position", 0.0));
                         notifyListeners("mediaAction", data);
+                    } else if ("error".equals(action)) {
+                        data.put("errorCode", intent.getStringExtra("errorCode"));
+                        data.put("errorMessage", intent.getStringExtra("errorMessage"));
+                        notifyListeners("mediaAction", data);
                     } else {
                         notifyListeners("mediaAction", data);
                     }
@@ -478,6 +482,13 @@ public class MediaNotificationPlugin extends Plugin {
         }
         final String cleanId = videoId.trim();
         final String skipClient = call.getString("skipClient", "");
+        final java.util.Set<String> skipSet = new java.util.HashSet<>();
+        if (skipClient != null && !skipClient.trim().isEmpty()) {
+            for (String part : skipClient.split(",")) {
+                String p = part.trim().toUpperCase();
+                if (!p.isEmpty()) skipSet.add(p);
+            }
+        }
 
         streamExecutor.execute(() -> {
             // { clientName, clientVersion, osOrSdk, userAgent, youtubeClientNameId }
@@ -508,7 +519,7 @@ public class MediaNotificationPlugin extends Plugin {
             String lastError = "No direct audio stream found";
 
             for (String[] client : clients) {
-                if (!skipClient.isEmpty() && skipClient.equalsIgnoreCase(client[0])) {
+                if (skipSet.contains(client[0].toUpperCase())) {
                     continue;
                 }
                 HttpURLConnection conn = null;

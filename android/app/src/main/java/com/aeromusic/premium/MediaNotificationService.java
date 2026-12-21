@@ -89,6 +89,8 @@ public class MediaNotificationService extends Service implements AudioManager.On
     private String currentUrl = "";
     private String currentUserAgent = DEFAULT_UA;
     private boolean isPrepared = false;
+    private boolean isBuffering = false;
+    private String lastError = "";
     private boolean resumeOnFocusGain = false;
 
     private final Handler progressHandler = new Handler(Looper.getMainLooper());
@@ -214,11 +216,15 @@ public class MediaNotificationService extends Service implements AudioManager.On
             @Override
             public void onPlaybackStateChanged(int playbackState) {
                 if (playbackState == Player.STATE_BUFFERING) {
+                    isBuffering = true;
                     if (!currentUrl.isEmpty()) {
                         broadcastAction("buffering");
+                        updateMediaSession();
                     }
                 } else if (playbackState == Player.STATE_READY) {
                     isPrepared = true;
+                    isBuffering = false;
+                    lastError = "";
                     long dur = exoPlayer.getDuration();
                     if (dur != C.TIME_UNSET && dur > 0) {
                         lastDurationMs = dur;
@@ -228,7 +234,10 @@ public class MediaNotificationService extends Service implements AudioManager.On
                     showNotification(lastBitmap);
                 } else if (playbackState == Player.STATE_ENDED) {
                     isPrepared = false;
+                    isBuffering = false;
                     lastIsPlaying = false;
+                    currentUrl = "";
+                    releaseWakeLock();
                     updateMediaSession();
                     showNotification(lastBitmap);
                     broadcastAction("ended");
@@ -239,15 +248,27 @@ public class MediaNotificationService extends Service implements AudioManager.On
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
                 if (currentUrl.isEmpty()) return;
+                if (isPrepared) {
+                    lastIsPlaying = isPlaying;
+                }
                 updateMediaSession();
+                showNotification(lastBitmap);
             }
 
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
-                Log.e(TAG, "ExoPlayer error (" + error.getErrorCodeName() + "): " + error.getMessage());
+                String codeName = error.getErrorCodeName();
+                String msg = error.getMessage() != null ? error.getMessage() : "Unknown ExoPlayer error";
+                Log.e(TAG, "ExoPlayer error (" + codeName + "): " + msg);
                 currentUrl = "";
                 isPrepared = false;
-                broadcastAction("error");
+                isBuffering = false;
+                lastIsPlaying = false;
+                lastError = codeName + ": " + msg;
+                releaseWakeLock();
+                updateMediaSession();
+                showNotification(lastBitmap);
+                broadcastError(codeName, msg);
             }
         });
     }
@@ -379,7 +400,14 @@ public class MediaNotificationService extends Service implements AudioManager.On
         if (nextTitle != null) lastTitle = nextTitle;
         if (nextArtist != null) lastArtist = nextArtist;
         if (nextArtwork != null) lastArtwork = nextArtwork;
-        lastIsPlaying = intent.getBooleanExtra("isPlaying", false);
+        // Preserve real error/stopped state on metadata-only updates (no url)
+        boolean incomingIsPlaying = intent.getBooleanExtra("isPlaying", false);
+        String url = intent.getStringExtra("url");
+        if (url == null && currentUrl.isEmpty() && !lastError.isEmpty()) {
+            lastIsPlaying = false;
+        } else {
+            lastIsPlaying = incomingIsPlaying;
+        }
 
         long durationMs = intent.getLongExtra("durationMs", 0);
         long positionMs = intent.getLongExtra("positionMs", 0);
@@ -394,7 +422,6 @@ public class MediaNotificationService extends Service implements AudioManager.On
             }
         }
 
-        String url = intent.getStringExtra("url");
         String userAgent = intent.getStringExtra("userAgent");
         int seekToMs = intent.getIntExtra("seekTo", -1);
 
@@ -412,6 +439,8 @@ public class MediaNotificationService extends Service implements AudioManager.On
         } else if (url != null && !url.isEmpty() && !url.equals(currentUrl)) {
             currentUrl = url;
             isPrepared = false;
+            isBuffering = true;
+            lastError = "";
 
             String desiredUa = (userAgent != null && !userAgent.isEmpty()) ? userAgent : DEFAULT_UA;
             if (exoPlayer == null || !desiredUa.equals(currentUserAgent)) {
@@ -512,12 +541,18 @@ public class MediaNotificationService extends Service implements AudioManager.On
                 ? Math.max(0, exoPlayer.getCurrentPosition())
                 : lastPositionMs;
 
+        int sessionState;
+        if (!currentUrl.isEmpty() && isBuffering && lastIsPlaying) {
+            sessionState = PlaybackStateCompat.STATE_BUFFERING;
+        } else if (lastIsPlaying && (!currentUrl.isEmpty() || isPrepared)) {
+            sessionState = PlaybackStateCompat.STATE_PLAYING;
+        } else {
+            sessionState = PlaybackStateCompat.STATE_PAUSED;
+        }
+
         PlaybackStateCompat state = new PlaybackStateCompat.Builder()
                 .setActions(actions)
-                .setState(
-                        lastIsPlaying ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED,
-                        currentPos,
-                        1.0f)
+                .setState(sessionState, currentPos, sessionState == PlaybackStateCompat.STATE_PLAYING ? 1.0f : 0.0f)
                 .build();
         mediaSession.setPlaybackState(state);
     }
@@ -666,6 +701,15 @@ public class MediaNotificationService extends Service implements AudioManager.On
         Intent i = new Intent(BROADCAST_ACTION);
         i.setPackage(getPackageName());
         i.putExtra("action", action);
+        sendBroadcast(i);
+    }
+
+    private void broadcastError(String errorCode, String errorMessage) {
+        Intent i = new Intent(BROADCAST_ACTION);
+        i.setPackage(getPackageName());
+        i.putExtra("action", "error");
+        i.putExtra("errorCode", errorCode != null ? errorCode : "UNKNOWN");
+        i.putExtra("errorMessage", errorMessage != null ? errorMessage : "");
         sendBroadcast(i);
     }
 

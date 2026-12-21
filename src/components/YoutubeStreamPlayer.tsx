@@ -62,7 +62,7 @@ export default function YoutubeStreamPlayer({
   const fallbackProxyUrlRef = useRef<string | null>(null);
   const lastNativeClientRef = useRef<string | null>(null);
   const lastNativeUserAgentRef = useRef<string | null>(null);
-  const retriedNativeClientRef = useRef<boolean>(false);
+  const failedNativeClientsRef = useRef<Set<string>>(new Set());
   const nativeActiveRef = useRef<boolean>(false);
   const nativePreparedRef = useRef<boolean>(false);
   const nativeTimeRef = useRef<number>(0);
@@ -242,7 +242,7 @@ export default function YoutubeStreamPlayer({
     fallbackProxyUrlRef.current = null;
     lastNativeClientRef.current = null;
     lastNativeUserAgentRef.current = null;
-    retriedNativeClientRef.current = false;
+    failedNativeClientsRef.current = new Set();
 
     // Instant gapless hit if next-track preloader already warmed this videoId
     const preloaded = getPreloadedStream(videoId);
@@ -541,11 +541,15 @@ export default function YoutubeStreamPlayer({
       } else if (data?.action === "error") {
         nativePreparedRef.current = false;
         const currentVid = videoIdRef.current;
-        if (lastNativeClientRef.current && !retriedNativeClientRef.current && currentVid) {
-          retriedNativeClientRef.current = true;
-          const failedClient = lastNativeClientRef.current;
-          console.warn(`[YoutubeStreamPlayer] Native MediaPlayer error; retrying skipping ${failedClient}...`);
-          MediaNotification.resolveAudioStream({ videoId: currentVid, skipClient: failedClient })
+        const errInfo = data?.errorCode ? `${data.errorCode}: ${data.errorMessage || ""}` : "unknown";
+        console.warn(`[YoutubeStreamPlayer] Native ExoPlayer error (${errInfo})`);
+        if (lastNativeClientRef.current) {
+          failedNativeClientsRef.current.add(lastNativeClientRef.current);
+        }
+        const skipList = Array.from(failedNativeClientsRef.current).join(",");
+        if (failedNativeClientsRef.current.size < 3 && currentVid) {
+          console.warn(`[YoutubeStreamPlayer] Retrying native Android resolver skipping [${skipList}]...`);
+          MediaNotification.resolveAudioStream({ videoId: currentVid, skipClient: skipList })
             .then((res: any) => {
               if (videoIdRef.current !== currentVid) return;
               if (res?.success && res?.url) {
@@ -565,7 +569,7 @@ export default function YoutubeStreamPlayer({
             });
           return;
         }
-        console.warn("[YoutubeStreamPlayer] Native MediaPlayer failed; falling back to YouTube IFrame");
+        console.warn("[YoutubeStreamPlayer] All native ExoPlayer clients failed; falling back to YouTube IFrame");
         nativeActiveRef.current = false;
         setStreamUrl(null);
       }
@@ -705,17 +709,18 @@ export default function YoutubeStreamPlayer({
       const code = audio.error?.code;
       const msg = audio.error?.message;
       console.warn(`[YoutubeStreamPlayer] Native audio error (code=${code}, msg=${msg}):`, e);
-      // On Android, if the first InnerTube client URL failed, retry once with a different client (e.g. ANDROID / IOS)
-      if (isCapacitor && lastNativeClientRef.current && !retriedNativeClientRef.current && videoIdRef.current) {
-        retriedNativeClientRef.current = true;
-        const failedClient = lastNativeClientRef.current;
+      // On Android, if the first InnerTube client URL failed, retry with the remaining clients
+      if (isCapacitor && lastNativeClientRef.current && failedNativeClientsRef.current.size < 3 && videoIdRef.current) {
+        failedNativeClientsRef.current.add(lastNativeClientRef.current);
+        const skipList = Array.from(failedNativeClientsRef.current).join(",");
         const currentVid = videoIdRef.current;
-        console.warn(`[YoutubeStreamPlayer] Retrying native Android resolver skipping ${failedClient}...`);
-        MediaNotification.resolveAudioStream({ videoId: currentVid, skipClient: failedClient })
+        console.warn(`[YoutubeStreamPlayer] Retrying native Android resolver skipping [${skipList}]...`);
+        MediaNotification.resolveAudioStream({ videoId: currentVid, skipClient: skipList })
           .then((res: any) => {
             if (videoIdRef.current !== currentVid) return;
             if (res?.success && res?.url) {
               lastNativeClientRef.current = res.client || null;
+              lastNativeUserAgentRef.current = res.userAgent || null;
               console.log(`[YoutubeStreamPlayer] Retry succeeded via ${res.client} (itag ${res.itag})`);
               setStreamUrl(String(res.url));
             } else {
