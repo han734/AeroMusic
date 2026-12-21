@@ -15,48 +15,65 @@ import android.graphics.BitmapFactory;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
-import android.media.MediaPlayer;
+import android.net.Uri;
 import android.os.AsyncTask;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.support.v4.media.MediaMetadataCompat;
 import android.support.v4.media.session.MediaSessionCompat;
 import android.support.v4.media.session.PlaybackStateCompat;
+import android.util.Log;
 
+import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
 import androidx.media.app.NotificationCompat.MediaStyle;
 import androidx.media.session.MediaButtonReceiver;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 
+import java.io.File;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
-public class MediaNotificationService extends Service implements
-        MediaPlayer.OnPreparedListener,
-        MediaPlayer.OnCompletionListener,
-        MediaPlayer.OnErrorListener,
-        MediaPlayer.OnSeekCompleteListener,
-        AudioManager.OnAudioFocusChangeListener {
+/**
+ * Foreground media playback service powered by Google Media3 ExoPlayer.
+ * Handles both online YouTube googlevideo.com adaptive audio streams (itag 140/139/251)
+ * and local offline audio files reliably in the foreground, background, and screen-off.
+ */
+public class MediaNotificationService extends Service implements AudioManager.OnAudioFocusChangeListener {
+
+    private static final String TAG = "AeroMusicService";
 
     public static final String CHANNEL_ID       = "aeromusic_playback";
-    public static final String ACTION_PLAY       = "com.aeromusic.premium.ACTION_PLAY";
-    public static final String ACTION_PAUSE      = "com.aeromusic.premium.ACTION_PAUSE";
-    public static final String ACTION_NEXT       = "com.aeromusic.premium.ACTION_NEXT";
-    public static final String ACTION_PREV       = "com.aeromusic.premium.ACTION_PREV";
-    public static final String ACTION_UPDATE     = "com.aeromusic.premium.ACTION_UPDATE";
-    public static final String ACTION_STOP       = "com.aeromusic.premium.ACTION_STOP";
-    public static final String BROADCAST_ACTION  = "com.aeromusic.premium.MEDIA_ACTION";
+    public static final String ACTION_PLAY      = "com.aeromusic.premium.ACTION_PLAY";
+    public static final String ACTION_PAUSE     = "com.aeromusic.premium.ACTION_PAUSE";
+    public static final String ACTION_NEXT      = "com.aeromusic.premium.ACTION_NEXT";
+    public static final String ACTION_PREV      = "com.aeromusic.premium.ACTION_PREV";
+    public static final String ACTION_UPDATE    = "com.aeromusic.premium.ACTION_UPDATE";
+    public static final String ACTION_STOP      = "com.aeromusic.premium.ACTION_STOP";
+    public static final String BROADCAST_ACTION = "com.aeromusic.premium.MEDIA_ACTION";
 
     public static final int NOTIFICATION_ID = 7001;
+
+    private static final String DEFAULT_UA =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36";
 
     private MediaSessionCompat mediaSession;
     private NotificationManager notificationManager;
     private AudioManager audioManager;
     private AudioFocusRequest audioFocusRequest;
 
-    // Receiver for when headphones are unplugged
+    // Headphone unplug receiver
     private final BroadcastReceiver becomingNoisyReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -67,29 +84,34 @@ public class MediaNotificationService extends Service implements
         }
     };
 
-    // Native MediaPlayer for background play
-    private MediaPlayer mediaPlayer;
+    // Media3 ExoPlayer for rock-solid background playback
+    private ExoPlayer exoPlayer;
     private String currentUrl = "";
+    private String currentUserAgent = DEFAULT_UA;
     private boolean isPrepared = false;
-    private int startPositionMs = 0;
     private boolean resumeOnFocusGain = false;
 
-    // Handler for progress updates
-    private final Handler progressHandler = new Handler();
+    private final Handler progressHandler = new Handler(Looper.getMainLooper());
     private final Runnable progressUpdater = new Runnable() {
         @Override
         public void run() {
-            if (mediaPlayer != null && mediaPlayer.isPlaying()) {
-                int current = mediaPlayer.getCurrentPosition();
-                int duration = mediaPlayer.getDuration();
-                broadcastTimeUpdate(current / 1000.0, duration / 1000.0);
+            if (exoPlayer != null && !currentUrl.isEmpty()) {
+                long current = exoPlayer.getCurrentPosition();
+                long duration = exoPlayer.getDuration();
+                if (duration != C.TIME_UNSET && duration > 0) {
+                    lastDurationMs = duration;
+                    lastPositionMs = Math.max(0, current);
+                    if (exoPlayer.isPlaying()) {
+                        broadcastTimeUpdate(current / 1000.0, duration / 1000.0);
+                    }
+                }
             }
             progressHandler.postDelayed(this, 500);
         }
     };
 
-    // Last known metadata/playback state for redraw
-    private String  lastTitle      = "";
+    // Last known metadata/playback state
+    private String  lastTitle      = "AeroMusic";
     private String  lastArtist     = "";
     private String  lastArtwork    = "";
     private boolean lastIsPlaying  = false;
@@ -98,8 +120,6 @@ public class MediaNotificationService extends Service implements
     private long    lastPositionMs = 0;
     private Bitmap  lastBitmap     = null;
     private PowerManager.WakeLock wakeLock = null;
-
-    // -------------------------------------------------------------------------
 
     @Override
     public void onCreate() {
@@ -114,10 +134,9 @@ public class MediaNotificationService extends Service implements
                 wakeLock.setReferenceCounted(false);
             }
         } catch (Exception e) {
-            android.util.Log.w("AeroMusicService", "Could not initialize WakeLock: " + e.getMessage());
+            Log.w(TAG, "Could not initialize WakeLock: " + e.getMessage());
         }
 
-        // MediaSessionCompat setup
         ComponentName mbr = new ComponentName(this, MediaButtonReceiver.class);
         mediaSession = new MediaSessionCompat(this, "AeroMusicSession", mbr, null);
         mediaSession.setCallback(new MediaSessionCompat.Callback() {
@@ -125,45 +144,118 @@ public class MediaNotificationService extends Service implements
             public void onPlay() {
                 handlePlayAction();
             }
+
             @Override
             public void onPause() {
                 handlePauseAction();
             }
+
             @Override
             public void onSkipToNext() {
                 broadcastAction("next");
             }
+
             @Override
             public void onSkipToPrevious() {
                 broadcastAction("prev");
             }
+
             @Override
             public void onSeekTo(long pos) {
-                lastPositionMs = pos;
-                if (mediaPlayer != null && isPrepared) {
-                    mediaPlayer.seekTo((int) pos);
+                lastPositionMs = Math.max(0, pos);
+                if (exoPlayer != null && !currentUrl.isEmpty()) {
+                    exoPlayer.seekTo(lastPositionMs);
                 }
                 updateMediaSession();
-                broadcastSeek(pos / 1000.0);
+                broadcastSeek(lastPositionMs / 1000.0);
             }
         });
-        
+
         Intent mediaButtonIntent = new Intent(Intent.ACTION_MEDIA_BUTTON);
         mediaButtonIntent.setClass(this, MediaButtonReceiver.class);
         PendingIntent mbrIntent = PendingIntent.getBroadcast(this, 0, mediaButtonIntent, PendingIntent.FLAG_IMMUTABLE);
         mediaSession.setMediaButtonReceiver(mbrIntent);
-        
         mediaSession.setFlags(MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS | MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS);
         mediaSession.setActive(true);
 
-        // Initialize Native MediaPlayer
-        initMediaPlayer();
+        initExoPlayer(DEFAULT_UA);
 
-        // Register noisy receiver
         registerReceiver(becomingNoisyReceiver, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
-
-        // Start progress updates loop
         progressHandler.post(progressUpdater);
+    }
+
+    private void initExoPlayer(String userAgent) {
+        releaseExoPlayer();
+        currentUserAgent = (userAgent != null && !userAgent.isEmpty()) ? userAgent : DEFAULT_UA;
+
+        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+                .setUserAgent(currentUserAgent)
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(10000)
+                .setReadTimeoutMs(15000);
+
+        DefaultDataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(getApplicationContext(), httpFactory);
+
+        androidx.media3.common.AudioAttributes m3AudioAttrs = new androidx.media3.common.AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .build();
+
+        // We manage AudioFocus manually so WebView playback (Live FM / MV video)
+        // never triggers the AudioFocus self-kill loop.
+        exoPlayer = new ExoPlayer.Builder(getApplicationContext())
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory))
+                .setAudioAttributes(m3AudioAttrs, false)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .build();
+
+        exoPlayer.setVolume(lastVolume);
+        exoPlayer.addListener(new Player.Listener() {
+            @Override
+            public void onPlaybackStateChanged(int playbackState) {
+                if (playbackState == Player.STATE_READY) {
+                    isPrepared = true;
+                    long dur = exoPlayer.getDuration();
+                    if (dur != C.TIME_UNSET && dur > 0) {
+                        lastDurationMs = dur;
+                    }
+                    broadcastAction("prepared");
+                    updateMediaSession();
+                    showNotification(lastBitmap);
+                } else if (playbackState == Player.STATE_ENDED) {
+                    isPrepared = false;
+                    lastIsPlaying = false;
+                    updateMediaSession();
+                    showNotification(lastBitmap);
+                    broadcastAction("ended");
+                    stopForeground(false);
+                }
+            }
+
+            @Override
+            public void onIsPlayingChanged(boolean isPlaying) {
+                if (currentUrl.isEmpty()) return;
+                updateMediaSession();
+            }
+
+            @Override
+            public void onPlayerError(@NonNull PlaybackException error) {
+                Log.e(TAG, "ExoPlayer error (" + error.getErrorCodeName() + "): " + error.getMessage());
+                currentUrl = "";
+                isPrepared = false;
+                broadcastAction("error");
+            }
+        });
+    }
+
+    private void releaseExoPlayer() {
+        if (exoPlayer != null) {
+            try {
+                exoPlayer.stop();
+                exoPlayer.release();
+            } catch (Exception ignored) {}
+            exoPlayer = null;
+        }
     }
 
     private void acquireWakeLock() {
@@ -171,7 +263,7 @@ public class MediaNotificationService extends Service implements
             try {
                 wakeLock.acquire(24 * 60 * 60 * 1000L);
             } catch (Exception e) {
-                android.util.Log.w("AeroMusicService", "Failed to acquire wakeLock: " + e.getMessage());
+                Log.w(TAG, "Failed to acquire wakeLock: " + e.getMessage());
             }
         }
     }
@@ -181,7 +273,7 @@ public class MediaNotificationService extends Service implements
             try {
                 wakeLock.release();
             } catch (Exception e) {
-                android.util.Log.w("AeroMusicService", "Failed to release wakeLock: " + e.getMessage());
+                Log.w(TAG, "Failed to release wakeLock: " + e.getMessage());
             }
         }
     }
@@ -189,10 +281,10 @@ public class MediaNotificationService extends Service implements
     private void handlePlayAction() {
         lastIsPlaying = true;
         acquireWakeLock();
-        if (currentUrl != null && !currentUrl.isEmpty()) {
+        if (!currentUrl.isEmpty()) {
             requestAudioFocus();
+            playExoPlayer();
         }
-        playMediaPlayer();
         broadcastAction("play");
         updateMediaSession();
         showNotification(lastBitmap);
@@ -201,11 +293,32 @@ public class MediaNotificationService extends Service implements
     private void handlePauseAction() {
         lastIsPlaying = false;
         releaseWakeLock();
-        pauseMediaPlayer();
+        pauseExoPlayer();
         broadcastAction("pause");
         updateMediaSession();
         showNotification(lastBitmap);
         stopForeground(false);
+    }
+
+    private void playExoPlayer() {
+        if (exoPlayer != null && !currentUrl.isEmpty()) {
+            try {
+                exoPlayer.setVolume(lastVolume);
+                exoPlayer.play();
+            } catch (Exception e) {
+                Log.e(TAG, "playExoPlayer error: " + e.getMessage());
+            }
+        }
+    }
+
+    private void pauseExoPlayer() {
+        if (exoPlayer != null) {
+            try {
+                exoPlayer.pause();
+            } catch (Exception e) {
+                Log.e(TAG, "pauseExoPlayer error: " + e.getMessage());
+            }
+        }
     }
 
     private void broadcastSeek(double seconds) {
@@ -216,32 +329,9 @@ public class MediaNotificationService extends Service implements
         sendBroadcast(i);
     }
 
-    private void initMediaPlayer() {
-        if (mediaPlayer != null) {
-            mediaPlayer.release();
-        }
-        mediaPlayer = new MediaPlayer();
-        mediaPlayer.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
-        mediaPlayer.setVolume(lastVolume, lastVolume);
-        mediaPlayer.setOnPreparedListener(this);
-        mediaPlayer.setOnCompletionListener(this);
-        mediaPlayer.setOnErrorListener(this);
-        mediaPlayer.setOnSeekCompleteListener(this);
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            mediaPlayer.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build());
-        } else {
-            mediaPlayer.setAudioStreamType(AudioManager.STREAM_MUSIC);
-        }
-    }
-
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         MediaButtonReceiver.handleIntent(mediaSession, intent);
-        
         if (intent == null) return START_STICKY;
 
         String action = intent.getAction();
@@ -264,19 +354,27 @@ public class MediaNotificationService extends Service implements
                 lastIsPlaying = false;
                 currentUrl = "";
                 isPrepared = false;
-                try {
-                    if (mediaPlayer != null) mediaPlayer.reset();
-                } catch (Exception ignored) {}
+                if (exoPlayer != null) {
+                    try {
+                        exoPlayer.stop();
+                        exoPlayer.clearMediaItems();
+                    } catch (Exception ignored) {}
+                }
+                abandonAudioFocus();
                 releaseWakeLock();
                 stopForeground(true);
                 stopSelf();
                 return START_NOT_STICKY;
-            default: break; // ACTION_UPDATE
+            default:
+                break; // ACTION_UPDATE
         }
 
-        lastTitle     = intent.getStringExtra("title");   if (lastTitle   == null) lastTitle   = "AeroMusic";
-        lastArtist    = intent.getStringExtra("artist");  if (lastArtist  == null) lastArtist  = "";
-        lastArtwork   = intent.getStringExtra("artwork"); if (lastArtwork == null) lastArtwork = "";
+        String nextTitle = intent.getStringExtra("title");
+        String nextArtist = intent.getStringExtra("artist");
+        String nextArtwork = intent.getStringExtra("artwork");
+        if (nextTitle != null) lastTitle = nextTitle;
+        if (nextArtist != null) lastArtist = nextArtist;
+        if (nextArtwork != null) lastArtwork = nextArtwork;
         lastIsPlaying = intent.getBooleanExtra("isPlaying", false);
 
         long durationMs = intent.getLongExtra("durationMs", 0);
@@ -284,107 +382,97 @@ public class MediaNotificationService extends Service implements
         if (durationMs > 0) lastDurationMs = durationMs;
         if (positionMs >= 0) lastPositionMs = positionMs;
 
-        if (lastIsPlaying) {
-            acquireWakeLock();
-            // CRITICAL: Only request AudioFocus when this service's own native MediaPlayer
-            // is actually playing a URL. When audio is played inside the Android WebView
-            // (<audio> / YouTube IFrame / HLS), requesting AudioFocus here causes the
-            // WebView's audio.play() to steal focus back immediately, triggering
-            // AUDIOFOCUS_LOSS -> handlePauseAction() -> broadcastAction("pause") ->
-            // App.tsx sets isPlaying=false and kills EVERY song and FM stream at 0:00!
-            String pendingUrl = intent.getStringExtra("url");
-            if ((pendingUrl != null && !pendingUrl.isEmpty()) || !currentUrl.isEmpty()) {
-                requestAudioFocus();
+        float volume = intent.getFloatExtra("volume", -1f);
+        if (volume >= 0f && volume <= 1f) {
+            lastVolume = volume;
+            if (exoPlayer != null) {
+                exoPlayer.setVolume(lastVolume);
             }
-        } else {
-            releaseWakeLock();
         }
 
         String url = intent.getStringExtra("url");
         String userAgent = intent.getStringExtra("userAgent");
         int seekToMs = intent.getIntExtra("seekTo", -1);
-        float volume = intent.getFloatExtra("volume", -1f);
-        if (volume >= 0f && volume <= 1f) {
-            lastVolume = volume;
-            if (mediaPlayer != null) {
-                try { mediaPlayer.setVolume(lastVolume, lastVolume); } catch (Exception ignored) {}
-            }
-        }
 
-        // Explicit handoff back to WebView (e.g., HLS Live FM or Music Video mode)
+        // Explicit handoff back to WebView (Live FM HLS / MV video)
         if ("__WEBVIEW__".equals(url)) {
             currentUrl = "";
             isPrepared = false;
-            try {
-                if (mediaPlayer != null) mediaPlayer.reset();
-            } catch (Exception ignored) {}
+            abandonAudioFocus();
+            if (exoPlayer != null) {
+                try {
+                    exoPlayer.stop();
+                    exoPlayer.clearMediaItems();
+                } catch (Exception ignored) {}
+            }
         } else if (url != null && !url.isEmpty() && !url.equals(currentUrl)) {
             currentUrl = url;
             isPrepared = false;
-            startPositionMs = Math.max(seekToMs, 0);
+
+            String desiredUa = (userAgent != null && !userAgent.isEmpty()) ? userAgent : DEFAULT_UA;
+            if (exoPlayer == null || !desiredUa.equals(currentUserAgent)) {
+                initExoPlayer(desiredUa);
+            }
+
             try {
-                String dataSource = url;
-                // Convert Capacitor virtual file URL back to real device path for native MediaPlayer
+                Uri mediaUri;
                 int capIdx = url.indexOf("/_capacitor_file_/");
                 if (capIdx >= 0) {
-                    dataSource = android.net.Uri.decode(url.substring(capIdx + "/_capacitor_file_".length()));
-                    if (!dataSource.startsWith("/")) dataSource = "/" + dataSource;
-                }
-                mediaPlayer.reset();
-                mediaPlayer.setVolume(lastVolume, lastVolume);
-                if (dataSource.startsWith("http://") || dataSource.startsWith("https://")) {
-                    java.util.Map<String, String> headers = new java.util.HashMap<>();
-                    headers.put("User-Agent", (userAgent != null && !userAgent.isEmpty())
-                        ? userAgent
-                        : "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36");
-                    mediaPlayer.setDataSource(getApplicationContext(), android.net.Uri.parse(dataSource), headers);
-                } else if (dataSource.startsWith("file://")) {
-                    String rawPath = android.net.Uri.parse(dataSource).getPath();
-                    if (rawPath != null && new java.io.File(rawPath).exists()) {
-                        try (java.io.FileInputStream fis = new java.io.FileInputStream(rawPath)) {
-                            mediaPlayer.setDataSource(fis.getFD());
-                        }
-                    } else {
-                        mediaPlayer.setDataSource(getApplicationContext(), android.net.Uri.parse(dataSource));
-                    }
+                    String decodedPath = Uri.decode(url.substring(capIdx + "/_capacitor_file_".length()));
+                    if (!decodedPath.startsWith("/")) decodedPath = "/" + decodedPath;
+                    mediaUri = Uri.fromFile(new File(decodedPath));
+                } else if (url.startsWith("/")) {
+                    mediaUri = Uri.fromFile(new File(url));
                 } else {
-                    java.io.File localFile = new java.io.File(dataSource);
-                    if (localFile.exists()) {
-                        try (java.io.FileInputStream fis = new java.io.FileInputStream(localFile)) {
-                            mediaPlayer.setDataSource(fis.getFD());
-                        }
-                    } else {
-                        mediaPlayer.setDataSource(dataSource);
-                    }
+                    mediaUri = Uri.parse(url);
                 }
-                mediaPlayer.prepareAsync();
+
+                MediaItem mediaItem = MediaItem.fromUri(mediaUri);
+                exoPlayer.setMediaItem(mediaItem);
+                if (seekToMs > 0) {
+                    exoPlayer.seekTo(seekToMs);
+                }
+                exoPlayer.setVolume(lastVolume);
+                exoPlayer.prepare();
+                if (lastIsPlaying) {
+                    acquireWakeLock();
+                    requestAudioFocus();
+                    exoPlayer.setPlayWhenReady(true);
+                } else {
+                    exoPlayer.setPlayWhenReady(false);
+                }
             } catch (Exception e) {
-                android.util.Log.e("AeroMusicService", "Error setting data source: " + e.getMessage());
+                Log.e(TAG, "Error preparing ExoPlayer source: " + e.getMessage());
                 currentUrl = "";
                 isPrepared = false;
                 broadcastAction("error");
             }
         } else {
-            // Handle simple play/pause update
-            if (isPrepared) {
+            // Metadata / play-pause / seek update for active track
+            if (!currentUrl.isEmpty() && exoPlayer != null) {
                 if (lastIsPlaying) {
-                    playMediaPlayer();
+                    acquireWakeLock();
+                    requestAudioFocus();
+                    exoPlayer.setPlayWhenReady(true);
                 } else {
-                    pauseMediaPlayer();
+                    releaseWakeLock();
+                    exoPlayer.setPlayWhenReady(false);
                 }
-            }
-
-            // Handle seek request on currently playing track
-            if (seekToMs >= 0 && isPrepared) {
-                mediaPlayer.seekTo(seekToMs);
+                if (seekToMs >= 0) {
+                    exoPlayer.seekTo(seekToMs);
+                }
+            } else if (lastIsPlaying) {
+                // WebView mode (Live FM / MV video): keep WakeLock only, do NOT steal AudioFocus
+                acquireWakeLock();
+            } else {
+                releaseWakeLock();
             }
         }
 
         updateMediaSession();
         showNotification(lastBitmap);
 
-        // Load artwork asynchronously and redraw when ready
-        if (!lastArtwork.isEmpty()) {
+        if (lastArtwork != null && !lastArtwork.isEmpty()) {
             new ArtworkLoader().execute(lastArtwork);
         }
 
@@ -393,94 +481,15 @@ public class MediaNotificationService extends Service implements
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        // This ensures the service remains running even if the app is swiped away.
-        // If the music is paused, we can stop the service to be polite.
         if (!lastIsPlaying) {
             stopSelf();
         }
         super.onTaskRemoved(rootIntent);
     }
 
-    // MediaPlayer callbacks
-    @Override
-    public void onPrepared(MediaPlayer mp) {
-        isPrepared = true;
-        if (startPositionMs > 0) {
-            mp.seekTo(startPositionMs);
-            startPositionMs = 0;
-        }
-        mp.setVolume(lastVolume, lastVolume);
-        if (lastIsPlaying) {
-            acquireWakeLock();
-            requestAudioFocus();
-            playMediaPlayer();
-        }
-        broadcastAction("prepared");
-        updateMediaSession();
-        showNotification(lastBitmap);
-    }
-
-    @Override
-    public void onCompletion(MediaPlayer mp) {
-        lastIsPlaying = false;
-        updateMediaSession();
-        showNotification(lastBitmap);
-        broadcastAction("ended");
-        // Keep foreground status but allow dismissal if paused
-        stopForeground(false);
-    }
-
-    @Override
-    public boolean onError(MediaPlayer mp, int what, int extra) {
-        android.util.Log.e("AeroMusicService", "MediaPlayer error: " + what + ", " + extra);
-        // Reset player on severe errors and clear currentUrl so JS can fall back cleanly
-        currentUrl = "";
-        isPrepared = false;
-        initMediaPlayer();
-        broadcastAction("error");
-        return true;
-    }
-
-    @Override
-    public void onSeekComplete(MediaPlayer mp) {
-        updateMediaSession();
-    }
-
-    private void playMediaPlayer() {
-        if (mediaPlayer != null && isPrepared && !mediaPlayer.isPlaying()) {
-            try {
-                mediaPlayer.start();
-                lastIsPlaying = true;
-                acquireWakeLock();
-                updateMediaSession();
-                showNotification(lastBitmap);
-            } catch (Exception e) {
-                android.util.Log.e("AeroMusicService", "playMediaPlayer error: " + e.getMessage());
-            }
-        }
-    }
-
-    private void pauseMediaPlayer() {
-        if (mediaPlayer != null && isPrepared && mediaPlayer.isPlaying()) {
-            try {
-                mediaPlayer.pause();
-            } catch (Exception e) {
-                android.util.Log.e("AeroMusicService", "pauseMediaPlayer error: " + e.getMessage());
-            }
-            lastIsPlaying = false;
-            releaseWakeLock();
-            updateMediaSession();
-            showNotification(lastBitmap);
-            // Allow notification dismissal when paused
-            stopForeground(false);
-        }
-    }
-
-    // -------------------------------------------------------------------------
-
     private void updateMediaSession() {
         MediaMetadataCompat.Builder metaBuilder = new MediaMetadataCompat.Builder()
-                .putString(MediaMetadataCompat.METADATA_KEY_TITLE,  lastTitle)
+                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, lastTitle)
                 .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, lastArtist);
 
         if (lastDurationMs > 0) {
@@ -495,13 +504,16 @@ public class MediaNotificationService extends Service implements
                 | PlaybackStateCompat.ACTION_SKIP_TO_NEXT | PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
                 | PlaybackStateCompat.ACTION_SEEK_TO | PlaybackStateCompat.ACTION_PLAY_PAUSE;
 
-        long currentPos = (mediaPlayer != null && isPrepared) ? mediaPlayer.getCurrentPosition() : lastPositionMs;
+        long currentPos = (!currentUrl.isEmpty() && exoPlayer != null)
+                ? Math.max(0, exoPlayer.getCurrentPosition())
+                : lastPositionMs;
 
         PlaybackStateCompat state = new PlaybackStateCompat.Builder()
                 .setActions(actions)
                 .setState(
                         lastIsPlaying ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED,
-                        currentPos, 1.0f)
+                        currentPos,
+                        1.0f)
                 .build();
         mediaSession.setPlaybackState(state);
     }
@@ -516,7 +528,7 @@ public class MediaNotificationService extends Service implements
                 android.R.drawable.ic_media_previous, "Previous",
                 makeServicePendingIntent(ACTION_PREV, 0));
 
-        int ppIcon   = lastIsPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play;
+        int ppIcon = lastIsPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play;
         String ppAct = lastIsPlaying ? ACTION_PAUSE : ACTION_PLAY;
         NotificationCompat.Action playPauseAction = new NotificationCompat.Action(
                 ppIcon, lastIsPlaying ? "Pause" : "Play",
@@ -548,25 +560,17 @@ public class MediaNotificationService extends Service implements
         }
 
         Notification notification = builder.build();
-        if (lastIsPlaying) {
-            acquireWakeLock();
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-            } else {
-                startForeground(NOTIFICATION_ID, notification);
-            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         } else {
+            startForeground(NOTIFICATION_ID, notification);
+        }
+        if (!lastIsPlaying) {
             releaseWakeLock();
-            // Android 8.0+ crashes with ForegroundServiceDidNotStartInTimeException if a service
-            // started via startForegroundService() doesn't call startForeground().
-            // We call startForeground() first to satisfy the contract, then stopForeground(false) so it can be dismissed.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-            } else {
-                startForeground(NOTIFICATION_ID, notification);
-            }
             stopForeground(false);
             notificationManager.notify(NOTIFICATION_ID, notification);
+        } else {
+            acquireWakeLock();
         }
     }
 
@@ -592,6 +596,7 @@ public class MediaNotificationService extends Service implements
     }
 
     private boolean requestAudioFocus() {
+        if (audioManager == null) return false;
         int result;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             AudioAttributes aa = new AudioAttributes.Builder()
@@ -611,37 +616,43 @@ public class MediaNotificationService extends Service implements
         return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
     }
 
+    private void abandonAudioFocus() {
+        if (audioManager == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                audioManager.abandonAudioFocusRequest(audioFocusRequest);
+                audioFocusRequest = null;
+            } else {
+                //noinspection deprecation
+                audioManager.abandonAudioFocus(this);
+            }
+        } catch (Exception ignored) {}
+    }
+
     @Override
     public void onAudioFocusChange(int focusChange) {
-        // Ignore audio focus changes when this service is only displaying notification
-        // controls for WebView playback (the WebView owns AudioFocus itself).
-        if (currentUrl == null || currentUrl.isEmpty()) {
-            return;
-        }
+        if (currentUrl == null || currentUrl.isEmpty()) return;
         switch (focusChange) {
             case AudioManager.AUDIOFOCUS_GAIN:
-                if (mediaPlayer != null) {
-                    mediaPlayer.setVolume(lastVolume, lastVolume);
+                if (exoPlayer != null) {
+                    exoPlayer.setVolume(lastVolume);
                 }
                 if (resumeOnFocusGain) {
                     handlePlayAction();
-                    showNotification(lastBitmap);
                     resumeOnFocusGain = false;
                 }
                 break;
             case AudioManager.AUDIOFOCUS_LOSS:
                 handlePauseAction();
-                showNotification(lastBitmap);
                 resumeOnFocusGain = false;
                 break;
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
                 handlePauseAction();
-                showNotification(lastBitmap);
                 resumeOnFocusGain = true;
                 break;
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
-                if (mediaPlayer != null && mediaPlayer.isPlaying()) {
-                    mediaPlayer.setVolume(0.2f, 0.2f);
+                if (exoPlayer != null) {
+                    exoPlayer.setVolume(Math.min(lastVolume, 0.2f));
                 }
                 break;
         }
@@ -663,31 +674,26 @@ public class MediaNotificationService extends Service implements
         sendBroadcast(i);
     }
 
-    // -------------------------------------------------------------------------
-
     @Override
-    public IBinder onBind(Intent intent) { return null; }
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
 
     @Override
     public void onDestroy() {
-        if (wakeLock != null && wakeLock.isHeld()) {
-            try { wakeLock.release(); } catch (Exception ignored) {}
-        }
-        unregisterReceiver(becomingNoisyReceiver);
+        releaseWakeLock();
+        abandonAudioFocus();
+        try {
+            unregisterReceiver(becomingNoisyReceiver);
+        } catch (Exception ignored) {}
         progressHandler.removeCallbacks(progressUpdater);
-        if (mediaPlayer != null) {
-            mediaPlayer.release();
-            mediaPlayer = null;
-        }
+        releaseExoPlayer();
         if (mediaSession != null) {
             mediaSession.setActive(false);
             mediaSession.release();
         }
         super.onDestroy();
     }
-
-    // -------------------------------------------------------------------------
-    // Load album artwork from URL on a background thread
 
     @SuppressWarnings("deprecation")
     private class ArtworkLoader extends AsyncTask<String, Void, Bitmap> {
