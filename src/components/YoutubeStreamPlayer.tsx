@@ -61,8 +61,10 @@ export default function YoutubeStreamPlayer({
   const [localFileUri, setLocalFileUri] = useState<string | null>(null);
   const fallbackProxyUrlRef = useRef<string | null>(null);
   const lastNativeClientRef = useRef<string | null>(null);
+  const lastNativeUserAgentRef = useRef<string | null>(null);
   const retriedNativeClientRef = useRef<boolean>(false);
   const nativeActiveRef = useRef<boolean>(false);
+  const nativePreparedRef = useRef<boolean>(false);
   const nativeTimeRef = useRef<number>(0);
   const trackTitleRef = useRef(trackTitle);
   trackTitleRef.current = trackTitle;
@@ -239,6 +241,7 @@ export default function YoutubeStreamPlayer({
 
     fallbackProxyUrlRef.current = null;
     lastNativeClientRef.current = null;
+    lastNativeUserAgentRef.current = null;
     retriedNativeClientRef.current = false;
 
     // Instant gapless hit if next-track preloader already warmed this videoId
@@ -266,6 +269,7 @@ export default function YoutubeStreamPlayer({
         const res = await MediaNotification.resolveAudioStream(skipClient ? { videoId, skipClient } : { videoId });
         if (res?.success && res?.url) {
           lastNativeClientRef.current = res.client || null;
+          lastNativeUserAgentRef.current = res.userAgent || null;
           console.log(`[YoutubeStreamPlayer] Resolved direct Android audio via ${res.client} (itag ${res.itag})`);
           return String(res.url);
         }
@@ -530,10 +534,12 @@ export default function YoutubeStreamPlayer({
     const actionSub = MediaNotification.addListener("mediaAction", (data: any) => {
       if (!nativeActiveRef.current) return;
       if (data?.action === "prepared") {
+        nativePreparedRef.current = true;
         onReadyRef.current?.();
       } else if (data?.action === "ended") {
         onSongFinishedRef.current?.();
       } else if (data?.action === "error") {
+        nativePreparedRef.current = false;
         const currentVid = videoIdRef.current;
         if (lastNativeClientRef.current && !retriedNativeClientRef.current && currentVid) {
           retriedNativeClientRef.current = true;
@@ -544,6 +550,7 @@ export default function YoutubeStreamPlayer({
               if (videoIdRef.current !== currentVid) return;
               if (res?.success && res?.url) {
                 lastNativeClientRef.current = res.client || null;
+                lastNativeUserAgentRef.current = res.userAgent || null;
                 setStreamUrl(String(res.url));
               } else {
                 nativeActiveRef.current = false;
@@ -599,6 +606,7 @@ export default function YoutubeStreamPlayer({
       }
 
       nativeActiveRef.current = true;
+      nativePreparedRef.current = false;
       nativeTimeRef.current = 0;
       MediaNotification.update({
         title: trackTitleRef.current || "AeroMusic",
@@ -607,6 +615,7 @@ export default function YoutubeStreamPlayer({
         artwork: trackArtworkRef.current || "",
         isPlaying: isPlayingRef.current,
         url: resolvedAudioUrl,
+        ...(lastNativeUserAgentRef.current ? { userAgent: lastNativeUserAgentRef.current } : {}),
         volume: Math.max(0, Math.min(1, volumeRef.current / 100)),
         seekTo: -1,
       }).catch((err: any) => {
@@ -851,9 +860,19 @@ export default function YoutubeStreamPlayer({
         return;
       }
 
-      // Check native Android Foreground Service playback progress
-      if (isCapacitor && nativeActiveRef.current && nativeTimeRef.current > 0) {
-        stallSeconds = 0;
+      // Check native Android Foreground Service playback progress (never kick a prepared native stream back to WebView IFrame)
+      if (isCapacitor && nativeActiveRef.current) {
+        if (nativeTimeRef.current > 0 || nativePreparedRef.current) {
+          stallSeconds = 0;
+          return;
+        }
+        stallSeconds++;
+        if (stallSeconds >= 18) {
+          console.warn("[YoutubeStreamPlayer] Native MediaPlayer stalled preparing for 18s. Retrying/falling back...");
+          stallSeconds = 0;
+          nativeActiveRef.current = false;
+          setStreamUrl(null);
+        }
         return;
       }
 

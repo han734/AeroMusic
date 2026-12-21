@@ -301,6 +301,7 @@ public class MediaNotificationService extends Service implements
         }
 
         String url = intent.getStringExtra("url");
+        String userAgent = intent.getStringExtra("userAgent");
         int seekToMs = intent.getIntExtra("seekTo", -1);
         float volume = intent.getFloatExtra("volume", -1f);
         if (volume >= 0f && volume <= 1f) {
@@ -331,7 +332,31 @@ public class MediaNotificationService extends Service implements
                 }
                 mediaPlayer.reset();
                 mediaPlayer.setVolume(lastVolume, lastVolume);
-                mediaPlayer.setDataSource(dataSource);
+                if (dataSource.startsWith("http://") || dataSource.startsWith("https://")) {
+                    java.util.Map<String, String> headers = new java.util.HashMap<>();
+                    headers.put("User-Agent", (userAgent != null && !userAgent.isEmpty())
+                        ? userAgent
+                        : "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36");
+                    mediaPlayer.setDataSource(getApplicationContext(), android.net.Uri.parse(dataSource), headers);
+                } else if (dataSource.startsWith("file://")) {
+                    String rawPath = android.net.Uri.parse(dataSource).getPath();
+                    if (rawPath != null && new java.io.File(rawPath).exists()) {
+                        try (java.io.FileInputStream fis = new java.io.FileInputStream(rawPath)) {
+                            mediaPlayer.setDataSource(fis.getFD());
+                        }
+                    } else {
+                        mediaPlayer.setDataSource(getApplicationContext(), android.net.Uri.parse(dataSource));
+                    }
+                } else {
+                    java.io.File localFile = new java.io.File(dataSource);
+                    if (localFile.exists()) {
+                        try (java.io.FileInputStream fis = new java.io.FileInputStream(localFile)) {
+                            mediaPlayer.setDataSource(fis.getFD());
+                        }
+                    } else {
+                        mediaPlayer.setDataSource(dataSource);
+                    }
+                }
                 mediaPlayer.prepareAsync();
             } catch (Exception e) {
                 android.util.Log.e("AeroMusicService", "Error setting data source: " + e.getMessage());
@@ -423,17 +448,25 @@ public class MediaNotificationService extends Service implements
 
     private void playMediaPlayer() {
         if (mediaPlayer != null && isPrepared && !mediaPlayer.isPlaying()) {
-            mediaPlayer.start();
-            lastIsPlaying = true;
-            acquireWakeLock();
-            updateMediaSession();
-            showNotification(lastBitmap);
+            try {
+                mediaPlayer.start();
+                lastIsPlaying = true;
+                acquireWakeLock();
+                updateMediaSession();
+                showNotification(lastBitmap);
+            } catch (Exception e) {
+                android.util.Log.e("AeroMusicService", "playMediaPlayer error: " + e.getMessage());
+            }
         }
     }
 
     private void pauseMediaPlayer() {
         if (mediaPlayer != null && isPrepared && mediaPlayer.isPlaying()) {
-            mediaPlayer.pause();
+            try {
+                mediaPlayer.pause();
+            } catch (Exception e) {
+                android.util.Log.e("AeroMusicService", "pauseMediaPlayer error: " + e.getMessage());
+            }
             lastIsPlaying = false;
             releaseWakeLock();
             updateMediaSession();
