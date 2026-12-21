@@ -3684,7 +3684,10 @@ app.post("/api/import-tracks", async (req, res) => {
   // Resolve real YouTube Music artwork & metadata for all imported tracks
   const concurrencyLimit = 12;
   let clientDisconnected = false;
-  req.on("close", () => { clientDisconnected = true; });
+  // Note: req.on("close") fires in Node 18+ as soon as the POST body finishes reading,
+  // which aborted the loop right after the first chunk of 12 tracks!
+  // Use res.on("close") with !res.writableEnded to detect an actual client abort.
+  res.on("close", () => { if (!res.writableEnded) clientDisconnected = true; });
 
   for (let i = 0; i < inputTracks.length; i += concurrencyLimit) {
     if (clientDisconnected) break;

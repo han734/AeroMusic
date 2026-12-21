@@ -67212,8 +67212,8 @@ app.post("/api/import-tracks", async (req, res) => {
   let primaryPlaylistCover = "";
   const concurrencyLimit = 12;
   let clientDisconnected = false;
-  req.on("close", () => {
-    clientDisconnected = true;
+  res.on("close", () => {
+    if (!res.writableEnded) clientDisconnected = true;
   });
   for (let i = 0; i < inputTracks.length; i += concurrencyLimit) {
     if (clientDisconnected) break;
