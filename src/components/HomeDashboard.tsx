@@ -196,7 +196,6 @@ export default function HomeDashboard({
   const [enrichedCovers, setEnrichedCovers] = useState<Record<string, string>>({});
 
   const [showProfileMenu, setShowProfileMenu] = useState(false);
-  const [privateSession, setPrivateSession] = useState<boolean>(() => localStorage.getItem("aero-private-session") === "true");
   const [eqEnabled, setEqEnabled] = useState<boolean>(true);
   const [eqPreset, setEqPreset] = useState<string>("flat");
   const [sliders, setSliders] = useState<EQSliders>({
