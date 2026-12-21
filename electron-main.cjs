@@ -240,6 +240,18 @@ ipcMain.on('renderer-ready', () => {
 
 ipcMain.on('update-thumbar-state', (_event, state) => {
   updateTaskbarThumbnailButtons(state);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      if (state && state.hasTrack && state.isPlaying && state.title) {
+        const windowTitle = state.artist ? `${state.artist} - ${state.title}` : state.title;
+        mainWindow.setTitle(windowTitle);
+      } else {
+        mainWindow.setTitle('AeroMusic');
+      }
+    } catch (err) {
+      console.warn('Failed to update window title:', err);
+    }
+  }
   try {
     const discord = getDiscordRPC();
     discord.updateTrackPlayback(state);
