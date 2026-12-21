@@ -8,7 +8,34 @@ export interface YtCandidate {
   title: string;
   channel: string;
   durationSec: number;
+  views?: number;
+  verified?: boolean;
   score?: number;
+}
+
+const OFFICIAL_LABEL_KEYWORDS = [
+  "sony music", "think music", "t-series", "sun tv", "lahari music",
+  "aditya music", "saregama", "zee music", "yrf", "yash raj",
+  "divo", "muzik247", "tips official", "tips music", "anand audio",
+  "junglee music", "times music", "eros now", "universal music",
+  "warner music", "atlantic records", "republic records", "columbia records",
+  "interscope", "def jam", "rca records", "spinnin' records", "vevo"
+];
+
+function parseViewCount(text?: string): number {
+  if (!text) return 0;
+  const clean = text.toLowerCase().replace(/views?|,/g, "").trim();
+  const m = clean.match(/^([\d.]+)\s*([kmb])?$/);
+  if (!m) {
+    const digits = clean.replace(/[^\d]/g, "");
+    return digits ? parseInt(digits, 10) : 0;
+  }
+  const num = parseFloat(m[1]);
+  if (isNaN(num)) return 0;
+  if (m[2] === "b") return Math.round(num * 1_000_000_000);
+  if (m[2] === "m") return Math.round(num * 1_000_000);
+  if (m[2] === "k") return Math.round(num * 1_000);
+  return Math.round(num);
 }
 
 export function parseDurationToSec(dur?: string): number {
@@ -194,12 +221,20 @@ export function parseYouTubeCandidates(html: string): YtCandidate[] {
         const vTitle = vr.title?.runs?.[0]?.text || "";
         const lenText = vr.lengthText?.simpleText || "";
         const vChannel = vr.ownerText?.runs?.[0]?.text || vr.shortBylineText?.runs?.[0]?.text || "";
+        const viewText = vr.viewCountText?.simpleText || vr.shortViewCountText?.simpleText || "";
+        const badges = Array.isArray(vr.ownerBadges) ? vr.ownerBadges : [];
+        const verified = badges.some((b: any) => {
+          const style = b?.metadataBadgeRenderer?.style || "";
+          return style.includes("VERIFIED");
+        });
         if (vId) {
           rawVideos.push({
             videoId: vId,
             title: vTitle,
             channel: vChannel,
-            durationSec: parseDurationToSec(lenText)
+            durationSec: parseDurationToSec(lenText),
+            views: parseViewCount(viewText),
+            verified
           });
         }
       } else {
@@ -363,21 +398,57 @@ export function scoreYouTubeCandidates(
       }
     }
 
-    // 6. Channel authority
-    if (lowerChannel.endsWith("- topic")) {
-      score += 220; // Official YouTube Music audio
-    } else if (lowerChannel.includes("vevo")) {
-      score += 160;
-    } else if (lowerChannel.includes(primLower) || (normPrimary.length >= 3 && normChannel.includes(normPrimary))) {
-      score += 120;
+    // 6. Channel authority (fix: never let "- Topic" beat actual Music Videos!)
+    const isTopicChannel = lowerChannel.endsWith("- topic");
+    const isOfficialLabel = OFFICIAL_LABEL_KEYWORDS.some((kw) => lowerChannel.includes(kw));
+
+    if (isMv) {
+      if (isTopicChannel) {
+        score -= 450; // Static album-cover audio track, NOT a music video
+      } else if (lowerChannel.includes("vevo")) {
+        score += 200;
+      } else if (isOfficialLabel) {
+        score += 180;
+      } else if (v.verified) {
+        score += 140;
+      } else if (lowerChannel.includes(primLower) || (normPrimary.length >= 3 && normChannel.includes(normPrimary))) {
+        score += 120;
+      }
+    } else {
+      if (isTopicChannel) {
+        score += 220; // Official YouTube Music audio
+      } else if (lowerChannel.includes("vevo")) {
+        score += 160;
+      } else if (isOfficialLabel) {
+        score += 150;
+      } else if (v.verified) {
+        score += 110;
+      } else if (lowerChannel.includes(primLower) || (normPrimary.length >= 3 && normChannel.includes(normPrimary))) {
+        score += 120;
+      }
     }
 
     // 7. Content type
     if (isMv) {
-      if (lowerTitle.includes("official music video") || lowerTitle.includes("official video")) {
-        score += 160;
+      if (lowerTitle.includes("official music video") || lowerTitle.includes("official video song")) {
+        score += 240;
+      } else if (lowerTitle.includes("official video")) {
+        score += 190;
+      } else if (lowerTitle.includes("video song") || lowerTitle.includes("full video")) {
+        score += 150;
       } else if (lowerTitle.includes("video")) {
         score += 50;
+      }
+      // Penalize static audio / lyric videos when the user asked for a Music Video
+      if (
+        lowerTitle.includes("official audio") ||
+        lowerTitle.includes("(audio)") ||
+        lowerTitle.includes("lyric video") ||
+        lowerTitle.includes("(lyrics)") ||
+        lowerTitle.includes("lyrical video") ||
+        lowerTitle.includes("visualizer")
+      ) {
+        score -= 220;
       }
     } else {
       if (lowerTitle.includes("official audio") || lowerTitle.includes("(audio)") || lowerTitle.includes("visualizer")) {
@@ -385,6 +456,11 @@ export function scoreYouTubeCandidates(
       } else if (lowerTitle.includes("lyric video") || lowerTitle.includes("(lyrics)")) {
         score += 50;
       }
+    }
+
+    // 7b. Logarithmic view count signal (favors genuine official uploads over low-view re-uploads)
+    if (v.views && v.views >= 1000) {
+      score += Math.min(180, Math.floor(Math.log10(v.views) * 24));
     }
 
     // 8. Duration proximity
