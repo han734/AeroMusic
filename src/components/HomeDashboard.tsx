@@ -1000,7 +1000,7 @@ export default function HomeDashboard({
   };
 
   return (
-    <div id="home-dashboard" className="flex-1 overflow-y-auto p-3.5 sm:p-5 md:p-6 text-white bg-zinc-950 md:bg-zinc-900 select-none relative custom-scrollbar animate-fade-in">
+    <div id="home-dashboard" className="flex-1 overflow-y-auto p-3.5 sm:p-5 md:p-6 text-white bg-black select-none relative custom-scrollbar animate-fade-in">
       
       {/* Immersive Dynamic Backdrop Glow (Apple Music Style) */}
       {currentTrack && (
@@ -1041,7 +1041,7 @@ export default function HomeDashboard({
                     handleSelectCurated("discover-weekly");
                   }
                 }}
-                className="px-4 py-1.5 rounded-full text-xs font-bold transition-all whitespace-nowrap cursor-pointer bg-zinc-800/80 hover:bg-zinc-750 text-zinc-300 hover:text-white border border-white/5 hover:border-white/10 active:scale-95"
+                className="px-4 py-1.5 rounded-full text-xs font-semibold tracking-tight transition-all whitespace-nowrap cursor-pointer bg-white/[0.06] hover:bg-white/[0.12] backdrop-blur-md text-zinc-200 hover:text-white border border-white/[0.08] hover:border-white/20 active:scale-95"
               >
                 {pill.label}
               </button>
@@ -1130,7 +1130,7 @@ export default function HomeDashboard({
               <div
                 key={item.id}
                 onClick={item.onClick}
-                className="group relative flex items-center bg-zinc-800/40 hover:bg-zinc-750/70 rounded-md overflow-hidden cursor-pointer transition-all duration-200 border border-white/5 hover:border-white/10 shadow-sm pr-3"
+                className="group relative flex items-center bg-white/[0.04] hover:bg-white/[0.09] backdrop-blur-md rounded-lg overflow-hidden cursor-pointer transition-all duration-200 border border-white/[0.07] hover:border-white/[0.16] shadow-sm pr-3"
               >
                 <div className="w-12 h-12 sm:w-14 sm:h-14 shrink-0 bg-zinc-800 relative overflow-hidden">
                   {item.type === "special-liked" ? (
@@ -1210,7 +1210,7 @@ export default function HomeDashboard({
         const currentHero = HERO_BANNERS[activeHeroIdx] || HERO_BANNERS[0];
         
         return (
-          <div className={`relative rounded-2xl md:rounded-3xl overflow-hidden mb-5 md:mb-8 bg-gradient-to-r ${currentHero.gradient} p-5 sm:p-7 md:p-10 shadow-xl border border-white/10 md:border-white/5 transition-all duration-500 select-none group min-h-[165px] md:min-h-[220px] flex items-center`}>
+          <div className={`relative rounded-2xl md:rounded-3xl overflow-hidden mb-5 md:mb-8 bg-gradient-to-r ${currentHero.gradient} p-5 sm:p-7 md:p-10 shadow-2xl border border-white/[0.12] transition-all duration-500 select-none group min-h-[165px] md:min-h-[220px] flex items-center`}>
             <div className="relative z-10 max-w-xl pr-4 md:pr-12">
               <span className="bg-white/15 border border-white/20 text-white font-extrabold text-[9px] uppercase px-2.5 py-0.5 md:px-3 md:py-1 rounded-full font-mono tracking-widest">
                 {currentHero.tag}
@@ -1260,7 +1260,7 @@ export default function HomeDashboard({
 
       {/* Selected Playlist Header / Details */}
       {selectedPlaylist && (
-        <div className="flex flex-col md:flex-row items-center md:items-end text-center md:text-left gap-4 md:gap-6 mb-6 md:mb-8 bg-zinc-900/60 md:bg-zinc-800/10 p-4 md:p-6 rounded-2xl border border-white/[0.06] md:border-zinc-800/30">
+        <div className="flex flex-col md:flex-row items-center md:items-end text-center md:text-left gap-4 md:gap-6 mb-6 md:mb-8 bg-white/[0.03] backdrop-blur-md p-4 md:p-6 rounded-2xl border border-white/[0.08]">
           <div className="w-36 h-36 md:w-44 md:h-44 rounded-2xl md:rounded-xl overflow-hidden shadow-2xl border border-white/10 md:border-zinc-700/20 bg-zinc-800 shrink-0">
             <img
               src={getPlaceholderUrl(selectedPlaylist.coverUrl || "")}
@@ -1354,7 +1354,7 @@ export default function HomeDashboard({
           <div className="flex items-center gap-4 mb-6">
             <button
               onClick={() => setShowAllCategory(null)}
-              className="text-zinc-400 hover:text-white transition duration-200 cursor-pointer font-bold font-mono text-xs bg-zinc-900 border border-zinc-800 px-4 py-2.5 rounded-xl hover:scale-105 active:scale-95 flex items-center justify-center gap-1.5"
+              className="text-zinc-300 hover:text-white transition duration-200 cursor-pointer font-semibold text-xs bg-white/[0.06] hover:bg-white/[0.12] backdrop-blur-md border border-white/[0.10] px-4 py-2.5 rounded-full hover:scale-105 active:scale-95 flex items-center justify-center gap-1.5"
             >
               <span>←</span>
               <span>Back to Home</span>
@@ -1368,7 +1368,7 @@ export default function HomeDashboard({
             {showAllCategory === "new-releases" ? (
               <>
                 {/* NMF India */}
-                <div onClick={() => { handleSelectCurated("nmf-india"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
+                <div onClick={() => { handleSelectCurated("nmf-india"); setShowAllCategory(null); }} className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-sm p-4 transition duration-300 rounded-2xl cursor-pointer border border-white/[0.06] hover:border-white/[0.15] group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                     <img src={getCuratedCover("nmf-india")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
@@ -1376,7 +1376,7 @@ export default function HomeDashboard({
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">Fresh releases from Indian artists.</p>
                 </div>
                 {/* NMF Global */}
-                <div onClick={() => { handleSelectCurated("nmf-global"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
+                <div onClick={() => { handleSelectCurated("nmf-global"); setShowAllCategory(null); }} className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-sm p-4 transition duration-300 rounded-2xl cursor-pointer border border-white/[0.06] hover:border-white/[0.15] group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                     <img src={getCuratedCover("nmf-global")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
@@ -1384,7 +1384,7 @@ export default function HomeDashboard({
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">The biggest tracks in the world right now.</p>
                 </div>
                 {/* Release Radar */}
-                <div onClick={() => { handleSelectCurated("made-release-radar"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
+                <div onClick={() => { handleSelectCurated("made-release-radar"); setShowAllCategory(null); }} className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-sm p-4 transition duration-300 rounded-2xl cursor-pointer border border-white/[0.06] hover:border-white/[0.15] group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                     <img src={getCuratedCover("made-release-radar")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
@@ -1392,7 +1392,7 @@ export default function HomeDashboard({
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">Fresh music from artists you follow.</p>
                 </div>
                 {/* Billboard 100 */}
-                <div onClick={() => { handleSelectCurated("chart-billboard"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
+                <div onClick={() => { handleSelectCurated("chart-billboard"); setShowAllCategory(null); }} className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-sm p-4 transition duration-300 rounded-2xl cursor-pointer border border-white/[0.06] hover:border-white/[0.15] group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square bg-gradient-to-br from-blue-700 to-indigo-900 p-4 flex flex-col justify-between">
                     <span className="text-[9px] font-mono font-black text-zinc-300">USA CHARTS</span>
                     <span className="text-xl font-black text-white">Billboard Hot 100</span>
@@ -1401,7 +1401,7 @@ export default function HomeDashboard({
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">The weekly American singles charts.</p>
                 </div>
                 {/* Top 50 India */}
-                <div onClick={() => { handleSelectCurated("chart-india"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
+                <div onClick={() => { handleSelectCurated("chart-india"); setShowAllCategory(null); }} className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-sm p-4 transition duration-300 rounded-2xl cursor-pointer border border-white/[0.06] hover:border-white/[0.15] group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square bg-gradient-to-br from-emerald-700 to-teal-900 p-4 flex flex-col justify-between">
                     <span className="text-[9px] font-mono font-black text-zinc-300">DESI CHARTS</span>
                     <span className="text-xl font-black text-white">Top 50 India</span>
@@ -1410,7 +1410,7 @@ export default function HomeDashboard({
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">Daily music updates from India.</p>
                 </div>
                 {/* Viral 50 Global */}
-                <div onClick={() => { handleSelectCurated("chart-viral"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
+                <div onClick={() => { handleSelectCurated("chart-viral"); setShowAllCategory(null); }} className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-sm p-4 transition duration-300 rounded-2xl cursor-pointer border border-white/[0.06] hover:border-white/[0.15] group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square bg-gradient-to-br from-violet-700 to-fuchsia-900 p-4 flex flex-col justify-between">
                     <span className="text-[9px] font-mono font-black text-zinc-300">VIRAL CHARTS</span>
                     <span className="text-xl font-black text-white">Viral 50 Global</span>
@@ -1422,7 +1422,7 @@ export default function HomeDashboard({
             ) : (
               <>
                 {/* daylist */}
-                <div onClick={() => { handleSelectCurated("daylist"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
+                <div onClick={() => { handleSelectCurated("daylist"); setShowAllCategory(null); }} className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-sm p-4 transition duration-300 rounded-2xl cursor-pointer border border-white/[0.06] hover:border-white/[0.15] group">
                   <div className={`relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square ${daylistMeta.gradient} p-4 flex flex-col justify-between`}>
                     <span className="text-[9px] font-mono font-black uppercase bg-black/25 text-white px-2 py-0.5 rounded backdrop-blur-sm self-start">{daylistMeta.badge}</span>
                     <span className="text-2xl font-black text-black">daylist</span>
@@ -1431,7 +1431,7 @@ export default function HomeDashboard({
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">{daylistMeta.description}</p>
                 </div>
                 {/* Discover Weekly */}
-                <div onClick={() => { handleSelectCurated("discover-weekly"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
+                <div onClick={() => { handleSelectCurated("discover-weekly"); setShowAllCategory(null); }} className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-sm p-4 transition duration-300 rounded-2xl cursor-pointer border border-white/[0.06] hover:border-white/[0.15] group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square bg-gradient-to-br from-violet-950 to-indigo-900 p-4 flex flex-col justify-between">
                     <span className="text-[9px] font-mono font-black text-zinc-300">WEEKLY</span>
                     <span className="text-2xl font-black text-white">Discover</span>
@@ -1442,7 +1442,7 @@ export default function HomeDashboard({
                   </p>
                 </div>
                 {/* Daily Mix 1 */}
-                <div onClick={() => { handleSelectCurated("made-daily-mix-1"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
+                <div onClick={() => { handleSelectCurated("made-daily-mix-1"); setShowAllCategory(null); }} className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-sm p-4 transition duration-300 rounded-2xl cursor-pointer border border-white/[0.06] hover:border-white/[0.15] group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                     <img src={getCuratedCover("made-daily-mix-1")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
@@ -1450,7 +1450,7 @@ export default function HomeDashboard({
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">{dailyMixMeta.mix1.description}</p>
                 </div>
                 {/* Daily Mix 2 */}
-                <div onClick={() => { handleSelectCurated("made-daily-mix-2"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
+                <div onClick={() => { handleSelectCurated("made-daily-mix-2"); setShowAllCategory(null); }} className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-sm p-4 transition duration-300 rounded-2xl cursor-pointer border border-white/[0.06] hover:border-white/[0.15] group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                     <img src={getCuratedCover("made-daily-mix-2")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
@@ -1458,7 +1458,7 @@ export default function HomeDashboard({
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">{dailyMixMeta.mix2.description}</p>
                 </div>
                 {/* Synthpop Dreams */}
-                <div onClick={() => { handleSelectCurated("genre-synthpop"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
+                <div onClick={() => { handleSelectCurated("genre-synthpop"); setShowAllCategory(null); }} className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-sm p-4 transition duration-300 rounded-2xl cursor-pointer border border-white/[0.06] hover:border-white/[0.15] group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                     <img src={getCuratedCover("genre-synthpop")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
@@ -1466,7 +1466,7 @@ export default function HomeDashboard({
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">Retro synths, neon pads, driving basslines.</p>
                 </div>
                 {/* Midnight Lo-Fi */}
-                <div onClick={() => { handleSelectCurated("genre-lofi"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
+                <div onClick={() => { handleSelectCurated("genre-lofi"); setShowAllCategory(null); }} className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-sm p-4 transition duration-300 rounded-2xl cursor-pointer border border-white/[0.06] hover:border-white/[0.15] group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                     <img src={getCuratedCover("genre-lofi")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
@@ -1474,7 +1474,7 @@ export default function HomeDashboard({
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">Dusty beats and smooth jazz chords.</p>
                 </div>
                 {/* Power Run */}
-                <div onClick={() => { handleSelectCurated("genre-workout"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
+                <div onClick={() => { handleSelectCurated("genre-workout"); setShowAllCategory(null); }} className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-sm p-4 transition duration-300 rounded-2xl cursor-pointer border border-white/[0.06] hover:border-white/[0.15] group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                     <img src={getCuratedCover("genre-workout")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
@@ -1482,7 +1482,7 @@ export default function HomeDashboard({
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">High-bpm workout electronic tracks.</p>
                 </div>
                 {/* Acoustic sunsets */}
-                <div onClick={() => { handleSelectCurated("genre-acoustic"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
+                <div onClick={() => { handleSelectCurated("genre-acoustic"); setShowAllCategory(null); }} className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-sm p-4 transition duration-300 rounded-2xl cursor-pointer border border-white/[0.06] hover:border-white/[0.15] group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square">
                     <img src={getCuratedCover("genre-acoustic")} alt="" className="w-full h-full object-cover group-hover:scale-105 transition duration-500" referrerPolicy="no-referrer" />
                   </div>
@@ -1490,7 +1490,7 @@ export default function HomeDashboard({
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">Gentle acoustic guitars and peaceful folk tunes.</p>
                 </div>
                 {/* Regional Hindi */}
-                <div onClick={() => { handleSelectCurated("latest-hindi"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
+                <div onClick={() => { handleSelectCurated("latest-hindi"); setShowAllCategory(null); }} className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-sm p-4 transition duration-300 rounded-2xl cursor-pointer border border-white/[0.06] hover:border-white/[0.15] group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square bg-gradient-to-br from-red-650 to-orange-850 p-4 flex flex-col justify-between">
                     <span className="text-[9px] font-mono font-black text-zinc-300">BOLLYWOOD</span>
                     <span className="text-xl font-black text-white">Latest Hindi</span>
@@ -1499,7 +1499,7 @@ export default function HomeDashboard({
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">Fresh Hindi and Bollywood tunes.</p>
                 </div>
                 {/* Regional Tamil */}
-                <div onClick={() => { handleSelectCurated("latest-tamil"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
+                <div onClick={() => { handleSelectCurated("latest-tamil"); setShowAllCategory(null); }} className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-sm p-4 transition duration-300 rounded-2xl cursor-pointer border border-white/[0.06] hover:border-white/[0.15] group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square bg-gradient-to-br from-indigo-700 to-indigo-900 p-4 flex flex-col justify-between">
                     <span className="text-[9px] font-mono font-black text-zinc-300">KOLLYWOOD</span>
                     <span className="text-xl font-black text-white">Latest Tamil</span>
@@ -1508,7 +1508,7 @@ export default function HomeDashboard({
                   <p className="text-[11px] text-zinc-500 line-clamp-2 mt-1 leading-normal">The latest tracks from Kollywood.</p>
                 </div>
                 {/* Regional Malayalam */}
-                <div onClick={() => { handleSelectCurated("latest-malayalam"); setShowAllCategory(null); }} className="bg-zinc-900/40 hover:bg-zinc-800/60 p-4 transition duration-300 rounded-xl cursor-pointer border border-zinc-850 hover:border-zinc-700/30 group">
+                <div onClick={() => { handleSelectCurated("latest-malayalam"); setShowAllCategory(null); }} className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-sm p-4 transition duration-300 rounded-2xl cursor-pointer border border-white/[0.06] hover:border-white/[0.15] group">
                   <div className="relative overflow-hidden rounded-lg shadow-md mb-4 aspect-square bg-gradient-to-br from-rose-700 to-rose-900 p-4 flex flex-col justify-between">
                     <span className="text-[9px] font-mono font-black text-zinc-300">MOLLYWOOD</span>
                     <span className="text-xl font-black text-white">Latest Malayalam</span>

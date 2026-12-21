@@ -336,7 +336,7 @@ export default function SearchDashboard({
   const hasAnyResults = visibleResults.length > 0 || albumResults.length > 0 || artistResults.length > 0 || userResults.length > 0;
 
   return (
-    <div id="search-dashboard" className="flex-1 overflow-y-auto p-6 text-white bg-zinc-900 select-none relative custom-scrollbar">
+    <div id="search-dashboard" className="flex-1 overflow-y-auto p-6 text-white bg-black select-none relative custom-scrollbar">
       
       {/* Dynamic Ambient Backdrop Glow */}
       {currentTrack && (
@@ -481,7 +481,7 @@ export default function SearchDashboard({
                               onTrackSelect(tr, visibleResults);
                             }
                           }}
-                          className="bg-zinc-900/50 hover:bg-zinc-800/70 border border-zinc-800/60 hover:border-zinc-700/80 p-6 rounded-2xl flex flex-col justify-between flex-1 relative group cursor-pointer transition duration-300 shadow-xl"
+                          className="bg-white/[0.04] hover:bg-white/[0.08] backdrop-blur-md border border-white/[0.08] hover:border-white/[0.16] p-6 rounded-2xl flex flex-col justify-between flex-1 relative group cursor-pointer transition duration-300 shadow-2xl"
                         >
                           <div className="flex flex-col gap-4">
                             <div className={`w-28 h-28 overflow-hidden shadow-2xl shrink-0 bg-zinc-800 border border-zinc-700/30 ${
@@ -556,7 +556,7 @@ export default function SearchDashboard({
                             </button>
                           )}
                         </div>
-                        <div className="bg-zinc-900/30 border border-zinc-800/40 rounded-2xl p-2.5 flex flex-col gap-1">
+                        <div className="bg-white/[0.03] backdrop-blur-md border border-white/[0.07] rounded-2xl p-2.5 flex flex-col gap-1">
                           {visibleResults.slice(0, 4).map((track, idx) => (
                             <TrackRow
                               key={track.id + "-" + idx}
@@ -662,7 +662,7 @@ export default function SearchDashboard({
               {/* VIEW: "TRACKS" (Full Songs View)                         */}
               {/* ========================================================= */}
               {activeCategory === "tracks" && (
-                <div className="bg-zinc-900/40 border border-zinc-800/40 rounded-2xl p-5 shadow">
+                <div className="bg-white/[0.03] backdrop-blur-md border border-white/[0.07] rounded-2xl p-5 shadow">
                   <div className="flex items-center justify-between mb-4">
                     <h4 className="text-xl font-extrabold text-white">All Songs ({visibleResults.length})</h4>
                     <button
@@ -906,7 +906,7 @@ function TrackRow({
 }) {
   return (
     <div
-      className={`flex items-center gap-3 sm:gap-4 p-2.5 rounded-xl hover:bg-zinc-800/40 transition border-b border-zinc-900/40 last:border-0 group ${
+      className={`flex items-center gap-3 sm:gap-4 p-2.5 rounded-xl hover:bg-white/[0.06] transition border-b border-white/[0.04] last:border-0 group ${
         isSelected ? "bg-zinc-800/30 text-violet-400" : ""
       }`}
     >
@@ -1022,7 +1022,7 @@ function AlbumCard({
   return (
     <div
       onClick={onClick}
-      className="bg-zinc-900/50 hover:bg-zinc-800/70 border border-zinc-800/50 hover:border-zinc-700/80 p-3.5 rounded-2xl flex flex-col gap-3 transition duration-300 cursor-pointer select-none group shadow-lg"
+      className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-md border border-white/[0.07] hover:border-white/[0.16] p-3.5 rounded-2xl flex flex-col gap-3 transition duration-300 cursor-pointer select-none group shadow-lg"
     >
       <div className="w-full aspect-square rounded-xl overflow-hidden bg-zinc-800 shadow-md relative group-hover:shadow-violet-950/30">
         <img
@@ -1070,7 +1070,7 @@ function ArtistCard({
   return (
     <div
       onClick={onClick}
-      className="bg-zinc-900/50 hover:bg-zinc-800/70 border border-zinc-800/50 hover:border-zinc-700/80 p-4 rounded-2xl flex flex-col items-center text-center gap-3 transition duration-300 cursor-pointer select-none group shadow-lg"
+      className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-md border border-white/[0.07] hover:border-white/[0.16] p-4 rounded-2xl flex flex-col items-center text-center gap-3 transition duration-300 cursor-pointer select-none group shadow-lg"
     >
       <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full overflow-hidden bg-zinc-800 shadow-md border-2 border-zinc-700/40 group-hover:border-violet-500/60 transition duration-300 shrink-0">
         {artist.image ? (
@@ -1108,7 +1108,7 @@ function UserProfileCard({
   return (
     <div
       onClick={onClick}
-      className="bg-zinc-900/50 hover:bg-zinc-800/70 border border-zinc-800/50 hover:border-zinc-700/80 p-4 rounded-2xl flex flex-col items-center text-center gap-3 transition cursor-pointer select-none group hover:scale-[1.02] duration-200 shadow-lg"
+      className="bg-white/[0.035] hover:bg-white/[0.08] backdrop-blur-md border border-white/[0.07] hover:border-white/[0.16] p-4 rounded-2xl flex flex-col items-center text-center gap-3 transition cursor-pointer select-none group hover:scale-[1.02] duration-200 shadow-lg"
     >
       <div className="w-16 h-16 rounded-full overflow-hidden border border-zinc-800 bg-zinc-900 flex items-center justify-center shrink-0 text-2xl relative shadow-md">
         {user.avatar && user.avatar.startsWith("data:image") ? (

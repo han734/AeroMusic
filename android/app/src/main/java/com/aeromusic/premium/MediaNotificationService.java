@@ -213,7 +213,11 @@ public class MediaNotificationService extends Service implements AudioManager.On
         exoPlayer.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int playbackState) {
-                if (playbackState == Player.STATE_READY) {
+                if (playbackState == Player.STATE_BUFFERING) {
+                    if (!currentUrl.isEmpty()) {
+                        broadcastAction("buffering");
+                    }
+                } else if (playbackState == Player.STATE_READY) {
                     isPrepared = true;
                     long dur = exoPlayer.getDuration();
                     if (dur != C.TIME_UNSET && dur > 0) {

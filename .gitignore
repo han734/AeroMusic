@@ -25,3 +25,10 @@ electron-admin-preload.cjs
 electron-builder-admin.json
 public/admin.html
 
+# Sensitive runtime user data
+data/users.json
+data/sessions.json
+data/tickets.json
+data/sync_meta.json
+data/offline-audio/
+

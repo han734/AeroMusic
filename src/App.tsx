@@ -1,16 +1,12 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from "react";
 import { registerPlugin, Capacitor } from "@capacitor/core";
 import { App as CapApp } from "@capacitor/app";
 import Sidebar from "./components/Sidebar";
 import MobileNav from "./components/MobileNav";
 import HomeDashboard from "./components/HomeDashboard";
 import SearchDashboard from "./components/SearchDashboard";
-import LyricsAnalyzer from "./components/LyricsAnalyzer";
-import SpotifyImporter from "./components/SpotifyImporter";
-import SettingsPanel from "./components/SettingsPanel";
 import MusicPlayerBar from "./components/MusicPlayerBar";
 import YoutubeStreamPlayer from "./components/YoutubeStreamPlayer";
-import ListeningRoom from "./components/ListeningRoom";
 import MyLibrary from "./components/MyLibrary";
 import MiniPlayer from "./components/MiniPlayer";
 import ExtendedPlayer from "./components/ExtendedPlayer";
@@ -20,10 +16,26 @@ import AlbumView from "./components/AlbumView";
 import GlobalHeader from "./components/GlobalHeader";
 import LandingPage from "./components/LandingPage";
 import UserProfileView from "./components/UserProfileView";
-import AeroWrapped from "./components/AeroWrapped";
-import RadioHub, { FmStation } from "./components/RadioHub";
-import FmExtendedPlayer from "./components/FmExtendedPlayer";
-import FmIdentifyModal from "./components/FmIdentifyModal";
+import type { FmStation } from "./components/RadioHub";
+
+// Lazy-loaded heavy tabs and modals to shrink the initial JS bundle
+const LyricsAnalyzer = lazy(() => import("./components/LyricsAnalyzer"));
+const SpotifyImporter = lazy(() => import("./components/SpotifyImporter"));
+const SettingsPanel = lazy(() => import("./components/SettingsPanel"));
+const ListeningRoom = lazy(() => import("./components/ListeningRoom"));
+const AeroWrapped = lazy(() => import("./components/AeroWrapped"));
+const RadioHub = lazy(() => import("./components/RadioHub"));
+const FmExtendedPlayer = lazy(() => import("./components/FmExtendedPlayer"));
+const FmIdentifyModal = lazy(() => import("./components/FmIdentifyModal"));
+
+function TabLoadingFallback() {
+  return (
+    <div className="flex flex-col items-center justify-center min-h-[50vh] gap-3 text-white/50">
+      <Loader2 className="w-6 h-6 animate-spin text-white/70" />
+      <span className="text-xs font-medium tracking-wider uppercase">Loading...</span>
+    </div>
+  );
+}
 import { AnimatePresence } from "motion/react";
 import Hls from "hls.js";
 import ShareSongModal from "./components/ShareSongModal";
@@ -91,6 +103,7 @@ const MediaNotification = registerPlugin<{
     position?: number;
     url?: string;
     seekTo?: number;
+    volume?: number;
   }): Promise<void>;
   dismiss(): Promise<void>;
   minimizeApp(): Promise<void>;
@@ -1696,9 +1709,21 @@ export default function App() {
       fmAudioRef.current.removeAttribute("src");
       fmAudioRef.current.load();
     }
+    if (Capacitor.isNativePlatform() && (isFmPlaying || isFmBuffering) && activeFm) {
+      MediaNotification.update({
+        title: activeFm.name || "Live FM Radio",
+        artist: `${activeFm.country || "Global"} • ${activeFm.genre || "Live FM"}`,
+        album: "AeroMusic Live FM",
+        artwork: activeFm.logo || "",
+        isPlaying: false,
+        url: activeFm.streamUrl,
+        duration: 0,
+        position: 0,
+      }).catch(() => {});
+    }
     setIsFmPlaying(false);
     setIsFmBuffering(false);
-  }, []);
+  }, [activeFm, isFmPlaying, isFmBuffering]);
 
   const playFmStation = useCallback(async (station: FmStation) => {
     if (activeFm?.id === station.id && (isFmPlaying || isFmBuffering)) {
@@ -1710,6 +1735,30 @@ export default function App() {
     setActiveFm(station);
     setFmError(null);
     setIsFmBuffering(true);
+
+    // On Android, route ALL Live FM streams (MP3/AAC + HLS .m3u8) directly through
+    // MediaNotificationService's Media3 ExoPlayer for rock-solid background playback.
+    if (Capacitor.isNativePlatform()) {
+      try {
+        await MediaNotification.update({
+          title: station.name || "Live FM Radio",
+          artist: `${station.country || "Global"} • ${station.genre || "Live FM"}`,
+          album: "AeroMusic Live FM",
+          artwork: station.logo || "",
+          isPlaying: true,
+          url: station.streamUrl,
+          volume: fmMuted ? 0 : fmVolume,
+          duration: 0,
+          position: 0,
+        });
+        setIsFmPlaying(true);
+      } catch (e: any) {
+        setFmError(`"${station.name}" stream could not start on Android.`);
+        setIsFmPlaying(false);
+        setIsFmBuffering(false);
+      }
+      return;
+    }
 
     const audio = fmAudioRef.current;
     if (!audio) {
@@ -1847,10 +1896,24 @@ export default function App() {
   }, [fmStationsList, activeFm, playFmStation]);
 
   useEffect(() => {
+    const vol = fmMuted ? 0 : fmVolume;
     if (fmAudioRef.current) {
-      fmAudioRef.current.volume = fmMuted ? 0 : fmVolume;
+      fmAudioRef.current.volume = vol;
     }
-  }, [fmVolume, fmMuted]);
+    if (Capacitor.isNativePlatform() && activeFm && (isFmPlaying || isFmBuffering)) {
+      MediaNotification.update({
+        title: activeFm.name || "Live FM Radio",
+        artist: `${activeFm.country || "Global"} • ${activeFm.genre || "Live FM"}`,
+        album: "AeroMusic Live FM",
+        artwork: activeFm.logo || "",
+        isPlaying: isFmPlaying,
+        url: activeFm.streamUrl,
+        volume: vol,
+        duration: 0,
+        position: 0,
+      }).catch(() => {});
+    }
+  }, [fmVolume, fmMuted, activeFm, isFmPlaying, isFmBuffering]);
 
   useEffect(() => {
     if (isPlaying && isFmPlaying) {
@@ -2252,7 +2315,8 @@ export default function App() {
           album: "AeroMusic Live FM",
           artwork: activeFm.logo || "",
           isPlaying: true,
-          url: "__WEBVIEW__",
+          url: activeFm.streamUrl || "__WEBVIEW__",
+          volume: fmMuted ? 0 : fmVolume,
           duration: 0,
           position: 0,
         }).catch((e: any) => console.warn("Native Live FM MediaNotification update failed:", e));
@@ -2355,7 +2419,23 @@ export default function App() {
 
   useEffect(() => {
     mediaActionHandlerRef.current = (data) => {
-      if (isFmPlaying) {
+      if (isFmPlaying || isFmBuffering) {
+        if (data.action === "prepared") {
+          setIsFmBuffering(false);
+          setIsFmPlaying(true);
+          setFmError(null);
+          return;
+        }
+        if (data.action === "buffering") {
+          setIsFmBuffering(true);
+          return;
+        }
+        if (data.action === "error") {
+          setIsFmBuffering(false);
+          setIsFmPlaying(false);
+          setFmError(`"${activeFm?.name || "Station"}" stream is currently unavailable.`);
+          return;
+        }
         if (data.action === "pause" || data.action === "stop") { stopFmPlayback(); return; }
         if (data.action === "play") return;
       }
@@ -2369,7 +2449,7 @@ export default function App() {
       if (data.action === "prev")  handlePrevious();
       if (data.action === "seek" && data.position !== undefined) handleSeek(data.position);
     };
-  }, [handlePrevious, handleNext, currentTrack, activeRoomId, isHost, handleBroadcastPlayback, handleSeek, isFmPlaying, isPlaying, activeFm, playFmStation, stopFmPlayback]);
+  }, [handlePrevious, handleNext, currentTrack, activeRoomId, isHost, handleBroadcastPlayback, handleSeek, isFmPlaying, isFmBuffering, isPlaying, activeFm, playFmStation, stopFmPlayback]);
 
   useEffect(() => {
     // Register the native listener ONCE — delegate to the ref for the actual logic
@@ -2769,26 +2849,30 @@ export default function App() {
           )}
 
           {activeTab === "lyrics" && (isElectron || Capacitor.isNativePlatform()) && (
-            <LyricsAnalyzer 
-              currentTrack={currentTrack} 
-              currentTime={progress}
-              duration={duration}
-              onSeek={handleSeek}
-            />
+            <Suspense fallback={<TabLoadingFallback />}>
+              <LyricsAnalyzer 
+                currentTrack={currentTrack} 
+                currentTime={progress}
+                duration={duration}
+                onSeek={handleSeek}
+              />
+            </Suspense>
           )}
 
           {activeTab === "spotify-import" && (isElectron || Capacitor.isNativePlatform()) && (
-            <SpotifyImporter
-              onAddPlaylist={handleAddPlaylist}
-              onTrackSelect={handleTrackSelect}
-              likedTracks={likedTracks}
-              onToggleLike={handleToggleLike}
-              downloadedTracks={downloadedTracks}
-              onDownloadTrack={handleDownloadTrack}
-              onArtistClick={handleArtistClick}
-              onAlbumClick={handleAlbumClick}
-              currentTrack={currentTrack}
-            />
+            <Suspense fallback={<TabLoadingFallback />}>
+              <SpotifyImporter
+                onAddPlaylist={handleAddPlaylist}
+                onTrackSelect={handleTrackSelect}
+                likedTracks={likedTracks}
+                onToggleLike={handleToggleLike}
+                downloadedTracks={downloadedTracks}
+                onDownloadTrack={handleDownloadTrack}
+                onArtistClick={handleArtistClick}
+                onAlbumClick={handleAlbumClick}
+                currentTrack={currentTrack}
+              />
+            </Suspense>
           )}
 
           {activeTab === "library" && (
@@ -2815,66 +2899,72 @@ export default function App() {
           )}
 
           {activeTab === "radio" && (
-            <RadioHub
-              currentTrack={currentTrack}
-              onTrackSelect={handleTrackSelect}
-              likedTracks={likedTracks}
-              onToggleLike={handleToggleLike}
-              recentTracks={tracksContext.slice(0, 15)}
-              topArtists={Object.entries(currentUser?.listeningStats?.artistPlays || {})
-                .sort((a, b) => Number(b[1]) - Number(a[1]))
-                .slice(0, 6)
-                .map(([name]) => name)}
-              topGenres={Object.entries(currentUser?.listeningStats?.genrePlays || {})
-                .sort((a, b) => Number(b[1]) - Number(a[1]))
-                .slice(0, 4)
-                .map(([name]) => name)}
-              allowExplicit={getAllowExplicitContent()}
-              activeFm={activeFm}
-              isFmPlaying={isFmPlaying}
-              isFmBuffering={isFmBuffering}
-              fmError={fmError}
-              fmCorsBlockedIds={fmCorsBlockedIds}
-              isWebOnly={!isElectron && !Capacitor.isNativePlatform()}
-              fmVolume={fmVolume}
-              fmMuted={fmMuted}
-              onSetFmError={setFmError}
-              onSetFmVolume={setFmVolume}
-              onToggleFmMute={() => setFmMuted((m) => !m)}
-              onPlayFmStation={playFmStation}
-              onStopFmPlayback={stopFmPlayback}
-              onOpenFmExtended={() => setIsFmExtendedOpen(true)}
-              onIdentifyFm={() => setIsFmIdentifyOpen(true)}
-              onFmStationsChange={setFmStationsList}
-            />
+            <Suspense fallback={<TabLoadingFallback />}>
+              <RadioHub
+                currentTrack={currentTrack}
+                onTrackSelect={handleTrackSelect}
+                likedTracks={likedTracks}
+                onToggleLike={handleToggleLike}
+                recentTracks={tracksContext.slice(0, 15)}
+                topArtists={Object.entries(currentUser?.listeningStats?.artistPlays || {})
+                  .sort((a, b) => Number(b[1]) - Number(a[1]))
+                  .slice(0, 6)
+                  .map(([name]) => name)}
+                topGenres={Object.entries(currentUser?.listeningStats?.genrePlays || {})
+                  .sort((a, b) => Number(b[1]) - Number(a[1]))
+                  .slice(0, 4)
+                  .map(([name]) => name)}
+                allowExplicit={getAllowExplicitContent()}
+                activeFm={activeFm}
+                isFmPlaying={isFmPlaying}
+                isFmBuffering={isFmBuffering}
+                fmError={fmError}
+                fmCorsBlockedIds={fmCorsBlockedIds}
+                isWebOnly={!isElectron && !Capacitor.isNativePlatform()}
+                fmVolume={fmVolume}
+                fmMuted={fmMuted}
+                onSetFmError={setFmError}
+                onSetFmVolume={setFmVolume}
+                onToggleFmMute={() => setFmMuted((m) => !m)}
+                onPlayFmStation={playFmStation}
+                onStopFmPlayback={stopFmPlayback}
+                onOpenFmExtended={() => setIsFmExtendedOpen(true)}
+                onIdentifyFm={() => setIsFmIdentifyOpen(true)}
+                onFmStationsChange={setFmStationsList}
+              />
+            </Suspense>
           )}
 
           {activeTab === "wrapped" && (isElectron || Capacitor.isNativePlatform()) && (
-            <AeroWrapped
-              onTrackSelect={handleTrackSelect}
-              tracksContext={tracksContext}
-              currentTrack={currentTrack}
-              isPlaying={isPlaying}
-              onPlayPauseToggle={handlePlayPauseToggle}
-              currentUser={currentUser}
-            />
+            <Suspense fallback={<TabLoadingFallback />}>
+              <AeroWrapped
+                onTrackSelect={handleTrackSelect}
+                tracksContext={tracksContext}
+                currentTrack={currentTrack}
+                isPlaying={isPlaying}
+                onPlayPauseToggle={handlePlayPauseToggle}
+                currentUser={currentUser}
+              />
+            </Suspense>
           )}
 
 
           {activeTab === "settings" && (
-            <SettingsPanel
-              currentUser={currentUser}
-              onLoginSuccess={handleLoginSuccess}
-              onLogout={handleLogout}
-              theme={theme}
-              onThemeChange={setTheme}
-              onOpenSupportModal={(tab) => {
-                if (tab) setSupportModalTab(tab);
-                setShowSupportModal(true);
-              }}
-              supportTickets={myTickets}
-              onRefreshTickets={fetchMyTickets}
-            />
+            <Suspense fallback={<TabLoadingFallback />}>
+              <SettingsPanel
+                currentUser={currentUser}
+                onLoginSuccess={handleLoginSuccess}
+                onLogout={handleLogout}
+                theme={theme}
+                onThemeChange={setTheme}
+                onOpenSupportModal={(tab) => {
+                  if (tab) setSupportModalTab(tab);
+                  setShowSupportModal(true);
+                }}
+                supportTickets={myTickets}
+                onRefreshTickets={fetchMyTickets}
+              />
+            </Suspense>
           )}
 
           {activeTab === "user-profile" && selectedProfileUsername && (
@@ -2889,27 +2979,29 @@ export default function App() {
           )}
 
           {activeTab === "listening-room" && (isElectron || Capacitor.isNativePlatform()) && (
-            <ListeningRoom
-              currentTrack={currentTrack}
-              isPlaying={isPlaying}
-              progress={progress}
-              catalog={catalog}
-              onTrackSelect={handleTrackSelect}
-              onPlayPauseToggle={handlePlayPauseToggle}
-              onSeek={handleSeek}
-              activeRoomId={activeRoomId}
-              roomMembers={roomMembers}
-              roomMessages={roomMessages}
-              isConnecting={isConnecting}
-              isHost={isHost}
-              onJoinRoom={handleJoinRoom}
-              onLeaveRoom={handleLeaveRoom}
-              onSendMessage={handleSendMessage}
-              onBroadcastPlayback={handleBroadcastPlayback}
-              onRequestSync={handleRequestSync}
-              lastRemoteSync={lastRemoteSync}
-              roomError={roomError}
-            />
+            <Suspense fallback={<TabLoadingFallback />}>
+              <ListeningRoom
+                currentTrack={currentTrack}
+                isPlaying={isPlaying}
+                progress={progress}
+                catalog={catalog}
+                onTrackSelect={handleTrackSelect}
+                onPlayPauseToggle={handlePlayPauseToggle}
+                onSeek={handleSeek}
+                activeRoomId={activeRoomId}
+                roomMembers={roomMembers}
+                roomMessages={roomMessages}
+                isConnecting={isConnecting}
+                isHost={isHost}
+                onJoinRoom={handleJoinRoom}
+                onLeaveRoom={handleLeaveRoom}
+                onSendMessage={handleSendMessage}
+                onBroadcastPlayback={handleBroadcastPlayback}
+                onRequestSync={handleRequestSync}
+                lastRemoteSync={lastRemoteSync}
+                roomError={roomError}
+              />
+            </Suspense>
           )}
 
           {activeTab === "artist" && selectedArtistName && (
@@ -3111,41 +3203,45 @@ export default function App() {
       {/* Render Immersive Extended FM Radio Player Overlay */}
       <AnimatePresence>
         {isFmExtendedOpen && activeFm && (
-          <FmExtendedPlayer
-            station={activeFm}
-            isPlaying={isFmPlaying}
-            isBuffering={isFmBuffering}
-            error={fmError}
-            volume={fmVolume}
-            muted={fmMuted}
-            hasMultipleStations={fmStationsList.length > 1}
-            onPlayToggle={() => playFmStation(activeFm)}
-            onStop={stopFmPlayback}
-            onNext={handleFmNext}
-            onPrevious={handleFmPrevious}
-            onVolumeChange={(v) => setFmVolume(v)}
-            onToggleMute={() => setFmMuted((m) => !m)}
-            onIdentify={() => setIsFmIdentifyOpen(true)}
-            onOpenDirectory={() => setActiveTab("radio")}
-            onClose={() => setIsFmExtendedOpen(false)}
-          />
+          <Suspense fallback={null}>
+            <FmExtendedPlayer
+              station={activeFm}
+              isPlaying={isFmPlaying}
+              isBuffering={isFmBuffering}
+              error={fmError}
+              volume={fmVolume}
+              muted={fmMuted}
+              hasMultipleStations={fmStationsList.length > 1}
+              onPlayToggle={() => playFmStation(activeFm)}
+              onStop={stopFmPlayback}
+              onNext={handleFmNext}
+              onPrevious={handleFmPrevious}
+              onVolumeChange={(v) => setFmVolume(v)}
+              onToggleMute={() => setFmMuted((m) => !m)}
+              onIdentify={() => setIsFmIdentifyOpen(true)}
+              onOpenDirectory={() => setActiveTab("radio")}
+              onClose={() => setIsFmExtendedOpen(false)}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 
       {/* Render Hybrid FM Song Identifier Modal */}
       <AnimatePresence>
         {isFmIdentifyOpen && activeFm && (
-          <FmIdentifyModal
-            station={activeFm}
-            likedTracks={likedTracks}
-            onToggleLike={handleToggleLike}
-            onPlayTrack={(track, context) => {
-              stopFmPlayback();
-              setIsFmExtendedOpen(false);
-              handleTrackSelect(track, context);
-            }}
-            onClose={() => setIsFmIdentifyOpen(false)}
-          />
+          <Suspense fallback={null}>
+            <FmIdentifyModal
+              station={activeFm}
+              likedTracks={likedTracks}
+              onToggleLike={handleToggleLike}
+              onPlayTrack={(track, context) => {
+                stopFmPlayback();
+                setIsFmExtendedOpen(false);
+                handleTrackSelect(track, context);
+              }}
+              onClose={() => setIsFmIdentifyOpen(false)}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
 

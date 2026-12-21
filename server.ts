@@ -101,6 +101,90 @@ app.use((req, res, next) => {
   next();
 });
 
+// Lightweight in-memory rate limiter for sensitive / expensive endpoints
+function createRateLimiter(windowMs: number, maxRequests: number, label: string) {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+  const cleanupTimer = setInterval(() => {
+    const now = Date.now();
+    for (const [key, entry] of hits.entries()) {
+      if (now >= entry.resetAt) hits.delete(key);
+    }
+  }, Math.max(windowMs, 60_000));
+  if (typeof cleanupTimer.unref === "function") cleanupTimer.unref();
+
+  return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const forwarded = req.headers["x-forwarded-for"];
+    const clientIp = (Array.isArray(forwarded) ? forwarded[0] : String(forwarded || ""))
+      .split(",")[0]
+      .trim() || req.socket.remoteAddress || "unknown";
+    const now = Date.now();
+    const entry = hits.get(clientIp);
+    if (!entry || now >= entry.resetAt) {
+      hits.set(clientIp, { count: 1, resetAt: now + windowMs });
+      return next();
+    }
+    if (entry.count >= maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+      res.setHeader("Retry-After", String(retryAfterSec));
+      return res.status(429).json({
+        success: false,
+        error: `Too many requests to ${label}. Please wait ${retryAfterSec}s and try again.`
+      });
+    }
+    entry.count += 1;
+    next();
+  };
+}
+
+app.use("/api/auth/login", createRateLimiter(15 * 60_000, 20, "login"));
+app.use("/api/admin/login", createRateLimiter(15 * 60_000, 10, "admin login"));
+app.use("/api/radio/identify", createRateLimiter(60_000, 20, "radio song identifier"));
+app.use("/api/import-tracks", createRateLimiter(60_000, 10, "playlist importer"));
+
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function isSafeExternalHttpUrl(rawUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host || host === "localhost" || host === "0.0.0.0" || host.endsWith(".local") || host.endsWith(".internal")) {
+    return false;
+  }
+  // IPv6 loopback / link-local / unique local / IPv4-mapped private ranges
+  if (
+    host === "::1" ||
+    host.startsWith("fe80:") ||
+    host.startsWith("fc") ||
+    host.startsWith("fd") ||
+    host.startsWith("::ffff:127.") ||
+    host.startsWith("::ffff:10.") ||
+    host.startsWith("::ffff:192.168.") ||
+    host.startsWith("::ffff:169.254.")
+  ) {
+    return false;
+  }
+  // IPv4 private / loopback / link-local / unspecified ranges
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 0 || a === 10 || a === 127) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && b === 168) return false;
+  }
+  return true;
+}
+
 const richBackupsPool = [
   { id: "fHI8X4OXluQ", title: "Blinding Lights", artist: "The Weeknd", album: "After Hours", duration: "3:21", genre: "Pop" },
   { id: "H5v3kku4y6Q", title: "As It Was", artist: "Harry Styles", album: "Harry's House", duration: "2:47", genre: "Indie Pop" },
@@ -1757,10 +1841,12 @@ app.get("/api/stream/:id", async (req, res) => {
       const { Readable } = await import("stream");
       // @ts-ignore
       const nodeStream = Readable.fromWeb(response.body as any);
-      req.on("close", () => {
-        try {
-          nodeStream.destroy();
-        } catch (_) {}
+      res.on("close", () => {
+        if (!res.writableEnded) {
+          try {
+            nodeStream.destroy();
+          } catch (_) {}
+        }
       });
       nodeStream.on("error", (streamErr: any) => {
         console.warn("[stream] Upstream stream error:", streamErr?.message || streamErr);
@@ -2643,7 +2729,7 @@ function cleanIcyTitle(raw: string, stationName = ""): string {
 }
 
 async function extractIcyStreamTitle(streamUrl: string, stationName = ""): Promise<string | null> {
-  if (!/^https?:\/\//i.test(streamUrl) || streamUrl.toLowerCase().includes(".m3u8")) {
+  if (!isSafeExternalHttpUrl(streamUrl) || streamUrl.toLowerCase().includes(".m3u8")) {
     return null;
   }
   const controller = new AbortController();
@@ -2727,6 +2813,7 @@ async function fingerprintStreamWithAudD(
   streamUrl: string,
   apiToken: string
 ): Promise<{ title: string; artist: string; album?: string } | null> {
+  if (!isSafeExternalHttpUrl(streamUrl)) return null;
   const ffmpegPath = findFfmpegBinary() || "ffmpeg";
   try {
     const audioBuffer = await new Promise<Buffer | null>((resolve) => {
@@ -2797,7 +2884,7 @@ app.post("/api/radio/identify", async (req, res) => {
   const stationName = String(req.body?.stationName || "").trim();
   const auddToken = (process.env.AUDD_API_TOKEN || "").trim();
 
-  if (!streamUrl || !/^https?:\/\//i.test(streamUrl)) {
+  if (!streamUrl || !isSafeExternalHttpUrl(streamUrl)) {
     return res.status(400).json({ success: false, error: "Valid streamUrl is required." });
   }
 
@@ -4543,8 +4630,30 @@ async function _legacyWriteSessionsUnused(sessions: any[]) {
   await Promise.allSettled([supPromise, gistPromise]);
 }
 
+const PBKDF2_ITERATIONS_V2 = 100_000;
+const PBKDF2_ITERATIONS_LEGACY = 10_000;
+
 function hashPassword(password: string, salt: string): string {
-  return crypto.pbkdf2Sync(password, salt, 10000, 64, "sha512").toString("hex");
+  const derived = crypto.pbkdf2Sync(password, salt, PBKDF2_ITERATIONS_V2, 64, "sha512").toString("hex");
+  return `v2$${PBKDF2_ITERATIONS_V2}$${derived}`;
+}
+
+function verifyPassword(password: string, salt: string, storedHash: string): { valid: boolean; needsUpgrade: boolean } {
+  if (typeof storedHash !== "string" || !salt) return { valid: false, needsUpgrade: false };
+  if (storedHash.startsWith("v2$")) {
+    const parts = storedHash.split("$");
+    const iterations = parseInt(parts[1], 10);
+    const expectedHex = parts[2] || "";
+    if (!Number.isFinite(iterations) || iterations < PBKDF2_ITERATIONS_LEGACY || !expectedHex) {
+      return { valid: false, needsUpgrade: false };
+    }
+    const candidateHex = crypto.pbkdf2Sync(password, salt, iterations, 64, "sha512").toString("hex");
+    return { valid: timingSafeEqualStr(candidateHex, expectedHex), needsUpgrade: iterations < PBKDF2_ITERATIONS_V2 };
+  }
+  // Legacy 10,000-iteration raw hex hash
+  const legacyHex = crypto.pbkdf2Sync(password, salt, PBKDF2_ITERATIONS_LEGACY, 64, "sha512").toString("hex");
+  const valid = timingSafeEqualStr(legacyHex, storedHash);
+  return { valid, needsUpgrade: valid };
 }
 
 function getEffectiveUserTier(username: string, storedTier: string | undefined): string {
@@ -4639,9 +4748,13 @@ app.post("/api/auth/login", async (req, res) => {
     });
   }
 
-  const testHash = hashPassword(password, user.salt);
-  if (testHash !== user.hash) {
+  const pwCheck = verifyPassword(password, user.salt, user.hash);
+  if (!pwCheck.valid) {
     return res.status(401).json({ success: false, error: "Invalid username or password." });
+  }
+  if (pwCheck.needsUpgrade) {
+    user.hash = hashPassword(password, user.salt);
+    upsertUser(user).catch((err) => console.warn("Background password hash upgrade failed:", err));
   }
 
   // Create a session token
@@ -4878,15 +4991,29 @@ app.get("/api/users/profile/:username", async (req, res) => {
 });
 
 // Admin Console Endpoints
+const ADMIN_SESSION_TTL_MS = 24 * 3600_000;
 const adminSessions: { token: string; createdAt: number }[] = [];
 
+function pruneExpiredAdminSessions(now = Date.now()) {
+  for (let i = adminSessions.length - 1; i >= 0; i--) {
+    if (now - adminSessions[i].createdAt >= ADMIN_SESSION_TTL_MS) {
+      adminSessions.splice(i, 1);
+    }
+  }
+}
+
 app.post("/api/admin/login", (req, res) => {
-  const { password } = req.body;
-  // Default admin console password is set to "admin123"
-  const adminPass = (process.env.ADMIN_PASSWORD || (!process.env.RENDER ? "admin123" : "")).trim();
-  if (adminPass && password === adminPass) {
+  const { password } = req.body || {};
+  const adminPass = (process.env.ADMIN_PASSWORD || "").trim();
+  if (!adminPass) {
+    console.warn("[Admin] ADMIN_PASSWORD is not configured; refusing admin login.");
+    return res.status(503).json({ success: false, error: "Admin console is disabled until ADMIN_PASSWORD is configured." });
+  }
+  if (typeof password === "string" && timingSafeEqualStr(password, adminPass)) {
+    const now = Date.now();
+    pruneExpiredAdminSessions(now);
     const token = crypto.randomBytes(24).toString("hex");
-    adminSessions.push({ token, createdAt: Date.now() });
+    adminSessions.push({ token, createdAt: now });
     return res.json({ success: true, token });
   }
   return res.status(401).json({ success: false, error: "Invalid admin console password." });
@@ -4899,7 +5026,8 @@ function validateAdminToken(req: any, res: any, next: any) {
   }
   const token = authHeader.replace("Bearer ", "").trim();
   const now = Date.now();
-  const session = adminSessions.find((s) => s.token === token && now - s.createdAt < 24 * 3600_000);
+  pruneExpiredAdminSessions(now);
+  const session = adminSessions.find((s) => timingSafeEqualStr(s.token, token));
   if (!session) {
     return res.status(401).json({ success: false, error: "Invalid or expired admin session." });
   }
