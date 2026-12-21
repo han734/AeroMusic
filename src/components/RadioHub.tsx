@@ -377,119 +377,6 @@ export default function RadioHub({
       {/* ═══════════════════════════════════════════════════════════════════════ */}
       {section === "fm" && (
         <div className="flex flex-col gap-4">
-          {/* Active Live FM Tuner Bar */}
-          {activeFm && (
-            <div className="bg-gradient-to-r from-violet-950/70 via-zinc-900 to-zinc-900 border border-violet-500/40 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg">
-              <button
-                type="button"
-                onClick={() => onOpenFmExtended?.()}
-                className="flex items-center gap-3.5 min-w-0 text-left cursor-pointer group"
-                title="Open extended FM player"
-              >
-                <div className="relative shrink-0">
-                  <img
-                    src={activeFm.logo || getPlaceholderUrl(activeFm.name)}
-                    alt={activeFm.name}
-                    className={`w-12 h-12 rounded-xl object-cover bg-zinc-800 border transition ${
-                      isFmBuffering ? "border-violet-400/60 brightness-75" : "border-zinc-700 group-hover:border-violet-400/50"
-                    }`}
-                    onError={(e) => { (e.currentTarget as HTMLImageElement).src = getPlaceholderUrl(activeFm.name); }}
-                  />
-                  {isFmBuffering && (
-                    <div className="absolute inset-0 flex items-center justify-center rounded-xl bg-zinc-950/45">
-                      <Loader2 size={18} className="animate-spin text-violet-300" />
-                    </div>
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                      isFmBuffering
-                        ? "bg-violet-500/25 text-violet-200 border border-violet-400/40"
-                        : isFmPlaying
-                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                        : "bg-zinc-800 text-zinc-400"
-                    }`}>
-                      {isFmBuffering ? <Loader2 size={10} className="animate-spin" /> : <Wifi size={10} />}
-                      {isFmBuffering ? "BUFFERING..." : isFmPlaying ? "LIVE" : "READY"}
-                    </span>
-                    <span className="text-[11px] text-zinc-400 truncate">
-                      {activeFm.country} • {activeFm.codec} {activeFm.bitrate}kbps
-                    </span>
-                  </div>
-                  <h3 className="text-sm sm:text-base font-bold text-white group-hover:text-violet-200 transition truncate mt-0.5">
-                    {activeFm.name}
-                  </h3>
-                </div>
-              </button>
-
-              <div className="flex items-center gap-2.5 shrink-0">
-                <div className="flex items-center gap-2 bg-zinc-950/70 px-2.5 py-1.5 rounded-xl border border-zinc-800">
-                  <button
-                    onClick={onToggleFmMute}
-                    className="text-zinc-300 hover:text-white cursor-pointer"
-                    title={fmMuted ? "Unmute" : "Mute"}
-                  >
-                    {fmMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
-                  </button>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={fmMuted ? 0 : fmVolume}
-                    onChange={(e) => {
-                      if (fmMuted) onToggleFmMute();
-                      onSetFmVolume(parseFloat(e.target.value));
-                    }}
-                    className="w-20 accent-violet-500 cursor-pointer"
-                  />
-                </div>
-
-                {onIdentifyFm && (
-                  <button
-                    onClick={onIdentifyFm}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-violet-500/15 border border-violet-400/35 text-violet-200 hover:bg-violet-500/25 text-[11px] font-bold transition cursor-pointer"
-                    title="Identify the currently playing song in AeroMusic"
-                  >
-                    <Sparkles size={13} />
-                    <span className="hidden md:inline">Identify</span>
-                  </button>
-                )}
-
-                {onOpenFmExtended && (
-                  <button
-                    onClick={onOpenFmExtended}
-                    className="p-2 rounded-xl bg-zinc-950/70 border border-zinc-800 text-zinc-300 hover:text-white hover:border-violet-500/40 transition cursor-pointer"
-                    title="Expand FM player"
-                  >
-                    <Maximize2 size={15} />
-                  </button>
-                )}
-
-                <button
-                  onClick={() => (isFmPlaying || isFmBuffering ? stopFmPlayback() : playFmStation(activeFm))}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-                    isFmBuffering
-                      ? "bg-violet-500/25 text-violet-200 border border-violet-400/40 hover:bg-violet-500/35"
-                      : isFmPlaying
-                      ? "bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30"
-                      : "bg-violet-600 text-white hover:bg-violet-500"
-                  }`}
-                >
-                  {isFmBuffering ? (
-                    <Loader2 size={14} className="animate-spin" />
-                  ) : isFmPlaying ? (
-                    <Square size={14} />
-                  ) : (
-                    <Play size={14} />
-                  )}
-                  <span>{isFmBuffering ? "Loading..." : isFmPlaying ? "Stop" : "Play"}</span>
-                </button>
-              </div>
-            </div>
-          )}
-
           {fmError && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-amber-500/10 border border-amber-500/30 text-amber-200 px-4 py-3 rounded-xl text-xs">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -509,13 +396,13 @@ export default function RadioHub({
           )}
 
           {/* Search & Filter Controls */}
-          <div className="flex flex-col lg:flex-row gap-3 bg-zinc-900/50 border border-zinc-800/70 rounded-2xl p-3.5">
+          <div className="flex flex-col gap-3 bg-zinc-900/50 border border-zinc-800/70 rounded-2xl p-3.5">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 fetchFmStations(fmLanguage, fmQuery, fmSource);
               }}
-              className="flex-1 flex items-center gap-2 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2"
+              className="w-full flex items-center gap-2 bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5"
             >
               <Search size={16} className="text-zinc-500 shrink-0" />
               <input
@@ -527,7 +414,7 @@ export default function RadioHub({
               />
               <button
                 type="submit"
-                className="px-3 py-1 rounded-lg bg-violet-600 hover:bg-violet-500 text-xs font-bold text-white cursor-pointer"
+                className="px-4 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-xs font-bold text-white cursor-pointer shrink-0"
               >
                 Search
               </button>

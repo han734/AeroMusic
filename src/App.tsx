@@ -2969,44 +2969,6 @@ export default function App() {
             }}
           />
 
-          {/* Floating Live FM Indicator when listening on another tab */}
-          {activeFm && (isFmPlaying || isFmBuffering) && activeTab !== "radio" && !isFmExtendedOpen && (
-            <div className="fixed bottom-24 right-4 z-40 flex items-center gap-3 bg-zinc-900/95 border border-violet-500/40 backdrop-blur-md rounded-2xl px-3.5 py-2.5 shadow-2xl">
-              <button
-                onClick={() => setIsFmExtendedOpen(true)}
-                className="flex items-center gap-2.5 text-left cursor-pointer"
-                title="Expand FM Player"
-              >
-                {isFmBuffering ? (
-                  <Loader2 size={15} className="text-violet-300 animate-spin shrink-0" />
-                ) : (
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                )}
-                <Radio size={15} className="text-violet-400 shrink-0" />
-                <div className="min-w-0 max-w-[160px]">
-                  <p className="text-xs font-bold text-white truncate">{activeFm.name}</p>
-                  <p className={`text-[10px] font-mono uppercase leading-none ${isFmBuffering ? "text-violet-300" : "text-emerald-400"}`}>
-                    {isFmBuffering ? "Buffering..." : "Live FM"}
-                  </p>
-                </div>
-              </button>
-              <button
-                onClick={() => setFmMuted((m) => !m)}
-                className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-zinc-800 cursor-pointer"
-                title={fmMuted ? "Unmute FM" : "Mute FM"}
-              >
-                {fmMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-              </button>
-              <button
-                onClick={stopFmPlayback}
-                className="p-1.5 rounded-lg bg-rose-500/20 text-rose-300 hover:bg-rose-500/30 cursor-pointer"
-                title="Stop Live FM"
-              >
-                <Square size={12} />
-              </button>
-            </div>
-          )}
-
           {/* Persistent YouTube Streaming Player */}
           {currentTrack && (
             <YoutubeStreamPlayer
@@ -3061,8 +3023,28 @@ export default function App() {
           downloadPercent={downloadProgress?.percent}
           isMiniPlayer={isMiniPlayer}
           onToggleMiniPlayer={() => setIsMiniPlayer((prev) => !prev)}
-          isExtendedPlayer={isExtendedPlayer}
-          onToggleExtendedPlayer={() => setIsExtendedPlayer((prev) => !prev)}
+          isExtendedPlayer={isExtendedPlayer || isFmExtendedOpen}
+          onToggleExtendedPlayer={() => {
+            if (activeFm && (isFmPlaying || isFmBuffering)) {
+              setIsFmExtendedOpen((prev) => !prev);
+            } else {
+              setIsExtendedPlayer((prev) => !prev);
+            }
+          }}
+          activeFm={activeFm}
+          isFmPlaying={isFmPlaying}
+          isFmBuffering={isFmBuffering}
+          fmError={fmError}
+          fmVolume={fmVolume}
+          fmMuted={fmMuted}
+          onFmPlayToggle={() => activeFm && playFmStation(activeFm)}
+          onFmStop={stopFmPlayback}
+          onFmNext={handleFmNext}
+          onFmPrevious={handleFmPrevious}
+          onFmVolumeChange={setFmVolume}
+          onFmToggleMute={() => setFmMuted((m) => !m)}
+          onIdentifyFm={() => setIsFmIdentifyOpen(true)}
+          hasMultipleFmStations={fmStationsList.length > 1}
           onArtistClick={handleArtistClick}
           onClearQueue={handleClearQueue}
           activeVideoIdOverride={activeVideoIdOverride}

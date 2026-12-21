@@ -1,6 +1,8 @@
 import { useState } from "react";
-import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Volume2, VolumeX, Heart, Music, Tv, Video, Loader2, ListMusic, Download, Check, Minimize2, Maximize2, FileText, Share2 } from "lucide-react";
+import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Volume2, VolumeX, Heart, Music, Tv, Video, Loader2, ListMusic, Download, Check, Minimize2, Maximize2, FileText, Share2, Radio, Sparkles, Square } from "lucide-react";
 import { Track } from "../types";
+import { FmStation } from "./RadioHub";
+import { getPlaceholderUrl } from "../lib/api";
 import ExplicitBadge from "./ExplicitBadge";
 
 interface MusicPlayerBarProps {
@@ -38,6 +40,21 @@ interface MusicPlayerBarProps {
   downloadingTrackId?: string | null;
   downloadPercent?: number | null;
   onShareTrack?: (track: Track) => void;
+  // Unified Live FM Radio mode (replaces song UI seamlessly when FM is active)
+  activeFm?: FmStation | null;
+  isFmPlaying?: boolean;
+  isFmBuffering?: boolean;
+  fmError?: string | null;
+  fmVolume?: number;
+  fmMuted?: boolean;
+  onFmPlayToggle?: () => void;
+  onFmStop?: () => void;
+  onFmNext?: () => void;
+  onFmPrevious?: () => void;
+  onFmVolumeChange?: (vol: number) => void;
+  onFmToggleMute?: () => void;
+  onIdentifyFm?: () => void;
+  hasMultipleFmStations?: boolean;
 }
 
 export default function MusicPlayerBar({
@@ -75,6 +92,20 @@ export default function MusicPlayerBar({
   downloadingTrackId,
   downloadPercent,
   onShareTrack,
+  activeFm = null,
+  isFmPlaying = false,
+  isFmBuffering = false,
+  fmError = null,
+  fmVolume = 0.85,
+  fmMuted = false,
+  onFmPlayToggle,
+  onFmStop,
+  onFmNext,
+  onFmPrevious,
+  onFmVolumeChange,
+  onFmToggleMute,
+  onIdentifyFm,
+  hasMultipleFmStations = false,
 }: MusicPlayerBarProps) {
   
   const formatTime = (seconds: number) => {
@@ -91,6 +122,235 @@ export default function MusicPlayerBar({
   const remainingCount = currentIndex >= 0 ? Math.max(0, tracksContext.length - (currentIndex + 1) - upcomingTracks.length) : Math.max(0, tracksContext.length - upcomingTracks.length);
   const percentProgress = duration > 0 ? (progress / duration) * 100 : 0;
   const isLiked = currentTrack ? likedTracks.some((t) => t.id === currentTrack.id) : false;
+  const isFmMode = Boolean(activeFm && (isFmPlaying || isFmBuffering));
+
+  if (isFmMode && activeFm) {
+    const fmVolPercent = Math.round((fmMuted ? 0 : fmVolume) * 100);
+    const fmLogo = activeFm.logo || getPlaceholderUrl(activeFm.name);
+    return (
+      <footer
+        id="spotify-player-bar"
+        className="relative isolate overflow-hidden bg-transparent md:bg-black/75 border-none md:border-t md:border-white/10 p-0 md:px-4 md:py-2.5 select-none text-white font-sans z-40 md:shadow-[0_-12px_40px_rgba(0,0,0,0.55)]"
+      >
+        {/* Dynamic blurred station logo frosted glass backdrop (Desktop) */}
+        <div className="hidden md:block pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+          <img
+            src={fmLogo}
+            alt=""
+            aria-hidden="true"
+            className="w-full h-full object-cover scale-150 blur-3xl saturate-150 opacity-35 transition-all duration-700"
+            onError={(e) => { (e.currentTarget as HTMLImageElement).src = getPlaceholderUrl(activeFm.name); }}
+          />
+          <div className="absolute inset-0 bg-black/55 backdrop-blur-3xl" />
+        </div>
+
+        {/* DESKTOP UNIFIED FM LAYOUT */}
+        <div className="hidden md:flex items-center justify-between w-full gap-4">
+          {/* Left: Station Artwork & Metadata */}
+          <div
+            className="flex items-center gap-3 w-[30%] min-w-[200px] max-w-[320px] cursor-pointer group"
+            onClick={() => onToggleExtendedPlayer()}
+            title="Expand Live FM Player"
+          >
+            <div className="relative w-12 h-12 rounded-lg overflow-hidden shrink-0 ring-1 ring-white/15 shadow-lg shadow-black/60 bg-zinc-900">
+              <img
+                src={fmLogo}
+                alt={activeFm.name}
+                className="w-full h-full object-cover"
+                onError={(e) => { (e.currentTarget as HTMLImageElement).src = getPlaceholderUrl(activeFm.name); }}
+              />
+              {isFmBuffering && (
+                <div className="absolute inset-0 bg-black/55 flex items-center justify-center">
+                  <Loader2 size={18} className="animate-spin text-violet-300" />
+                </div>
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] uppercase tracking-[0.2em] text-white/65 truncate font-medium">
+                {activeFm.country} • {activeFm.codec} {activeFm.bitrate ? `${activeFm.bitrate}kbps` : ""}
+              </p>
+              <p className="text-sm font-bold truncate leading-tight text-white group-hover:text-white/80 mt-0.5">
+                {activeFm.name}
+              </p>
+            </div>
+          </div>
+
+          {/* Center: Station Transport & LIVE / BUFFERING Indicator */}
+          <div className="flex-1 max-w-[45%] md:max-w-2xl flex flex-col items-center gap-1.5">
+            <div className="flex items-center gap-5">
+              <button
+                onClick={onFmPrevious}
+                disabled={!hasMultipleFmStations}
+                className="p-2 rounded-full hover:bg-white/10 text-white/80 hover:text-white disabled:opacity-35 transition active:scale-95 cursor-pointer"
+                title="Previous station"
+              >
+                <SkipBack size={18} />
+              </button>
+              <button
+                onClick={() => (isFmPlaying || isFmBuffering ? onFmStop?.() : onFmPlayToggle?.())}
+                className="w-9 h-9 rounded-full bg-white hover:bg-zinc-100 text-black hover:scale-105 active:scale-95 transition-all shadow-lg shadow-white/10 cursor-pointer flex items-center justify-center"
+                title={isFmBuffering ? "Cancel buffering" : isFmPlaying ? "Stop broadcast" : "Play station"}
+              >
+                {isFmBuffering ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : isFmPlaying ? (
+                  <Square size={13} fill="black" />
+                ) : (
+                  <Play size={17} fill="black" className="ml-0.5" />
+                )}
+              </button>
+              <button
+                onClick={onFmNext}
+                disabled={!hasMultipleFmStations}
+                className="p-2 rounded-full hover:bg-white/10 text-white/80 hover:text-white disabled:opacity-35 transition active:scale-95 cursor-pointer"
+                title="Next station"
+              >
+                <SkipForward size={18} />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-center gap-2 text-[10px] font-mono uppercase tracking-[0.2em]">
+              {fmError ? (
+                <span className="text-amber-300 font-bold">Unavailable</span>
+              ) : isFmBuffering ? (
+                <span className="inline-flex items-center gap-1.5 text-violet-300 font-bold">
+                  <Loader2 size={10} className="animate-spin" />
+                  Buffering stream...
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-emerald-300 font-bold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  Live Broadcast
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Identify, Stations, Expand, Volume */}
+          <div className="flex items-center justify-end gap-2 w-[30%] min-w-[200px]">
+            {onIdentifyFm && (
+              <button
+                onClick={onIdentifyFm}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/10 text-xs font-semibold text-white transition cursor-pointer"
+                title="Identify playing song"
+              >
+                <Sparkles size={13} />
+                <span>Identify</span>
+              </button>
+            )}
+            <button
+              onClick={() => setActiveTab("radio")}
+              className="p-2 rounded-full hover:bg-white/10 text-white/70 hover:text-white transition cursor-pointer"
+              title="Open Radio Directory"
+            >
+              <Radio size={16} />
+            </button>
+            <button
+              onClick={onToggleExtendedPlayer}
+              className="p-2 rounded-full hover:bg-white/10 text-white/70 hover:text-white transition cursor-pointer mr-1"
+              title="Expand Live FM Player"
+            >
+              <Maximize2 size={16} />
+            </button>
+            <div className="flex items-center gap-1.5 bg-white/[0.08] hover:bg-white/[0.12] border border-white/10 backdrop-blur-xl rounded-full px-3 py-1.5 transition">
+              <button
+                onClick={() => onFmToggleMute?.()}
+                className="text-white/75 hover:text-white cursor-pointer"
+                title={fmMuted ? "Unmute" : "Mute"}
+              >
+                {fmMuted || fmVolPercent === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={fmVolPercent}
+                onChange={(e) => {
+                  if (fmMuted) onFmToggleMute?.();
+                  onFmVolumeChange?.(Number(e.target.value) / 100);
+                }}
+                className="w-20 h-1 bg-transparent cursor-pointer accent-white"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* MOBILE UNIFIED FM LAYOUT */}
+        <div className="md:hidden flex flex-col w-full px-2.5 pt-1 pb-1.5">
+          <div
+            className="relative isolate overflow-hidden bg-black/70 border border-white/10 backdrop-blur-3xl rounded-2xl px-2.5 py-2 shadow-[0_12px_36px_rgba(0,0,0,0.75)] flex items-center justify-between cursor-pointer transition active:scale-[0.99]"
+            onClick={() => onToggleExtendedPlayer()}
+          >
+            <div className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
+              <img
+                src={fmLogo}
+                alt=""
+                aria-hidden="true"
+                className="w-full h-full object-cover scale-150 blur-2xl saturate-150 opacity-40"
+                onError={(e) => { (e.currentTarget as HTMLImageElement).src = getPlaceholderUrl(activeFm.name); }}
+              />
+              <div className="absolute inset-0 bg-black/50" />
+            </div>
+
+            <div className="flex items-center gap-2.5 min-w-0 flex-1 overflow-hidden pr-1.5">
+              <div className="relative w-11 h-11 rounded-xl overflow-hidden shrink-0 border border-white/10 bg-zinc-800 shadow-md">
+                <img
+                  src={fmLogo}
+                  alt={activeFm.name}
+                  className="w-full h-full object-cover"
+                  onError={(e) => { (e.currentTarget as HTMLImageElement).src = getPlaceholderUrl(activeFm.name); }}
+                />
+                {isFmBuffering && (
+                  <div className="absolute inset-0 bg-black/55 flex items-center justify-center">
+                    <Loader2 size={16} className="animate-spin text-violet-300" />
+                  </div>
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-[12.5px] font-bold text-white truncate leading-tight">{activeFm.name}</p>
+                <p className={`text-[10px] font-mono uppercase tracking-wider mt-0.5 ${isFmBuffering ? "text-violet-300" : "text-emerald-300"}`}>
+                  {isFmBuffering ? "Buffering..." : "Live FM"}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+              {onIdentifyFm && (
+                <button
+                  onClick={onIdentifyFm}
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-white/80 hover:text-white transition active:scale-90"
+                  title="Identify song"
+                >
+                  <Sparkles size={15} />
+                </button>
+              )}
+              <button
+                onClick={() => (isFmPlaying || isFmBuffering ? onFmStop?.() : onFmPlayToggle?.())}
+                className="w-9 h-9 rounded-full bg-white hover:bg-zinc-100 text-black flex items-center justify-center shadow-lg transition active:scale-90 mx-0.5"
+                title={isFmBuffering ? "Cancel buffering" : isFmPlaying ? "Stop" : "Play"}
+              >
+                {isFmBuffering ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : isFmPlaying ? (
+                  <Square size={12} fill="black" />
+                ) : (
+                  <Play size={15} fill="black" className="ml-0.5" />
+                )}
+              </button>
+              <button
+                onClick={onFmNext}
+                disabled={!hasMultipleFmStations}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-white/80 hover:text-white disabled:opacity-35 transition active:scale-90"
+                title="Next station"
+              >
+                <SkipForward size={16} />
+              </button>
+            </div>
+          </div>
+        </div>
+      </footer>
+    );
+  }
 
   return (
     <footer
