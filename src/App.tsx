@@ -106,8 +106,9 @@ const MediaNotification = registerPlugin<{
     volume?: number;
   }): Promise<void>;
   dismiss(): Promise<void>;
+  setQueue(opts: { queue: string; index: number }): Promise<void>;
   minimizeApp(): Promise<void>;
-  addListener(event: "mediaAction", handler: (data: { action: string; position?: number }) => void): any;
+  addListener(event: "mediaAction", handler: (data: { action: string; position?: number; videoId?: string; index?: number }) => void): any;
 }>("MediaNotification");
 
 export default function App() {
@@ -2375,6 +2376,21 @@ export default function App() {
         duration: duration || 0,
         position: progressRef.current || 0,
       }).catch((e: any) => console.warn("Native MediaNotification update failed:", e));
+
+      // Sync active queue to native MediaNotificationService for zero-WebView background transitions
+      if (tracksContext.length > 0) {
+        const idx = tracksContext.findIndex((t) => t.id === currentTrack.id);
+        const queuePayload = tracksContext.slice(0, 100).map((t) => ({
+          id: t.id,
+          title: t.title || "AeroMusic",
+          artist: t.artist || "",
+          thumbnail: t.thumbnail || "",
+        }));
+        MediaNotification.setQueue({
+          queue: JSON.stringify(queuePayload),
+          index: idx >= 0 && idx < 100 ? idx : -1,
+        }).catch(() => {});
+      }
     }
 
     // Windows Taskbar Thumbnail Toolbar Controls & Discord Rich Presence (Electron)
@@ -2415,10 +2431,19 @@ export default function App() {
   // Register native notification button callbacks + HTML5 Media Session handlers.
   // IMPORTANT: the listener is registered ONCE (empty deps) to avoid thrashing.
   // All actual handlers are stored in a ref so they always see the latest state.
-  const mediaActionHandlerRef = useRef<((data: { action: string; position?: number }) => void) | null>(null);
+  const mediaActionHandlerRef = useRef<((data: { action: string; position?: number; videoId?: string; index?: number }) => void) | null>(null);
 
   useEffect(() => {
     mediaActionHandlerRef.current = (data) => {
+      if (data.action === "queueAdvance" && data.videoId) {
+        const nextTrack = tracksContext.find((t) => t.id === data.videoId);
+        if (nextTrack && nextTrack.id !== currentTrack?.id) {
+          setCurrentTrack(nextTrack);
+          setIsPlaying(true);
+          setProgress(0);
+        }
+        return;
+      }
       if (isFmPlaying || isFmBuffering) {
         if (data.action === "prepared") {
           setIsFmBuffering(false);
@@ -2449,7 +2474,7 @@ export default function App() {
       if (data.action === "prev")  handlePrevious();
       if (data.action === "seek" && data.position !== undefined) handleSeek(data.position);
     };
-  }, [handlePrevious, handleNext, currentTrack, activeRoomId, isHost, handleBroadcastPlayback, handleSeek, isFmPlaying, isFmBuffering, isPlaying, activeFm, playFmStation, stopFmPlayback]);
+  }, [handlePrevious, handleNext, currentTrack, tracksContext, activeRoomId, isHost, handleBroadcastPlayback, handleSeek, isFmPlaying, isFmBuffering, isPlaying, activeFm, playFmStation, stopFmPlayback]);
 
   useEffect(() => {
     // Register the native listener ONCE — delegate to the ref for the actual logic

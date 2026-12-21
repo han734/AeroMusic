@@ -35,15 +35,27 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.database.StandaloneDatabaseProvider;
+import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.cache.CacheDataSource;
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
+import androidx.media3.datasource.cache.SimpleCache;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.File;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Foreground media playback service powered by Google Media3 ExoPlayer.
@@ -60,8 +72,26 @@ public class MediaNotificationService extends Service implements AudioManager.On
     public static final String ACTION_NEXT      = "com.aeromusic.premium.ACTION_NEXT";
     public static final String ACTION_PREV      = "com.aeromusic.premium.ACTION_PREV";
     public static final String ACTION_UPDATE    = "com.aeromusic.premium.ACTION_UPDATE";
+    public static final String ACTION_SET_QUEUE = "com.aeromusic.premium.ACTION_SET_QUEUE";
     public static final String ACTION_STOP      = "com.aeromusic.premium.ACTION_STOP";
     public static final String BROADCAST_ACTION = "com.aeromusic.premium.MEDIA_ACTION";
+
+    private static final long AUDIO_CACHE_MAX_BYTES = 150L * 1024L * 1024L; // 150 MB LRU disk cache
+    private static SimpleCache sharedAudioCache = null;
+
+    private static final class QueueItem {
+        final String videoId;
+        final String title;
+        final String artist;
+        final String artwork;
+
+        QueueItem(String videoId, String title, String artist, String artwork) {
+            this.videoId = videoId;
+            this.title = title;
+            this.artist = artist;
+            this.artwork = artwork;
+        }
+    }
 
     public static final int NOTIFICATION_ID = 7001;
 
@@ -92,6 +122,12 @@ public class MediaNotificationService extends Service implements AudioManager.On
     private boolean isBuffering = false;
     private String lastError = "";
     private boolean resumeOnFocusGain = false;
+
+    // Native background queue for zero-WebView track transitions (Spotify-style)
+    private final List<QueueItem> nativeQueue = new ArrayList<>();
+    private int nativeQueueIndex = -1;
+    private volatile int queueGeneration = 0;
+    private final ExecutorService resolveExecutor = Executors.newSingleThreadExecutor();
 
     private final Handler progressHandler = new Handler(Looper.getMainLooper());
     private final Runnable progressUpdater = new Runnable() {
@@ -186,6 +222,21 @@ public class MediaNotificationService extends Service implements AudioManager.On
         progressHandler.post(progressUpdater);
     }
 
+    private synchronized SimpleCache getAudioCache() {
+        if (sharedAudioCache == null) {
+            try {
+                File cacheDir = new File(getCacheDir(), "aeromusic_audio_cache");
+                LeastRecentlyUsedCacheEvictor evictor = new LeastRecentlyUsedCacheEvictor(AUDIO_CACHE_MAX_BYTES);
+                StandaloneDatabaseProvider dbProvider = new StandaloneDatabaseProvider(getApplicationContext());
+                sharedAudioCache = new SimpleCache(cacheDir, evictor, dbProvider);
+            } catch (Exception e) {
+                Log.w(TAG, "SimpleCache init skipped: " + e.getMessage());
+                return null;
+            }
+        }
+        return sharedAudioCache;
+    }
+
     private void initExoPlayer(String userAgent) {
         releaseExoPlayer();
         currentUserAgent = (userAgent != null && !userAgent.isEmpty()) ? userAgent : DEFAULT_UA;
@@ -196,7 +247,14 @@ public class MediaNotificationService extends Service implements AudioManager.On
                 .setConnectTimeoutMs(10000)
                 .setReadTimeoutMs(15000);
 
-        DefaultDataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(getApplicationContext(), httpFactory);
+        DataSource.Factory upstreamFactory = new DefaultDataSource.Factory(getApplicationContext(), httpFactory);
+        SimpleCache cache = getAudioCache();
+        DataSource.Factory dataSourceFactory = (cache != null)
+                ? new CacheDataSource.Factory()
+                        .setCache(cache)
+                        .setUpstreamDataSourceFactory(upstreamFactory)
+                        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                : upstreamFactory;
 
         androidx.media3.common.AudioAttributes m3AudioAttrs = new androidx.media3.common.AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -237,6 +295,9 @@ public class MediaNotificationService extends Service implements AudioManager.On
                     isBuffering = false;
                     lastIsPlaying = false;
                     currentUrl = "";
+                    if (tryAdvanceNativeQueue(1)) {
+                        return;
+                    }
                     releaseWakeLock();
                     updateMediaSession();
                     showNotification(lastBitmap);
@@ -370,10 +431,17 @@ public class MediaNotificationService extends Service implements AudioManager.On
                 handlePauseAction();
                 return START_STICKY;
             case ACTION_NEXT:
-                broadcastAction("next");
+                if (!tryAdvanceNativeQueue(1)) {
+                    broadcastAction("next");
+                }
                 return START_STICKY;
             case ACTION_PREV:
-                broadcastAction("prev");
+                if (!tryAdvanceNativeQueue(-1)) {
+                    broadcastAction("prev");
+                }
+                return START_STICKY;
+            case ACTION_SET_QUEUE:
+                updateNativeQueue(intent.getStringExtra("queueJson"), intent.getIntExtra("queueIndex", -1));
                 return START_STICKY;
             case ACTION_STOP:
                 lastIsPlaying = false;
@@ -697,6 +765,129 @@ public class MediaNotificationService extends Service implements AudioManager.On
         }
     }
 
+    private void updateNativeQueue(String queueJson, int index) {
+        synchronized (nativeQueue) {
+            nativeQueue.clear();
+            nativeQueueIndex = -1;
+            if (queueJson == null || queueJson.isEmpty()) return;
+            try {
+                JSONArray arr = new JSONArray(queueJson);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject obj = arr.optJSONObject(i);
+                    if (obj == null) continue;
+                    String vid = obj.optString("id", "").trim();
+                    if (vid.isEmpty()) continue;
+                    nativeQueue.add(new QueueItem(
+                            vid,
+                            obj.optString("title", "AeroMusic"),
+                            obj.optString("artist", ""),
+                            obj.optString("thumbnail", "")
+                    ));
+                }
+                if (index >= 0 && index < nativeQueue.size()) {
+                    nativeQueueIndex = index;
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to parse native queue JSON: " + e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Advances the native queue and resolves the next YouTube stream directly inside Java,
+     * keeping background playback alive even if the WebView is asleep or suspended.
+     */
+    private boolean tryAdvanceNativeQueue(int delta) {
+        final QueueItem nextItem;
+        final int nextIdx;
+        final int gen;
+        synchronized (nativeQueue) {
+            if (nativeQueue.size() <= 1 || nativeQueueIndex < 0) return false;
+            nextIdx = (nativeQueueIndex + delta + nativeQueue.size()) % nativeQueue.size();
+            nextItem = nativeQueue.get(nextIdx);
+            nativeQueueIndex = nextIdx;
+            gen = ++queueGeneration;
+        }
+        if (nextItem == null || nextItem.videoId.isEmpty()) return false;
+
+        lastTitle = nextItem.title;
+        lastArtist = nextItem.artist;
+        lastArtwork = nextItem.artwork;
+        lastIsPlaying = true;
+        isBuffering = true;
+        isPrepared = false;
+        lastError = "";
+        lastDurationMs = 0;
+        lastPositionMs = 0;
+        acquireWakeLock();
+        updateMediaSession();
+        showNotification(lastBitmap);
+        if (lastArtwork != null && !lastArtwork.isEmpty()) {
+            new ArtworkLoader().execute(lastArtwork);
+        }
+
+        // Notify React if awake so the UI mirrors native track advancement
+        Intent adv = new Intent(BROADCAST_ACTION);
+        adv.setPackage(getPackageName());
+        adv.putExtra("action", "queueAdvance");
+        adv.putExtra("videoId", nextItem.videoId);
+        adv.putExtra("index", nextIdx);
+        sendBroadcast(adv);
+
+        resolveExecutor.execute(() -> {
+            InnerTubeResolver.StreamResult res = InnerTubeResolver.resolve(nextItem.videoId, "");
+            progressHandler.post(() -> {
+                if (gen != queueGeneration) return;
+                if (!res.success || res.url == null || res.url.isEmpty()) {
+                    Log.w(TAG, "Native queue resolve failed for " + nextItem.videoId + ": " + res.error);
+                    lastIsPlaying = false;
+                    isBuffering = false;
+                    lastError = res.error != null ? res.error : "Resolve failed";
+                    releaseWakeLock();
+                    updateMediaSession();
+                    showNotification(lastBitmap);
+                    broadcastError("RESOLVE_FAILED", lastError);
+                    return;
+                }
+                startPreparedStream(res.url, res.userAgent);
+            });
+        });
+        return true;
+    }
+
+    private void startPreparedStream(String url, String userAgent) {
+        currentUrl = url;
+        isPrepared = false;
+        isBuffering = true;
+        lastError = "";
+        String desiredUa = (userAgent != null && !userAgent.isEmpty()) ? userAgent : DEFAULT_UA;
+        if (exoPlayer == null || !desiredUa.equals(currentUserAgent)) {
+            initExoPlayer(desiredUa);
+        }
+        try {
+            MediaItem mediaItem = MediaItem.fromUri(Uri.parse(url));
+            exoPlayer.setMediaItem(mediaItem);
+            exoPlayer.setVolume(lastVolume);
+            exoPlayer.prepare();
+            acquireWakeLock();
+            requestAudioFocus();
+            exoPlayer.setPlayWhenReady(true);
+            updateMediaSession();
+            showNotification(lastBitmap);
+        } catch (Exception e) {
+            Log.e(TAG, "startPreparedStream error: " + e.getMessage());
+            currentUrl = "";
+            isPrepared = false;
+            isBuffering = false;
+            lastIsPlaying = false;
+            lastError = e.getMessage() != null ? e.getMessage() : "Playback error";
+            releaseWakeLock();
+            updateMediaSession();
+            showNotification(lastBitmap);
+            broadcastError("PREPARE_ERROR", lastError);
+        }
+    }
+
     private void broadcastAction(String action) {
         Intent i = new Intent(BROADCAST_ACTION);
         i.setPackage(getPackageName());
@@ -735,6 +926,7 @@ public class MediaNotificationService extends Service implements AudioManager.On
             unregisterReceiver(becomingNoisyReceiver);
         } catch (Exception ignored) {}
         progressHandler.removeCallbacks(progressUpdater);
+        resolveExecutor.shutdownNow();
         releaseExoPlayer();
         if (mediaSession != null) {
             mediaSession.setActive(false);

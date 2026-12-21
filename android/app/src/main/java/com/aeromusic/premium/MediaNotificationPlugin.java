@@ -60,6 +60,10 @@ public class MediaNotificationPlugin extends Plugin {
                         data.put("errorCode", intent.getStringExtra("errorCode"));
                         data.put("errorMessage", intent.getStringExtra("errorMessage"));
                         notifyListeners("mediaAction", data);
+                    } else if ("queueAdvance".equals(action)) {
+                        data.put("videoId", intent.getStringExtra("videoId"));
+                        data.put("index", intent.getIntExtra("index", -1));
+                        notifyListeners("mediaAction", data);
                     } else {
                         notifyListeners("mediaAction", data);
                     }
@@ -130,6 +134,21 @@ public class MediaNotificationPlugin extends Plugin {
         } else {
             getContext().startService(serviceIntent);
         }
+        call.resolve();
+    }
+
+    /** Syncs the active playback queue to MediaNotificationService for zero-WebView background auto-advance */
+    @PluginMethod
+    public void setQueue(PluginCall call) {
+        String queueJson = call.getString("queue", "[]");
+        Integer index = call.getInt("index", -1);
+        Intent serviceIntent = new Intent(getContext(), MediaNotificationService.class);
+        serviceIntent.setAction(MediaNotificationService.ACTION_SET_QUEUE);
+        serviceIntent.putExtra("queueJson", queueJson != null ? queueJson : "[]");
+        serviceIntent.putExtra("queueIndex", index != null ? index : -1);
+        try {
+            getContext().startService(serviceIntent);
+        } catch (Exception ignored) {}
         call.resolve();
     }
 
@@ -482,166 +501,23 @@ public class MediaNotificationPlugin extends Plugin {
         }
         final String cleanId = videoId.trim();
         final String skipClient = call.getString("skipClient", "");
-        final java.util.Set<String> skipSet = new java.util.HashSet<>();
-        if (skipClient != null && !skipClient.trim().isEmpty()) {
-            for (String part : skipClient.split(",")) {
-                String p = part.trim().toUpperCase();
-                if (!p.isEmpty()) skipSet.add(p);
-            }
-        }
 
         streamExecutor.execute(() -> {
-            // { clientName, clientVersion, osOrSdk, userAgent, youtubeClientNameId }
-            String[][] clients = new String[][] {
-                {
-                    "ANDROID_VR",
-                    "1.60.19",
-                    "32",
-                    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-                    "28"
-                },
-                {
-                    "ANDROID",
-                    "20.10.38",
-                    "34",
-                    "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
-                    "3"
-                },
-                {
-                    "IOS",
-                    "20.10.4",
-                    "18.3.2.22D82",
-                    "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-                    "5"
-                }
-            };
-
-            String lastError = "No direct audio stream found";
-
-            for (String[] client : clients) {
-                if (skipSet.contains(client[0].toUpperCase())) {
-                    continue;
-                }
-                HttpURLConnection conn = null;
-                try {
-                    URL url = new URL("https://www.youtube.com/youtubei/v1/player");
-                    conn = (HttpURLConnection) url.openConnection();
-                    conn.setRequestMethod("POST");
-                    conn.setConnectTimeout(6000);
-                    conn.setReadTimeout(8000);
-                    conn.setDoOutput(true);
-                    conn.setRequestProperty("Content-Type", "application/json");
-                    conn.setRequestProperty("User-Agent", client[3]);
-                    conn.setRequestProperty("X-YouTube-Client-Name", client[4]);
-                    conn.setRequestProperty("X-YouTube-Client-Version", client[1]);
-
-                    org.json.JSONObject clientObj = new org.json.JSONObject();
-                    clientObj.put("clientName", client[0]);
-                    clientObj.put("clientVersion", client[1]);
-                    if ("IOS".equals(client[0])) {
-                        clientObj.put("deviceMake", "Apple");
-                        clientObj.put("deviceModel", "iPhone16,2");
-                        clientObj.put("osName", "iPhone");
-                        clientObj.put("osVersion", client[2]);
-                    } else {
-                        clientObj.put("androidSdkVersion", Integer.parseInt(client[2]));
-                    }
-                    clientObj.put("hl", "en");
-                    clientObj.put("gl", "US");
-
-                    org.json.JSONObject contextObj = new org.json.JSONObject();
-                    contextObj.put("client", clientObj);
-
-                    org.json.JSONObject payload = new org.json.JSONObject();
-                    payload.put("videoId", cleanId);
-                    payload.put("context", contextObj);
-
-                    byte[] body = payload.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                    try (OutputStream os = conn.getOutputStream()) {
-                        os.write(body);
-                    }
-
-                    int code = conn.getResponseCode();
-                    if (code < 200 || code >= 300) {
-                        lastError = client[0] + " returned HTTP " + code;
-                        continue;
-                    }
-
-                    java.io.BufferedReader br = new java.io.BufferedReader(
-                        new java.io.InputStreamReader(conn.getInputStream(), java.nio.charset.StandardCharsets.UTF_8)
-                    );
-                    StringBuilder sb = new StringBuilder();
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
-                    br.close();
-
-                    org.json.JSONObject root = new org.json.JSONObject(sb.toString());
-                    org.json.JSONObject playability = root.optJSONObject("playabilityStatus");
-                    if (playability != null && !"OK".equals(playability.optString("status"))) {
-                        lastError = client[0] + " playability=" + playability.optString("status")
-                            + " (" + playability.optString("reason", "") + ")";
-                        continue;
-                    }
-
-                    org.json.JSONObject streamingData = root.optJSONObject("streamingData");
-                    if (streamingData == null) {
-                        lastError = client[0] + " missing streamingData";
-                        continue;
-                    }
-                    org.json.JSONArray formats = streamingData.optJSONArray("adaptiveFormats");
-                    if (formats == null) {
-                        lastError = client[0] + " missing adaptiveFormats";
-                        continue;
-                    }
-
-                    org.json.JSONObject best = null;
-                    int bestScore = -1;
-                    for (int i = 0; i < formats.length(); i++) {
-                        org.json.JSONObject f = formats.optJSONObject(i);
-                        if (f == null) continue;
-                        String streamUrl = f.optString("url", "");
-                        String mime = f.optString("mimeType", "");
-                        if (streamUrl.isEmpty() || !mime.startsWith("audio/")) continue;
-
-                        int itag = f.optInt("itag", 0);
-                        int score = 0;
-                        if (itag == 140) score = 100; // AAC 128kbps MP4 (best Android compatibility)
-                        else if (mime.startsWith("audio/mp4")) score = 80;
-                        else if (itag == 139) score = 70;
-                        else if (itag == 251) score = 60; // Opus WebM
-                        else score = 40;
-
-                        if (score > bestScore) {
-                            bestScore = score;
-                            best = f;
-                        }
-                    }
-
-                    if (best != null) {
-                        JSObject ret = new JSObject();
-                        ret.put("success", true);
-                        ret.put("url", best.optString("url"));
-                        ret.put("mimeType", best.optString("mimeType", "audio/mp4"));
-                        ret.put("itag", best.optInt("itag", 140));
-                        ret.put("bitrate", best.optInt("bitrate", 128000));
-                        ret.put("client", client[0]);
-                        ret.put("userAgent", client[3]);
-                        call.resolve(ret);
-                        return;
-                    } else {
-                        lastError = client[0] + " had no direct audio URLs";
-                    }
-                } catch (Exception e) {
-                    lastError = client[0] + " error: " + (e.getMessage() != null ? e.getMessage() : e.toString());
-                } finally {
-                    if (conn != null) conn.disconnect();
-                }
+            InnerTubeResolver.StreamResult res = InnerTubeResolver.resolve(cleanId, skipClient);
+            JSObject ret = new JSObject();
+            if (res.success) {
+                ret.put("success", true);
+                ret.put("url", res.url);
+                ret.put("mimeType", res.mimeType);
+                ret.put("itag", res.itag);
+                ret.put("bitrate", res.bitrate);
+                ret.put("client", res.client);
+                ret.put("userAgent", res.userAgent);
+            } else {
+                ret.put("success", false);
+                ret.put("error", res.error != null ? res.error : "No direct audio stream found");
             }
-
-            JSObject fail = new JSObject();
-            fail.put("success", false);
-            fail.put("error", lastError);
-            call.resolve(fail);
+            call.resolve(ret);
         });
     }
 
