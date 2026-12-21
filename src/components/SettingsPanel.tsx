@@ -1,9 +1,14 @@
 import React, { useState, useEffect } from "react";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { Sliders, Volume2, Download, Zap, Radio, Layers, Check, RefreshCw, Link2, Sun, Moon, MessageSquare, Activity, Shield } from "lucide-react";
 import { getApiBaseUrl, saveApiBaseUrl, aeroFetch, autoDiscoverLanServer } from "../lib/api";
 import { getAllowExplicitContent, setAllowExplicitContent } from "../lib/contentFilter";
 import { SupportTicket } from "../types";
 import AuthPanel from "./AuthPanel";
+
+const MediaNotification = registerPlugin<{
+  setEqualizer(opts: { enabled: boolean; bands: number[] }): Promise<void>;
+}>("MediaNotification");
 
 interface SettingsPanelProps {
   currentUser: { username: string; avatar: string } | null;
@@ -235,9 +240,19 @@ export default function SettingsPanel({
     }
   };
 
+  const syncNativeEqualizer = (enabled: boolean, eqSliders: EQSliders) => {
+    try {
+      if (Capacitor.isNativePlatform()) {
+        const bands = [eqSliders.hz60, eqSliders.hz230, eqSliders.hz910, eqSliders.hz4k, eqSliders.hz14k];
+        MediaNotification.setEqualizer({ enabled, bands }).catch(() => {});
+      }
+    } catch {}
+  };
+
   const saveSetting = (key: string, value: any) => {
     try {
       localStorage.setItem(key, typeof value === "object" ? JSON.stringify(value) : String(value));
+      window.dispatchEvent(new Event("aero-settings-updated"));
     } catch (e) {
       console.error(`Failed to save setting ${key}:`, e);
     }
@@ -247,6 +262,7 @@ export default function SettingsPanel({
     const newVal = !eqEnabled;
     setEqEnabled(newVal);
     saveSetting("setting-eq-enabled", newVal);
+    syncNativeEqualizer(newVal, sliders);
   };
 
   const handleSliderChange = (band: keyof EQSliders, val: number) => {
@@ -255,6 +271,7 @@ export default function SettingsPanel({
     setEqPreset("custom");
     saveSetting("setting-eq-sliders", updatedSliders);
     saveSetting("setting-eq-preset", "custom");
+    syncNativeEqualizer(eqEnabled, updatedSliders);
   };
 
   const applyPreset = (presetName: string) => {
@@ -263,6 +280,7 @@ export default function SettingsPanel({
       setSliders(PRESETS[presetName]);
       saveSetting("setting-eq-preset", presetName);
       saveSetting("setting-eq-sliders", PRESETS[presetName]);
+      syncNativeEqualizer(eqEnabled, PRESETS[presetName]);
     }
   };
 
@@ -294,6 +312,7 @@ export default function SettingsPanel({
     saveSetting("setting-eq-enabled", true);
     saveSetting("setting-eq-preset", "flat");
     saveSetting("setting-eq-sliders", PRESETS.flat);
+    syncNativeEqualizer(true, PRESETS.flat);
     saveSetting("setting-crossfade", 4);
     saveSetting("setting-audio-quality", "high");
     saveSetting("setting-download-quality", "ultra");

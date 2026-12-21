@@ -137,6 +137,32 @@ public class MediaNotificationPlugin extends Plugin {
         call.resolve();
     }
 
+    /** Configures Android's native hardware Equalizer attached to ExoPlayer's audio session */
+    @PluginMethod
+    public void setEqualizer(PluginCall call) {
+        Boolean enabled = call.getBoolean("enabled", true);
+        com.getcapacitor.JSArray bandsArr = call.getArray("bands");
+        StringBuilder csv = new StringBuilder();
+        if (bandsArr != null) {
+            for (int i = 0; i < bandsArr.length(); i++) {
+                if (i > 0) csv.append(",");
+                try {
+                    csv.append(bandsArr.getDouble(i));
+                } catch (Exception e) {
+                    csv.append("0");
+                }
+            }
+        }
+        Intent serviceIntent = new Intent(getContext(), MediaNotificationService.class);
+        serviceIntent.setAction(MediaNotificationService.ACTION_SET_EQ);
+        serviceIntent.putExtra("eqEnabled", enabled != null && enabled);
+        serviceIntent.putExtra("eqBands", csv.toString());
+        try {
+            getContext().startService(serviceIntent);
+        } catch (Exception ignored) {}
+        call.resolve();
+    }
+
     /** Syncs the active playback queue to MediaNotificationService for zero-WebView background auto-advance */
     @PluginMethod
     public void setQueue(PluginCall call) {

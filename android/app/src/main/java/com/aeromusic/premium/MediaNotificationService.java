@@ -15,6 +15,7 @@ import android.graphics.BitmapFactory;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.media.audiofx.Equalizer;
 import android.net.Uri;
 import android.os.AsyncTask;
 import android.os.Build;
@@ -73,6 +74,7 @@ public class MediaNotificationService extends Service implements AudioManager.On
     public static final String ACTION_PREV      = "com.aeromusic.premium.ACTION_PREV";
     public static final String ACTION_UPDATE    = "com.aeromusic.premium.ACTION_UPDATE";
     public static final String ACTION_SET_QUEUE = "com.aeromusic.premium.ACTION_SET_QUEUE";
+    public static final String ACTION_SET_EQ    = "com.aeromusic.premium.ACTION_SET_EQ";
     public static final String ACTION_STOP      = "com.aeromusic.premium.ACTION_STOP";
     public static final String BROADCAST_ACTION = "com.aeromusic.premium.MEDIA_ACTION";
 
@@ -128,6 +130,11 @@ public class MediaNotificationService extends Service implements AudioManager.On
     private int nativeQueueIndex = -1;
     private volatile int queueGeneration = 0;
     private final ExecutorService resolveExecutor = Executors.newSingleThreadExecutor();
+
+    // Native Android hardware Equalizer attached to ExoPlayer's audio session
+    private Equalizer hardwareEq = null;
+    private boolean eqEnabled = true;
+    private final float[] eqBandGainsDb = new float[]{0f, 0f, 0f, 0f, 0f};
 
     private final Handler progressHandler = new Handler(Looper.getMainLooper());
     private final Runnable progressUpdater = new Runnable() {
@@ -270,6 +277,7 @@ public class MediaNotificationService extends Service implements AudioManager.On
                 .build();
 
         exoPlayer.setVolume(lastVolume);
+        attachHardwareEqualizer();
         exoPlayer.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int playbackState) {
@@ -283,6 +291,9 @@ public class MediaNotificationService extends Service implements AudioManager.On
                     isPrepared = true;
                     isBuffering = false;
                     lastError = "";
+                    if (hardwareEq == null) {
+                        attachHardwareEqualizer();
+                    }
                     long dur = exoPlayer.getDuration();
                     if (dur != C.TIME_UNSET && dur > 0) {
                         lastDurationMs = dur;
@@ -334,7 +345,52 @@ public class MediaNotificationService extends Service implements AudioManager.On
         });
     }
 
+    private void attachHardwareEqualizer() {
+        releaseHardwareEqualizer();
+        if (exoPlayer == null) return;
+        try {
+            int sessionId = exoPlayer.getAudioSessionId();
+            if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) return;
+            hardwareEq = new Equalizer(0, sessionId);
+            applyHardwareEqualizerSettings();
+        } catch (Throwable t) {
+            Log.w(TAG, "Hardware Equalizer unavailable on this device: " + t.getMessage());
+            hardwareEq = null;
+        }
+    }
+
+    private void releaseHardwareEqualizer() {
+        if (hardwareEq != null) {
+            try {
+                hardwareEq.release();
+            } catch (Throwable ignored) {}
+            hardwareEq = null;
+        }
+    }
+
+    private void applyHardwareEqualizerSettings() {
+        if (hardwareEq == null) return;
+        try {
+            hardwareEq.setEnabled(eqEnabled);
+            short numBands = hardwareEq.getNumberOfBands();
+            short[] range = hardwareEq.getBandLevelRange(); // millibels (typically -1500..+1500)
+            if (numBands <= 0 || range == null || range.length < 2) return;
+            short minMb = range[0];
+            short maxMb = range[1];
+            for (short b = 0; b < numBands; b++) {
+                int srcIdx = Math.min(eqBandGainsDb.length - 1, Math.round((float) b * (eqBandGainsDb.length - 1) / Math.max(1, numBands - 1)));
+                float gainDb = eqEnabled ? eqBandGainsDb[srcIdx] : 0f;
+                int targetMb = Math.round(gainDb * 100f);
+                short clamped = (short) Math.max(minMb, Math.min(maxMb, targetMb));
+                hardwareEq.setBandLevel(b, clamped);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to apply hardware EQ settings: " + t.getMessage());
+        }
+    }
+
     private void releaseExoPlayer() {
+        releaseHardwareEqualizer();
         if (exoPlayer != null) {
             try {
                 exoPlayer.stop();
@@ -442,6 +498,23 @@ public class MediaNotificationService extends Service implements AudioManager.On
                 return START_STICKY;
             case ACTION_SET_QUEUE:
                 updateNativeQueue(intent.getStringExtra("queueJson"), intent.getIntExtra("queueIndex", -1));
+                return START_STICKY;
+            case ACTION_SET_EQ:
+                eqEnabled = intent.getBooleanExtra("eqEnabled", true);
+                String eqBandsCsv = intent.getStringExtra("eqBands");
+                if (eqBandsCsv != null && !eqBandsCsv.isEmpty()) {
+                    String[] parts = eqBandsCsv.split(",");
+                    for (int i = 0; i < Math.min(eqBandGainsDb.length, parts.length); i++) {
+                        try {
+                            eqBandGainsDb[i] = Float.parseFloat(parts[i].trim());
+                        } catch (NumberFormatException ignored) {}
+                    }
+                }
+                if (hardwareEq == null) {
+                    attachHardwareEqualizer();
+                } else {
+                    applyHardwareEqualizerSettings();
+                }
                 return START_STICKY;
             case ACTION_STOP:
                 lastIsPlaying = false;

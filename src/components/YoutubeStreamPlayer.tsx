@@ -100,8 +100,19 @@ export default function YoutubeStreamPlayer({
     }
   };
 
-  // Listen to setting updates in real time
+  // Listen to setting updates in real time (and sync Android hardware Equalizer on launch)
   useEffect(() => {
+    const syncEqToNative = () => {
+      if (!isCapacitor) return;
+      try {
+        const enabled = localStorage.getItem("setting-eq-enabled") !== "false";
+        const stored = localStorage.getItem("setting-eq-sliders");
+        const sliders = stored ? JSON.parse(stored) : { hz60: 0, hz230: 0, hz910: 0, hz4k: 0, hz14k: 0 };
+        const bands = [sliders.hz60 || 0, sliders.hz230 || 0, sliders.hz910 || 0, sliders.hz4k || 0, sliders.hz14k || 0];
+        MediaNotification.setEqualizer({ enabled, bands }).catch(() => {});
+      } catch {}
+    };
+    syncEqToNative();
     window.addEventListener("aero-settings-updated", updateEQFilters);
     return () => window.removeEventListener("aero-settings-updated", updateEQFilters);
   }, []);
@@ -639,10 +650,17 @@ export default function YoutubeStreamPlayer({
     }
 
     const audio = audioRef.current;
-    const isLocalFile = !resolvedAudioUrl.startsWith("http") || resolvedAudioUrl.includes("localhost") || resolvedAudioUrl.includes("127.0.0.1") || resolvedAudioUrl.includes("192.168."); // local/offline support crossOrigin/EQ
+    const isEqSafeUrl =
+      !resolvedAudioUrl.startsWith("http") ||
+      resolvedAudioUrl.includes("localhost") ||
+      resolvedAudioUrl.includes("127.0.0.1") ||
+      resolvedAudioUrl.includes("192.168.") ||
+      resolvedAudioUrl.includes("/api/stream/") ||
+      resolvedAudioUrl.includes("/api/offline-audio");
 
-    // Set up AudioContext + EQ only for local offline files on desktop/Electron (never on native mobile Capacitor where WebAudio suspends on sleep)
-    if (!isCapacitor && !audioContextRef.current && isLocalFile) {
+    // Set up AudioContext + EQ for local offline files and CORS-safe /api/stream/ proxies on desktop/web
+    // (never on native mobile Capacitor, which uses Android's hardware Equalizer inside MediaNotificationService)
+    if (!isCapacitor && !audioContextRef.current && isEqSafeUrl) {
       try {
         const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
         if (AudioContextClass) {
