@@ -306,12 +306,15 @@ function setSyncMeta(meta: { lastDeepSync: number }) {
 
 // Deep sync: refresh YouTube Music India releases + Global charts to disk cache
 async function deepSync() {
-  console.log("═══ DEEP SYNC: Refreshing India trending + Global charts via YouTube Music ═══");
+  const currentYear = new Date().getFullYear();
+  console.log(`═══ DEEP SYNC: Refreshing India trending (${currentYear}) + Global charts via YouTube Music ═══`);
+  let updatedAny = false;
 
   try {
-    const indiaTracks = await ytMusicGetCurated("Trending Songs India 2026", 50);
+    const indiaTracks = await ytMusicGetCurated(`Trending Songs India ${currentYear}`, 50);
     if (indiaTracks.length > 0) {
       writeCache(indiaReleasesCache, indiaTracks);
+      updatedAny = true;
       console.log(`  Deep sync: Cached ${indiaTracks.length} India trending releases from YouTube Music.`);
     }
   } catch (err: any) {
@@ -322,14 +325,19 @@ async function deepSync() {
     const globalTracks = await ytMusicGetCharts("GLOBAL", 50);
     if (globalTracks.length > 0) {
       writeCache(globalReleasesCache, globalTracks);
+      updatedAny = true;
       console.log(`  Deep sync: Cached ${globalTracks.length} global chart tracks from YouTube Music.`);
     }
   } catch (err: any) {
     console.warn("  Deep sync: Global charts failed:", err.message || err);
   }
 
-  setSyncMeta({ lastDeepSync: Date.now() });
-  console.log("═══ DEEP SYNC COMPLETE ═══");
+  if (updatedAny) {
+    setSyncMeta({ lastDeepSync: Date.now() });
+    console.log("═══ DEEP SYNC COMPLETE ═══");
+  } else {
+    console.warn("═══ DEEP SYNC INCOMPLETE: No feeds returned data; will retry on next check ═══");
+  }
 }
 
 // Run deep sync if cache is older than 7 days
