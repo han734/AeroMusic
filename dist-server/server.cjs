@@ -65480,28 +65480,37 @@ async function ensureLinuxYtDlp() {
   }
   return linuxYtDlpDownloadPromise;
 }
+var streamFailCache = /* @__PURE__ */ new Map();
+var STREAM_FAIL_TTL_MS = 3 * 6e4;
 async function getYtStreamUrl(videoId) {
   const cached = streamUrlCache.get(videoId);
   if (cached && cached.expiresAt > Date.now() + 6e4) {
     return { url: cached.url, mimeType: cached.mimeType, directEligible: cached.directEligible };
   }
+  const failUntil = streamFailCache.get(videoId);
+  if (failUntil && Date.now() < failUntil) {
+    return null;
+  }
   const isRender = !!process.env.RENDER;
   if (isRender) {
     try {
-      const mirrorResult = await Promise.any([
+      const mirrorPromise = Promise.any([
         getPipedStreamUrl(videoId).then((r) => r ? r : Promise.reject(new Error("piped-null"))),
         getInvidiousStreamUrl(videoId).then((r) => r ? r : Promise.reject(new Error("invidious-null")))
       ]);
+      const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(null), 5500));
+      const mirrorResult = await Promise.race([mirrorPromise, timeoutPromise]);
       if (mirrorResult) {
         console.log(`[stream-url] Render resolved ${videoId} via direct-eligible mirror`);
         const expiresAt = Date.now() + 2 * 36e5;
+        streamFailCache.delete(videoId);
         streamUrlCache.set(videoId, { url: mirrorResult.url, mimeType: mirrorResult.mimeType, expiresAt, directEligible: true });
         return { ...mirrorResult, directEligible: true };
       }
     } catch {
     }
   }
-  const ytDlpPath = Date.now() < ytDlpBlockedUntil ? null : findYtDlpBinary() || (process.platform === "linux" ? await ensureLinuxYtDlp() : null);
+  const ytDlpPath = Date.now() < ytDlpBlockedUntil ? null : isRender ? findYtDlpBinary() : findYtDlpBinary() || (process.platform === "linux" ? await ensureLinuxYtDlp() : null);
   if (ytDlpPath) {
     try {
       const execResult = await new Promise((resolve) => {
@@ -65564,19 +65573,26 @@ async function getYtStreamUrl(videoId) {
       console.warn(`[stream-url] ytdl-core failed for ${videoId}:`, err.message);
     }
   }
-  const piped = await getPipedStreamUrl(videoId);
-  if (piped) {
-    console.log(`[stream-url] Resolved ${videoId} successfully via Piped API parallel fallback`);
-    const expiresAt = Date.now() + 2 * 36e5;
-    streamUrlCache.set(videoId, { url: piped.url, mimeType: piped.mimeType, expiresAt, directEligible: true });
-    return piped;
+  if (!isRender) {
+    const piped = await getPipedStreamUrl(videoId);
+    if (piped) {
+      console.log(`[stream-url] Resolved ${videoId} successfully via Piped API parallel fallback`);
+      const expiresAt = Date.now() + 2 * 36e5;
+      streamFailCache.delete(videoId);
+      streamUrlCache.set(videoId, { url: piped.url, mimeType: piped.mimeType, expiresAt, directEligible: true });
+      return piped;
+    }
+    const invidious = await getInvidiousStreamUrl(videoId);
+    if (invidious) {
+      console.log(`[stream-url] Resolved ${videoId} successfully via Invidious API parallel fallback`);
+      const expiresAt = Date.now() + 2 * 36e5;
+      streamFailCache.delete(videoId);
+      streamUrlCache.set(videoId, { url: invidious.url, mimeType: invidious.mimeType, expiresAt, directEligible: true });
+      return invidious;
+    }
   }
-  const invidious = await getInvidiousStreamUrl(videoId);
-  if (invidious) {
-    console.log(`[stream-url] Resolved ${videoId} successfully via Invidious API parallel fallback`);
-    const expiresAt = Date.now() + 2 * 36e5;
-    streamUrlCache.set(videoId, { url: invidious.url, mimeType: invidious.mimeType, expiresAt, directEligible: true });
-    return invidious;
+  if (isRender) {
+    streamFailCache.set(videoId, Date.now() + STREAM_FAIL_TTL_MS);
   }
   return null;
 }
@@ -65589,7 +65605,12 @@ app.get("/api/stream-url", async (req, res) => {
   }
   try {
     const result = await getYtStreamUrl(videoId);
-    if (!result) return res.status(500).json({ success: false, error: "Stream URL extraction failed" });
+    if (!result) {
+      return res.status(503).json({
+        success: false,
+        error: "Stream URL extraction unavailable on this server right now."
+      });
+    }
     res.json({
       success: true,
       url: `/api/stream/${encodeURIComponent(videoId)}`,

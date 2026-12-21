@@ -1643,37 +1643,48 @@ async function ensureLinuxYtDlp(): Promise<string | null> {
   return linuxYtDlpDownloadPromise;
 }
 
+const streamFailCache = new Map<string, number>(); // videoId -> retryAfter timestamp
+const STREAM_FAIL_TTL_MS = 3 * 60_000; // 3 min negative cache so failing IDs never hammer Render
+
 async function getYtStreamUrl(videoId: string): Promise<{ url: string; mimeType: string; directEligible?: boolean } | null> {
   const cached = streamUrlCache.get(videoId);
   if (cached && cached.expiresAt > Date.now() + 60_000) {
     return { url: cached.url, mimeType: cached.mimeType, directEligible: cached.directEligible };
   }
 
+  const failUntil = streamFailCache.get(videoId);
+  if (failUntil && Date.now() < failUntil) {
+    return null;
+  }
+
   // YouTube blocks cloud hosting IPs from scraping directly.
-  // On Render, try direct-eligible Piped/Invidious mirrors FIRST so audio streams directly
-  // from those mirrors without consuming Render's egress bandwidth or hitting datacenter IP blocks.
+  // On Render, try direct-eligible Piped/Invidious mirrors FIRST (with a strict timeout)
+  // and NEVER download yt-dlp binaries inside a live request handler (prevents 502/OOM).
   const isRender = !!process.env.RENDER;
   if (isRender) {
     try {
-      const mirrorResult = await Promise.any([
+      const mirrorPromise = Promise.any([
         getPipedStreamUrl(videoId).then((r) => (r ? r : Promise.reject(new Error("piped-null")))),
         getInvidiousStreamUrl(videoId).then((r) => (r ? r : Promise.reject(new Error("invidious-null")))),
       ]);
+      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 5500));
+      const mirrorResult = await Promise.race([mirrorPromise, timeoutPromise]);
       if (mirrorResult) {
         console.log(`[stream-url] Render resolved ${videoId} via direct-eligible mirror`);
         const expiresAt = Date.now() + 2 * 3600_000;
+        streamFailCache.delete(videoId);
         streamUrlCache.set(videoId, { url: mirrorResult.url, mimeType: mirrorResult.mimeType, expiresAt, directEligible: true });
         return { ...mirrorResult, directEligible: true };
       }
     } catch {
-      // Mirrors failed; fall through to yt-dlp fallback if not in cooldown
+      // Mirrors failed; fall through to already-installed yt-dlp if not in cooldown
     }
   }
 
-  // 1. Primary extractor (local/desktop) or fallback (Render): Bundled or system yt-dlp binary
+  // 1. Primary extractor (local/desktop) or fast fallback (Render if binary already present)
   const ytDlpPath = Date.now() < ytDlpBlockedUntil
     ? null
-    : (findYtDlpBinary() || (process.platform === 'linux' ? await ensureLinuxYtDlp() : null));
+    : (isRender ? findYtDlpBinary() : (findYtDlpBinary() || (process.platform === 'linux' ? await ensureLinuxYtDlp() : null)));
   if (ytDlpPath) {
     try {
       const execResult = await new Promise<{ url: string; mimeType: string; expiresAt: number } | null>((resolve) => {
@@ -1743,24 +1754,32 @@ async function getYtStreamUrl(videoId: string): Promise<{ url: string; mimeType:
     }
   }
 
-  // Try parallel Piped API instances fallback
-  const piped = await getPipedStreamUrl(videoId);
-  if (piped) {
-    console.log(`[stream-url] Resolved ${videoId} successfully via Piped API parallel fallback`);
-    const expiresAt = Date.now() + 2 * 3600_000;
-    streamUrlCache.set(videoId, { url: piped.url, mimeType: piped.mimeType, expiresAt, directEligible: true });
-    return piped;
+  // Avoid redundant second mirror pass on Render (already tried in parallel above)
+  if (!isRender) {
+    // Try parallel Piped API instances fallback
+    const piped = await getPipedStreamUrl(videoId);
+    if (piped) {
+      console.log(`[stream-url] Resolved ${videoId} successfully via Piped API parallel fallback`);
+      const expiresAt = Date.now() + 2 * 3600_000;
+      streamFailCache.delete(videoId);
+      streamUrlCache.set(videoId, { url: piped.url, mimeType: piped.mimeType, expiresAt, directEligible: true });
+      return piped;
+    }
+
+    // Try parallel Invidious API instances fallback
+    const invidious = await getInvidiousStreamUrl(videoId);
+    if (invidious) {
+      console.log(`[stream-url] Resolved ${videoId} successfully via Invidious API parallel fallback`);
+      const expiresAt = Date.now() + 2 * 3600_000;
+      streamFailCache.delete(videoId);
+      streamUrlCache.set(videoId, { url: invidious.url, mimeType: invidious.mimeType, expiresAt, directEligible: true });
+      return invidious;
+    }
   }
 
-  // Try parallel Invidious API instances fallback
-  const invidious = await getInvidiousStreamUrl(videoId);
-  if (invidious) {
-    console.log(`[stream-url] Resolved ${videoId} successfully via Invidious API parallel fallback`);
-    const expiresAt = Date.now() + 2 * 3600_000;
-    streamUrlCache.set(videoId, { url: invidious.url, mimeType: invidious.mimeType, expiresAt, directEligible: true });
-    return invidious;
+  if (isRender) {
+    streamFailCache.set(videoId, Date.now() + STREAM_FAIL_TTL_MS);
   }
-
   return null;
 }
 
@@ -1777,7 +1796,12 @@ app.get("/api/stream-url", async (req, res) => {
 
   try {
     const result = await getYtStreamUrl(videoId);
-    if (!result) return res.status(500).json({ success: false, error: "Stream URL extraction failed" });
+    if (!result) {
+      return res.status(503).json({
+        success: false,
+        error: "Stream URL extraction unavailable on this server right now."
+      });
+    }
     // Return both relative proxy URL (for web/desktop) and raw directUrl (for native Android MediaPlayer)
     res.json({
       success: true,
