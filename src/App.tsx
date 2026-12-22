@@ -2559,7 +2559,7 @@ export default function App() {
         console.warn("Could not save playlists to local storage:", e);
       }
 
-      // Sync playlists to server
+      // Sync playlists to cloud server (merge by id so other devices never get overwritten)
       const token = localStorage.getItem("aero-session-token");
       if (token && currentUser) {
         aeroFetch("/api/auth/update-profile", {
@@ -2568,7 +2568,7 @@ export default function App() {
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`
           },
-          body: JSON.stringify({ playlists: next })
+          body: JSON.stringify({ playlists: next, mergePlaylists: true })
         }).catch(err => console.warn("Failed to sync playlists to server:", err));
       }
 
@@ -2585,7 +2585,7 @@ export default function App() {
         console.warn("Could not save playlists to local storage:", e);
       }
 
-      // Sync playlists to server
+      // Sync playlists to cloud server (merge by id so other devices never get overwritten)
       const token = localStorage.getItem("aero-session-token");
       if (token && currentUser) {
         aeroFetch("/api/auth/update-profile", {
@@ -2594,7 +2594,7 @@ export default function App() {
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`
           },
-          body: JSON.stringify({ playlists: next })
+          body: JSON.stringify({ playlists: next, mergePlaylists: false })
         }).catch(err => console.warn("Failed to sync playlists to server:", err));
       }
 

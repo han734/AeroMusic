@@ -68115,7 +68115,7 @@ app.post("/api/auth/update-profile", async (req, res) => {
   if (!session) {
     return res.status(401).json({ success: false, error: "Invalid or expired session token." });
   }
-  const { avatar, bio, playlistsPublic, likedSongsPublic, playlists, likedTracks, listeningStats } = req.body;
+  const { avatar, bio, playlistsPublic, likedSongsPublic, playlists, mergePlaylists, likedTracks, listeningStats } = req.body;
   const users = await readUsers();
   const userIndex = users.findIndex((u) => u.username === session.username);
   if (userIndex === -1) {
@@ -68128,7 +68128,16 @@ app.post("/api/auth/update-profile", async (req, res) => {
   if (bio !== void 0) users[userIndex].bio = bio;
   if (playlistsPublic !== void 0) users[userIndex].playlistsPublic = playlistsPublic;
   if (likedSongsPublic !== void 0) users[userIndex].likedSongsPublic = likedSongsPublic;
-  if (playlists !== void 0) users[userIndex].playlists = playlists;
+  if (playlists !== void 0) {
+    if (mergePlaylists === true && Array.isArray(playlists)) {
+      const existing = Array.isArray(users[userIndex].playlists) ? users[userIndex].playlists : [];
+      const incomingIds = new Set(playlists.map((p) => String(p?.id || "")).filter(Boolean));
+      const preserved = existing.filter((p) => p?.id && !incomingIds.has(String(p.id)));
+      users[userIndex].playlists = [...playlists, ...preserved];
+    } else {
+      users[userIndex].playlists = playlists;
+    }
+  }
   if (likedTracks !== void 0) users[userIndex].likedTracks = likedTracks;
   if (listeningStats !== void 0) users[userIndex].listeningStats = listeningStats;
   await upsertUser(users[userIndex]);

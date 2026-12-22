@@ -256,6 +256,18 @@ export async function aeroFetch(endpoint: string, options: AeroFetchOptions = {}
     baseUrl = "http://localhost:3000";
   }
 
+  // For account auth, profile, playlists, liked songs, listening stats, and tickets,
+  // route Electron to the shared cloud backend (Supabase) so Windows & Android stay in sync!
+  if (
+    isElectron &&
+    (endpoint.startsWith("/api/auth/") ||
+      endpoint.startsWith("/api/tickets") ||
+      endpoint.startsWith("/api/user/") ||
+      endpoint.startsWith("/api/announcements/active"))
+  ) {
+    baseUrl = CLOUD_API_ENDPOINT;
+  }
+
   const fullUrl = baseUrl ? `${baseUrl}${endpoint}` : endpoint;
   const isGet = !options.method || options.method.toUpperCase() === "GET";
   const isCacheable = isGet && (
