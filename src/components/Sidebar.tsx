@@ -11,6 +11,8 @@ interface SidebarProps {
   likedCount: number;
   downloadedCount: number;
   isWebOnly?: boolean;
+  connectedDevicesCount?: number;
+  onOpenConnectModal?: () => void;
 }
 
 export default function Sidebar({
@@ -22,6 +24,8 @@ export default function Sidebar({
   likedCount,
   downloadedCount,
   isWebOnly = false,
+  connectedDevicesCount = 1,
+  onOpenConnectModal,
 }: SidebarProps) {
   return (
     <aside
@@ -273,17 +277,22 @@ export default function Sidebar({
         </div>
       </div>
 
-      {/* Connection Indicator / Visual polish (No tech-slop online label, but nice client badge) */}
-      <div className="bg-zinc-950 p-3 rounded-lg border border-zinc-900 flex flex-col gap-1.5 text-center">
+      {/* AeroConnect Multi-Device Switcher */}
+      <button
+        type="button"
+        onClick={() => onOpenConnectModal?.()}
+        className="bg-zinc-950 hover:bg-white/[0.06] p-3 rounded-xl border border-white/[0.08] hover:border-white/20 flex flex-col gap-1.5 text-center transition cursor-pointer active:scale-[0.98]"
+        title="Manage connected devices"
+      >
         <span className="text-[10px] tracking-wide text-zinc-500 font-bold uppercase">Device Playback</span>
-        <div className="flex items-center justify-center gap-1.5 text-violet-400 font-mono text-xs font-semibold">
+        <div className="flex items-center justify-center gap-1.5 text-emerald-400 font-mono text-xs font-semibold">
           <span className="relative flex h-2 w-2">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-violet-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-violet-500"></span>
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
           </span>
-          Audio Connected
+          {connectedDevicesCount > 1 ? `${connectedDevicesCount} devices online` : "Audio Connected"}
         </div>
-      </div>
+      </button>
     </aside>
   );
 }

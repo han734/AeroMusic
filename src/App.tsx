@@ -27,6 +27,7 @@ const AeroWrapped = lazy(() => import("./components/AeroWrapped"));
 const RadioHub = lazy(() => import("./components/RadioHub"));
 const FmExtendedPlayer = lazy(() => import("./components/FmExtendedPlayer"));
 const FmIdentifyModal = lazy(() => import("./components/FmIdentifyModal"));
+const ConnectDevicesModal = lazy(() => import("./components/ConnectDevicesModal"));
 
 function TabLoadingFallback() {
   return (
@@ -39,6 +40,7 @@ function TabLoadingFallback() {
 import { AnimatePresence } from "motion/react";
 import Hls from "hls.js";
 import ShareSongModal from "./components/ShareSongModal";
+import type { ConnectedDeviceInfo } from "./components/ConnectDevicesModal";
 import { Track, Playlist, UserProfile, ListeningStats, SupportTicket, SystemAnnouncement } from "./types";
 import { aeroFetch, getWebSocketUrl, getApiBaseUrl, probeEndpoint, saveApiBaseUrl, CLOUD_API_ENDPOINT } from "./lib/api";
 import { preloadNextTrack } from "./lib/streamPreloader";
@@ -1692,6 +1694,24 @@ export default function App() {
   const [isFmBuffering, setIsFmBuffering] = useState(false);
   const [isFmExtendedOpen, setIsFmExtendedOpen] = useState(false);
   const [isFmIdentifyOpen, setIsFmIdentifyOpen] = useState(false);
+
+  // ── AeroConnect (Spotify Connect-style multi-device state) ──
+  const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
+  const [connectDevices, setConnectDevices] = useState<ConnectedDeviceInfo[]>([]);
+  const connectWsRef = useRef<WebSocket | null>(null);
+  const connectDeviceIdRef = useRef<string>("");
+  if (!connectDeviceIdRef.current && typeof window !== "undefined") {
+    try {
+      let id = localStorage.getItem("aero-device-id");
+      if (!id) {
+        id = `dev-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
+        localStorage.setItem("aero-device-id", id);
+      }
+      connectDeviceIdRef.current = id;
+    } catch {
+      connectDeviceIdRef.current = `dev-${Math.random().toString(36).slice(2, 10)}`;
+    }
+  }
   const [fmStationsList, setFmStationsList] = useState<FmStation[]>([]);
   const [fmError, setFmError] = useState<string | null>(null);
   const [fmCorsBlockedIds, setFmCorsBlockedIds] = useState<string[]>([]);
@@ -2517,6 +2537,139 @@ export default function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Register once only — handler logic lives in the ref above
 
+  // ── AeroConnect: Persistent multi-device WebSocket sync (Spotify Connect-style) ──
+  const connectHandlersRef = useRef<{
+    onCommand: (cmd: string, value?: any) => void;
+    onTransfer: (payload: any) => void;
+  }>({ onCommand: () => {}, onTransfer: () => {} });
+
+  connectHandlersRef.current = {
+    onCommand: (cmd: string, value?: any) => {
+      if (cmd === "play") setIsPlaying(true);
+      else if (cmd === "pause") setIsPlaying(false);
+      else if (cmd === "next") handleNext();
+      else if (cmd === "prev") handlePrevious();
+      else if (cmd === "seek" && typeof value === "number") handleSeek(value);
+      else if (cmd === "volume" && typeof value === "number") setVolume(Math.max(0, Math.min(100, value)));
+    },
+    onTransfer: (payload: any) => {
+      if (Array.isArray(payload?.queue) && payload.queue.length > 0) {
+        setTracksContext(payload.queue);
+      }
+      if (payload?.track) {
+        setCurrentTrack(payload.track);
+        setIsPlaying(payload.isPlaying !== false);
+        const targetSec = Math.max(0, Math.floor(Number(payload.progressSeconds) || 0));
+        if (targetSec > 0) {
+          setTimeout(() => setSeekToTime(targetSec), 350);
+        }
+      }
+    },
+  };
+
+  useEffect(() => {
+    const username = currentUser?.username;
+    if (!username) {
+      setConnectDevices([]);
+      return;
+    }
+
+    let disposed = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    const isCap = Capacitor.isNativePlatform();
+    const isElec = typeof window !== "undefined" && (window.navigator.userAgent.toLowerCase().includes("electron") || !!(window as any).electronAPI);
+    const platform = isCap ? "Android" : isElec ? "Windows" : "Web";
+    const deviceName = isCap ? "AeroMusic Android" : isElec ? "AeroMusic Desktop" : "AeroMusic Web";
+
+    const connect = () => {
+      if (disposed) return;
+      try {
+        const ws = new WebSocket(getWebSocketUrl());
+        connectWsRef.current = ws;
+
+        ws.onopen = () => {
+          const token = localStorage.getItem("aero-session-token") || undefined;
+          ws.send(JSON.stringify({
+            type: "connect_register",
+            deviceId: connectDeviceIdRef.current,
+            deviceName,
+            platform,
+            username,
+            token,
+            track: currentTrack,
+            isPlaying,
+            progressSeconds: progressRef.current || 0,
+            durationSeconds: duration || 0,
+            volume,
+          }));
+        };
+
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(String(ev.data));
+            if (msg.type === "connect_devices" && Array.isArray(msg.devices)) {
+              setConnectDevices(msg.devices);
+            } else if (msg.type === "connect_command") {
+              connectHandlersRef.current.onCommand(msg.command, msg.value);
+            } else if (msg.type === "connect_transfer") {
+              connectHandlersRef.current.onTransfer(msg);
+            }
+          } catch {}
+        };
+
+        ws.onclose = () => {
+          if (connectWsRef.current === ws) connectWsRef.current = null;
+          if (!disposed) {
+            reconnectTimer = setTimeout(connect, 5000);
+          }
+        };
+      } catch {
+        if (!disposed) reconnectTimer = setTimeout(connect, 8000);
+      }
+    };
+
+    connect();
+
+    return () => {
+      disposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      try { connectWsRef.current?.close(); } catch {}
+      connectWsRef.current = null;
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser?.username]);
+
+  // Broadcast live state on track / play / pause / volume changes
+  useEffect(() => {
+    const ws = connectWsRef.current;
+    if (!currentUser?.username || !ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({
+      type: "connect_state",
+      track: currentTrack,
+      isPlaying,
+      progressSeconds: progressRef.current || 0,
+      durationSeconds: duration || 0,
+      volume,
+    }));
+  }, [currentUser?.username, currentTrack, isPlaying, duration, volume]);
+
+  // Heartbeat progress every 5s while actively playing
+  useEffect(() => {
+    if (!currentUser?.username || !isPlaying) return;
+    const t = setInterval(() => {
+      const ws = connectWsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({
+          type: "connect_state",
+          progressSeconds: progressRef.current || 0,
+          durationSeconds: duration || 0,
+          isPlaying: true,
+        }));
+      }
+    }, 5000);
+    return () => clearInterval(t);
+  }, [currentUser?.username, isPlaying, duration]);
+
 
   const handleClearQueue = useCallback(() => {
     if (currentTrack) {
@@ -2701,6 +2854,8 @@ export default function App() {
           likedCount={likedTracks.length}
           downloadedCount={downloadedTracks.length}
           isWebOnly={!isElectron && !Capacitor.isNativePlatform()}
+          connectedDevicesCount={connectDevices.length}
+          onOpenConnectModal={() => setIsConnectModalOpen(true)}
         />
 
         {/* Dynamic Display Panel */}
@@ -2719,6 +2874,8 @@ export default function App() {
               setSelectedProfileUsername(username);
               setActiveTab("user-profile");
             }}
+            connectedDevicesCount={connectDevices.length}
+            onOpenConnectModal={() => setIsConnectModalOpen(true)}
             onSupportClick={() => setShowSupportModal(true)}
           />
 
@@ -3326,6 +3483,48 @@ export default function App() {
         track={shareTrack}
         roomId={activeRoomId}
       />
+
+      {/* AeroConnect Multi-Device Switcher & Remote Control */}
+      <Suspense fallback={null}>
+        <ConnectDevicesModal
+          isOpen={isConnectModalOpen}
+          onClose={() => setIsConnectModalOpen(false)}
+          selfDeviceId={connectDeviceIdRef.current}
+          devices={connectDevices}
+          isLoggedIn={Boolean(currentUser?.username)}
+          currentTrack={currentTrack}
+          isPlaying={isPlaying}
+          onSendCommand={(targetDeviceId, command, value) => {
+            if (connectWsRef.current?.readyState === WebSocket.OPEN) {
+              connectWsRef.current.send(JSON.stringify({ type: "connect_command", targetDeviceId, command, value }));
+            }
+          }}
+          onTransferToHere={(sourceDevice) => {
+            if (!sourceDevice.track) return;
+            // Pause the source device and start playing its exact track + position here
+            if (connectWsRef.current?.readyState === WebSocket.OPEN) {
+              connectWsRef.current.send(JSON.stringify({ type: "connect_command", targetDeviceId: sourceDevice.deviceId, command: "pause" }));
+            }
+            setCurrentTrack(sourceDevice.track);
+            setIsPlaying(true);
+            setSeekToTime(Math.max(0, Math.floor(sourceDevice.progressSeconds || 0)));
+            setIsConnectModalOpen(false);
+          }}
+          onTransferHereToDevice={(targetDeviceId) => {
+            if (!currentTrack || connectWsRef.current?.readyState !== WebSocket.OPEN) return;
+            connectWsRef.current.send(JSON.stringify({
+              type: "connect_transfer",
+              targetDeviceId,
+              track: currentTrack,
+              isPlaying,
+              progressSeconds: progressRef.current || 0,
+              queue: tracksContext.slice(0, 50),
+            }));
+            setIsPlaying(false);
+            setIsConnectModalOpen(false);
+          }}
+        />
+      </Suspense>
 
       {/* Floating Single Track Download Progress Card — live percentage, draggable, cancellable */}
       {downloadProgress && (

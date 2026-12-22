@@ -68775,6 +68775,42 @@ async function startServer() {
   const server = (0, import_http.createServer)(app);
   const wss = new import_websocket_server.default({ server });
   wssInstance = wss;
+  const userDevices = /* @__PURE__ */ new Map();
+  const broadcastConnectDevices = (usernameKey) => {
+    const map = userDevices.get(usernameKey);
+    if (!map) return;
+    const list = Array.from(map.values()).map((d) => ({
+      deviceId: d.deviceId,
+      deviceName: d.deviceName,
+      platform: d.platform,
+      track: d.track,
+      isPlaying: d.isPlaying,
+      progressSeconds: d.progressSeconds,
+      durationSeconds: d.durationSeconds,
+      volume: d.volume,
+      lastSeen: d.lastSeen
+    }));
+    const payload = JSON.stringify({ type: "connect_devices", devices: list });
+    for (const d of map.values()) {
+      if (d.ws.readyState === import_websocket.default.OPEN) {
+        try {
+          d.ws.send(payload);
+        } catch {
+        }
+      }
+    }
+  };
+  const removeConnectedDevice = (usernameKey, deviceId) => {
+    if (!usernameKey || !deviceId) return;
+    const map = userDevices.get(usernameKey);
+    if (!map) return;
+    map.delete(deviceId);
+    if (map.size === 0) {
+      userDevices.delete(usernameKey);
+    } else {
+      broadcastConnectDevices(usernameKey);
+    }
+  };
   const keepAliveInterval = setInterval(() => {
     wss.clients.forEach((client) => {
       if (client.readyState === import_websocket.default.OPEN) {
@@ -68786,6 +68822,8 @@ async function startServer() {
     const userId = Math.random().toString(36).substring(2, 9);
     let currentRoomId = null;
     let clientUsername = "Anonymous";
+    let connectUsernameKey = null;
+    let connectDeviceId = null;
     let aliveTimeout = null;
     ws.on("pong", () => {
       if (aliveTimeout) clearTimeout(aliveTimeout);
@@ -69003,6 +69041,98 @@ async function startServer() {
             );
             break;
           }
+          case "connect_register": {
+            const rawUser = String(data.username || "").trim();
+            const rawDevId = String(data.deviceId || "").trim();
+            if (!rawUser || !rawDevId) break;
+            const userKey = rawUser.toLowerCase();
+            if (data.token) {
+              const sessions = await readSessions();
+              const valid = sessions.find((sess) => sess.token === data.token && sess.username.toLowerCase() === userKey);
+              if (!valid) {
+                ws.send(JSON.stringify({ type: "connect_error", error: "Invalid session token." }));
+                break;
+              }
+            }
+            if (connectUsernameKey && connectDeviceId && (connectUsernameKey !== userKey || connectDeviceId !== rawDevId)) {
+              removeConnectedDevice(connectUsernameKey, connectDeviceId);
+            }
+            connectUsernameKey = userKey;
+            connectDeviceId = rawDevId;
+            if (!userDevices.has(userKey)) userDevices.set(userKey, /* @__PURE__ */ new Map());
+            userDevices.get(userKey).set(rawDevId, {
+              deviceId: rawDevId,
+              deviceName: String(data.deviceName || "AeroMusic Device").slice(0, 60),
+              platform: String(data.platform || "web").slice(0, 20),
+              username: rawUser,
+              ws,
+              track: data.track || null,
+              isPlaying: Boolean(data.isPlaying),
+              progressSeconds: Number(data.progressSeconds) || 0,
+              durationSeconds: Number(data.durationSeconds) || 0,
+              volume: typeof data.volume === "number" ? data.volume : 80,
+              lastSeen: Date.now()
+            });
+            broadcastConnectDevices(userKey);
+            break;
+          }
+          case "connect_state": {
+            if (!connectUsernameKey || !connectDeviceId) break;
+            const dev = userDevices.get(connectUsernameKey)?.get(connectDeviceId);
+            if (!dev) break;
+            if (data.track !== void 0) dev.track = data.track;
+            if (typeof data.isPlaying === "boolean") dev.isPlaying = data.isPlaying;
+            if (typeof data.progressSeconds === "number") dev.progressSeconds = data.progressSeconds;
+            if (typeof data.durationSeconds === "number") dev.durationSeconds = data.durationSeconds;
+            if (typeof data.volume === "number") dev.volume = data.volume;
+            dev.lastSeen = Date.now();
+            broadcastConnectDevices(connectUsernameKey);
+            break;
+          }
+          case "connect_command": {
+            if (!connectUsernameKey) break;
+            const targetId = String(data.targetDeviceId || "").trim();
+            const target = userDevices.get(connectUsernameKey)?.get(targetId);
+            if (target && target.ws.readyState === import_websocket.default.OPEN) {
+              target.ws.send(JSON.stringify({
+                type: "connect_command",
+                fromDeviceId: connectDeviceId,
+                command: String(data.command || ""),
+                value: data.value
+              }));
+            }
+            break;
+          }
+          case "connect_transfer": {
+            if (!connectUsernameKey) break;
+            const targetId = String(data.targetDeviceId || "").trim();
+            const map = userDevices.get(connectUsernameKey);
+            const target = map?.get(targetId);
+            if (target && target.ws.readyState === import_websocket.default.OPEN) {
+              target.ws.send(JSON.stringify({
+                type: "connect_transfer",
+                fromDeviceId: connectDeviceId,
+                track: data.track || null,
+                isPlaying: data.isPlaying !== false,
+                progressSeconds: Number(data.progressSeconds) || 0,
+                queue: Array.isArray(data.queue) ? data.queue.slice(0, 100) : void 0
+              }));
+              if (map) {
+                for (const d of map.values()) {
+                  if (d.deviceId !== targetId && d.ws.readyState === import_websocket.default.OPEN) {
+                    d.isPlaying = false;
+                    d.ws.send(JSON.stringify({
+                      type: "connect_command",
+                      fromDeviceId: connectDeviceId,
+                      command: "pause"
+                    }));
+                  }
+                }
+                broadcastConnectDevices(connectUsernameKey);
+              }
+            }
+            break;
+          }
         }
       } catch (err) {
         console.error("Error processing WebSocket message:", err);
@@ -69011,11 +69141,13 @@ async function startServer() {
     ws.on("close", () => {
       if (aliveTimeout) clearTimeout(aliveTimeout);
       adminClients.delete(ws);
+      removeConnectedDevice(connectUsernameKey, connectDeviceId);
       removeUserFromAllRooms(ws);
     });
     ws.on("error", () => {
       if (aliveTimeout) clearTimeout(aliveTimeout);
       adminClients.delete(ws);
+      removeConnectedDevice(connectUsernameKey, connectDeviceId);
       removeUserFromAllRooms(ws);
     });
   });

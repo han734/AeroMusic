@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Home, Search, Bell, Users, ExternalLink, Lock, Unlock, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { Home, Search, Bell, Users, ExternalLink, Lock, Unlock, ChevronLeft, ChevronRight, X, Cast } from "lucide-react";
 import { useAllowExplicit, setAllowExplicitContent } from "../lib/contentFilter";
 
 interface GlobalHeaderProps {
@@ -13,6 +13,8 @@ interface GlobalHeaderProps {
   setPrivateSession: (val: boolean) => void;
   onUserProfileClick?: (username: string) => void;
   onSupportClick?: () => void;
+  connectedDevicesCount?: number;
+  onOpenConnectModal?: () => void;
 }
 
 export default function GlobalHeader({
@@ -26,6 +28,8 @@ export default function GlobalHeader({
   setPrivateSession,
   onUserProfileClick,
   onSupportClick,
+  connectedDevicesCount = 1,
+  onOpenConnectModal,
 }: GlobalHeaderProps) {
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const allowExplicit = useAllowExplicit();
@@ -116,6 +120,24 @@ export default function GlobalHeader({
 
       {/* Right: Notifications, Members/Listening Room, Profile Avatar */}
       <div className="flex items-center gap-2 md:gap-3 app-no-drag shrink-0">
+        {/* AeroConnect Multi-Device Button (Windows & Android) */}
+        {onOpenConnectModal && (
+          <button
+            onClick={onOpenConnectModal}
+            className={`w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer relative active:scale-95 ${
+              connectedDevicesCount > 1
+                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 hover:bg-emerald-500/30"
+                : "bg-zinc-900/70 hover:bg-zinc-800 text-zinc-350 hover:text-white border border-white/10"
+            } ${activeTab === "search" ? "hidden md:flex" : "flex"}`}
+            title={connectedDevicesCount > 1 ? `AeroConnect (${connectedDevicesCount} devices online)` : "AeroConnect Devices"}
+          >
+            <Cast size={14} />
+            {connectedDevicesCount > 1 && (
+              <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 ring-2 ring-zinc-950" />
+            )}
+          </button>
+        )}
+
         {/* Friends/Listening Room Activity Button */}
         <button
           onClick={() => setActiveTab("listening-room")}
