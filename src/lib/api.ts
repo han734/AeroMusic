@@ -357,8 +357,8 @@ export function getWebSocketUrl(): string {
   );
   
   if (isElectron) {
-    // In Electron, the server is typically on localhost:3000
-    return "ws://localhost:3000";
+    // Route Co-Listening Rooms through the shared cloud WebSocket server so Windows & Android share rooms
+    return CLOUD_API_ENDPOINT.replace(/^https:\/\//i, "wss://").replace(/^http:\/\//i, "ws://");
   }
   
   // Default to current location
