@@ -558,7 +558,7 @@ export default function YoutubeStreamPlayer({
           failedNativeClientsRef.current.add(lastNativeClientRef.current);
         }
         const skipList = Array.from(failedNativeClientsRef.current).join(",");
-        if (failedNativeClientsRef.current.size < 3 && currentVid) {
+        if (failedNativeClientsRef.current.size < 4 && currentVid) {
           console.warn(`[YoutubeStreamPlayer] Retrying native Android resolver skipping [${skipList}]...`);
           MediaNotification.resolveAudioStream({ videoId: currentVid, skipClient: skipList })
             .then((res: any) => {
@@ -728,7 +728,7 @@ export default function YoutubeStreamPlayer({
       const msg = audio.error?.message;
       console.warn(`[YoutubeStreamPlayer] Native audio error (code=${code}, msg=${msg}):`, e);
       // On Android, if the first InnerTube client URL failed, retry with the remaining clients
-      if (isCapacitor && lastNativeClientRef.current && failedNativeClientsRef.current.size < 3 && videoIdRef.current) {
+      if (isCapacitor && lastNativeClientRef.current && failedNativeClientsRef.current.size < 4 && videoIdRef.current) {
         failedNativeClientsRef.current.add(lastNativeClientRef.current);
         const skipList = Array.from(failedNativeClientsRef.current).join(",");
         const currentVid = videoIdRef.current;
