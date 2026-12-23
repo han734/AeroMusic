@@ -5090,6 +5090,25 @@ app.post("/api/auth/sync-listening-stats", async (req, res) => {
   }
   const existing: any = user.listeningStats || { totalDuration: 0, songPlays: {}, artistPlays: {}, genrePlays: {} };
   const incoming: any = listeningStats;
+  const existingResetAt = Number(existing.statsResetAt) || 0;
+  const incomingResetAt = Number(incoming.statsResetAt) || 0;
+
+  // Reject stale payloads from devices that haven't seen a newer stats reset
+  if (incomingResetAt < existingResetAt) {
+    return res.json({ success: true, listeningStats: existing, ignoredStale: true });
+  }
+  if (incomingResetAt > existingResetAt) {
+    const fresh = {
+      totalDuration: Number(incoming.totalDuration) || 0,
+      songPlays: incoming.songPlays && typeof incoming.songPlays === "object" ? incoming.songPlays : {},
+      artistPlays: incoming.artistPlays && typeof incoming.artistPlays === "object" ? incoming.artistPlays : {},
+      genrePlays: incoming.genrePlays && typeof incoming.genrePlays === "object" ? incoming.genrePlays : {},
+      statsResetAt: incomingResetAt,
+    };
+    users[userIndex].listeningStats = fresh;
+    await upsertUser(users[userIndex]);
+    return res.json({ success: true, listeningStats: fresh });
+  }
 
   existing.totalDuration = Math.max(existing.totalDuration || 0, incoming.totalDuration || 0);
 
@@ -5130,6 +5149,29 @@ app.post("/api/auth/sync-listening-stats", async (req, res) => {
   }
 
   res.json({ success: true, listeningStats: existing });
+});
+
+app.post("/api/auth/reset-listening-stats", async (req, res) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader) {
+    return res.status(401).json({ success: false, error: "Authorization token required." });
+  }
+  const token = authHeader.replace("Bearer ", "").trim();
+  const sessions = await readSessions();
+  const session = sessions.find((s) => s.token === token);
+  if (!session) {
+    return res.status(401).json({ success: false, error: "Invalid or expired session token." });
+  }
+  const users = await readUsers();
+  const userIndex = users.findIndex((u) => u.username === session.username);
+  if (userIndex === -1) {
+    return res.status(404).json({ success: false, error: "User not found." });
+  }
+  const resetAt = Math.max(Date.now(), Number(req.body?.statsResetAt) || 0);
+  const emptyStats = { totalDuration: 0, songPlays: {}, artistPlays: {}, genrePlays: {}, statsResetAt: resetAt };
+  users[userIndex].listeningStats = emptyStats;
+  await upsertUser(users[userIndex]);
+  res.json({ success: true, listeningStats: emptyStats });
 });
 
 // Accounts Search Endpoint

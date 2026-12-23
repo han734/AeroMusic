@@ -56,6 +56,7 @@ export interface DJMessage {
 
 export interface ListeningStats {
   totalDuration: number;
+  statsResetAt?: number;
   songPlays: {
     [key: string]: {
       id: string;

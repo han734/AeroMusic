@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { Sparkles, Play, Pause, Award, Disc, User, Music, Share2, Clock, Check } from "lucide-react";
+import { Sparkles, Play, Pause, Award, Disc, User, Music, Share2, Clock, Check, RotateCcw } from "lucide-react";
 import { Track, ListeningStats, UserProfile } from "../types";
 import { getPlaceholderUrl } from "../lib/api";
 
@@ -10,6 +10,7 @@ interface AeroWrappedProps {
   isPlaying: boolean;
   onPlayPauseToggle: () => void;
   currentUser?: UserProfile | null;
+  onResetStats?: () => Promise<void> | void;
 }
 
 export default function AeroWrapped({
@@ -19,9 +20,12 @@ export default function AeroWrapped({
   isPlaying,
   onPlayPauseToggle,
   currentUser,
+  onResetStats,
 }: AeroWrappedProps) {
   const [stats, setStats] = useState<ListeningStats | null>(null);
   const [copied, setCopied] = useState(false);
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
 
   // Load stats from localStorage scoped to the logged-in user account, with cloud profile fallback
   const loadStats = () => {
@@ -32,9 +36,33 @@ export default function AeroWrapped({
       const cloudStats: ListeningStats | null = currentUser?.listeningStats || null;
 
       if (localStats && cloudStats) {
+        const localReset = Number(localStats.statsResetAt) || 0;
+        const cloudReset = Number(cloudStats.statsResetAt) || 0;
+        if (cloudReset > localReset) {
+          localStorage.setItem(key, JSON.stringify(cloudStats));
+          setStats({
+            totalDuration: cloudStats.totalDuration || 0,
+            statsResetAt: cloudReset,
+            songPlays: cloudStats.songPlays || {},
+            artistPlays: cloudStats.artistPlays || {},
+            genrePlays: cloudStats.genrePlays || {},
+          });
+          return;
+        }
+        if (localReset > cloudReset) {
+          setStats({
+            totalDuration: localStats.totalDuration || 0,
+            statsResetAt: localReset,
+            songPlays: localStats.songPlays || {},
+            artistPlays: localStats.artistPlays || {},
+            genrePlays: localStats.genrePlays || {},
+          });
+          return;
+        }
         const useCloudDuration = (cloudStats.totalDuration || 0) > (localStats.totalDuration || 0);
         setStats({
           totalDuration: useCloudDuration ? cloudStats.totalDuration : localStats.totalDuration,
+          statsResetAt: Math.max(localReset, cloudReset) || undefined,
           songPlays: { ...(cloudStats.songPlays || {}), ...(localStats.songPlays || {}) },
           artistPlays: { ...(cloudStats.artistPlays || {}), ...(localStats.artistPlays || {}) },
           genrePlays: { ...(cloudStats.genrePlays || {}), ...(localStats.genrePlays || {}) },
@@ -180,22 +208,64 @@ export default function AeroWrapped({
             {currentUser?.username ? `${currentUser.username}'s` : "Your"} Aero<span className="text-violet-400">Wrapped</span>
           </h2>
         </div>
-        <button
-          onClick={handleCopyStats}
-          className="flex items-center gap-2 bg-white text-black font-semibold text-xs px-4 py-2.5 rounded-full hover:scale-105 transition shadow active:scale-95 cursor-pointer"
-        >
-          {copied ? (
-            <>
-              <Check size={14} className="text-green-600" />
-              <span>Copied to Clipboard!</span>
-            </>
-          ) : (
-            <>
-              <Share2 size={14} />
-              <span>Share Insights</span>
-            </>
+        <div className="flex flex-wrap items-center gap-2">
+          {onResetStats && (
+            confirmingReset ? (
+              <div className="flex items-center gap-1.5 bg-red-500/10 border border-red-500/30 rounded-full px-3 py-1.5">
+                <span className="text-[11px] font-semibold text-red-300">Clear all stats?</span>
+                <button
+                  type="button"
+                  disabled={isResetting}
+                  onClick={async () => {
+                    setIsResetting(true);
+                    try {
+                      await onResetStats();
+                      setStats({ totalDuration: 0, songPlays: {}, artistPlays: {}, genrePlays: {}, statsResetAt: Date.now() });
+                    } finally {
+                      setIsResetting(false);
+                      setConfirmingReset(false);
+                    }
+                  }}
+                  className="text-[11px] font-bold text-white bg-red-500 hover:bg-red-400 px-2.5 py-0.5 rounded-full cursor-pointer transition disabled:opacity-50"
+                >
+                  {isResetting ? "Clearing..." : "Yes"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingReset(false)}
+                  className="text-[11px] font-semibold text-zinc-400 hover:text-white px-2 py-0.5 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmingReset(true)}
+                className="flex items-center gap-1.5 bg-zinc-900 hover:bg-red-500/10 border border-zinc-800 hover:border-red-500/30 text-zinc-400 hover:text-red-300 font-semibold text-xs px-3.5 py-2.5 rounded-full transition cursor-pointer"
+              >
+                <RotateCcw size={13} />
+                <span>Reset Stats</span>
+              </button>
+            )
           )}
-        </button>
+          <button
+            onClick={handleCopyStats}
+            className="flex items-center gap-2 bg-white text-black font-semibold text-xs px-4 py-2.5 rounded-full hover:scale-105 transition shadow active:scale-95 cursor-pointer"
+          >
+            {copied ? (
+              <>
+                <Check size={14} className="text-green-600" />
+                <span>Copied to Clipboard!</span>
+              </>
+            ) : (
+              <>
+                <Share2 size={14} />
+                <span>Share Insights</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Main Stats Grid */}

@@ -54,9 +54,32 @@ import { ytMusicGetCharts, ytMusicGetNewReleases } from "./lib/ytMusicService";
 import { Check, X, Loader2, MessageSquare, RefreshCw, Radio, Square, Volume2, VolumeX } from "lucide-react";
 
 // Helper function to merge cumulative listening stats across devices and sessions
+// Respects statsResetAt timestamps so cleared stats are never resurrected by stale local caches
 function mergeListeningStats(base?: ListeningStats | null, incoming?: ListeningStats | null): ListeningStats {
+  const baseReset = Number(base?.statsResetAt) || 0;
+  const incReset = Number(incoming?.statsResetAt) || 0;
+  if (baseReset > incReset) {
+    return {
+      totalDuration: base?.totalDuration || 0,
+      statsResetAt: baseReset,
+      songPlays: { ...(base?.songPlays || {}) },
+      artistPlays: { ...(base?.artistPlays || {}) },
+      genrePlays: { ...(base?.genrePlays || {}) }
+    };
+  }
+  if (incReset > baseReset) {
+    return {
+      totalDuration: incoming?.totalDuration || 0,
+      statsResetAt: incReset,
+      songPlays: { ...(incoming?.songPlays || {}) },
+      artistPlays: { ...(incoming?.artistPlays || {}) },
+      genrePlays: { ...(incoming?.genrePlays || {}) }
+    };
+  }
+
   const result: ListeningStats = {
     totalDuration: Math.max(base?.totalDuration || 0, incoming?.totalDuration || 0),
+    statsResetAt: Math.max(baseReset, incReset) || undefined,
     songPlays: { ...(base?.songPlays || {}) },
     artistPlays: { ...(base?.artistPlays || {}) },
     genrePlays: { ...(base?.genrePlays || {}) }
@@ -1665,8 +1688,10 @@ export default function App() {
           const mergedProfile = { ...data.user, listeningStats: mergedStats };
           localStorage.setItem("aero-cached-profile", JSON.stringify(mergedProfile));
 
-          // If local stats had progress not yet recorded on server, push to server
-          if (localUserStats || legacyStats) {
+          // Only push local stats if the cloud was NOT reset more recently than local cache
+          const cloudResetAt = Number(data.user.listeningStats?.statsResetAt) || 0;
+          const localResetAt = Math.max(Number(localUserStats?.statsResetAt) || 0, Number(legacyStats?.statsResetAt) || 0);
+          if ((localUserStats || legacyStats) && localResetAt >= cloudResetAt) {
             aeroFetch("/api/auth/sync-listening-stats", {
               method: "POST",
               headers: {
@@ -3304,6 +3329,30 @@ export default function App() {
                 isPlaying={isPlaying}
                 onPlayPauseToggle={handlePlayPauseToggle}
                 currentUser={currentUser}
+                onResetStats={async () => {
+                  const resetAt = Date.now();
+                  const emptyStats: ListeningStats = { totalDuration: 0, songPlays: {}, artistPlays: {}, genrePlays: {}, statsResetAt: resetAt };
+                  const key = currentUser?.username ? `aero-listening-stats_${currentUser.username}` : "aero-listening-stats_guest";
+                  localStorage.setItem(key, JSON.stringify(emptyStats));
+                  localStorage.removeItem("aero-listening-stats");
+                  if (currentUser) {
+                    const updatedUser = { ...currentUser, listeningStats: emptyStats };
+                    setCurrentUser(updatedUser);
+                    localStorage.setItem("aero-cached-profile", JSON.stringify(updatedUser));
+                    const token = localStorage.getItem("aero-session-token");
+                    if (token) {
+                      try {
+                        await aeroFetch("/api/auth/reset-listening-stats", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+                          body: JSON.stringify({ statsResetAt: resetAt })
+                        });
+                      } catch (e) {
+                        console.warn("Failed to reset listening stats on server:", e);
+                      }
+                    }
+                  }
+                }}
               />
             </Suspense>
           )}
