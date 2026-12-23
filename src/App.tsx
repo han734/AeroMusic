@@ -1956,8 +1956,14 @@ export default function App() {
   // Track real-time listening duration stats (paused during Private Session)
   useEffect(() => {
     if (!isPlaying || !currentTrack || privateSession) return;
+    let lastCountedProgress = progressRef.current;
     const interval = setInterval(() => {
-      if (progressRef.current <= 0) return; // Don't count buffered/stalled 0:00 time
+      const cur = progressRef.current;
+      // Only count time when playback is genuinely advancing (never count stalled/buffering/frozen progress)
+      if (cur <= 0 || Math.abs(cur - lastCountedProgress) < 0.25) return;
+      const delta = cur - lastCountedProgress;
+      lastCountedProgress = cur;
+      if (delta <= 0 || delta > 10) return; // Ignore seeks / jumps
       try {
         const statsKey = currentUser?.username ? `aero-listening-stats_${currentUser.username}` : "aero-listening-stats_guest";
         const statsJson = localStorage.getItem(statsKey) || (!currentUser ? localStorage.getItem("aero-listening-stats") : null);
@@ -1967,7 +1973,7 @@ export default function App() {
           artistPlays: {},
           genrePlays: {}
         };
-        stats.totalDuration = (stats.totalDuration || 0) + 2; // update every 2 seconds
+        stats.totalDuration = (stats.totalDuration || 0) + Math.round(delta);
         localStorage.setItem(statsKey, JSON.stringify(stats));
 
         // Periodically sync stats to server every 20 seconds when user is logged in

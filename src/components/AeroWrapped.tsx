@@ -212,17 +212,21 @@ export default function AeroWrapped({
               <Clock size={20} />
             </div>
             <span className="text-xs font-mono font-bold tracking-wider opacity-85 uppercase">Listening Time</span>
-            <div className="text-4xl sm:text-5xl font-black tracking-tight mt-2 flex items-baseline gap-1 flex-wrap">
+            <div className="text-3xl sm:text-4xl xl:text-[2.6rem] font-black tracking-tight mt-2 flex items-baseline gap-x-2 gap-y-1 flex-wrap leading-none">
               {totalHours > 0 && (
-                <>
+                <span className="whitespace-nowrap inline-flex items-baseline gap-0.5">
                   <span>{totalHours}</span>
-                  <span className="text-lg font-medium opacity-85 mr-1">h</span>
-                </>
+                  <span className="text-lg font-medium opacity-85">h</span>
+                </span>
               )}
-              <span>{totalMinutes}</span>
-              <span className="text-lg font-medium opacity-85 mr-1">m</span>
-              <span>{totalSecondsRemainder}</span>
-              <span className="text-lg font-medium opacity-85">s</span>
+              <span className="whitespace-nowrap inline-flex items-baseline gap-0.5">
+                <span>{totalMinutes}</span>
+                <span className="text-lg font-medium opacity-85">m</span>
+              </span>
+              <span className="whitespace-nowrap inline-flex items-baseline gap-0.5">
+                <span>{totalSecondsRemainder}</span>
+                <span className="text-lg font-medium opacity-85">s</span>
+              </span>
             </div>
           </div>
           <p className="text-xs opacity-75 leading-relaxed relative z-10 mt-6">
@@ -251,7 +255,19 @@ export default function AeroWrapped({
                       #{idx + 1}
                     </span>
                     <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 border border-zinc-800 bg-zinc-900">
-                      <img src={getPlaceholderUrl(song.thumbnail)} alt={song.title} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                      <img
+                        src={song.thumbnail ? getPlaceholderUrl(song.thumbnail) : `https://i.ytimg.com/vi/${song.id}/hqdefault.jpg`}
+                        alt={song.title}
+                        className="w-full h-full object-cover"
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          const img = e.currentTarget;
+                          if (!img.dataset.fallbackTried) {
+                            img.dataset.fallbackTried = "1";
+                            img.src = `https://i.ytimg.com/vi/${song.id}/hqdefault.jpg`;
+                          }
+                        }}
+                      />
                     </div>
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-white truncate">{song.title}</p>
