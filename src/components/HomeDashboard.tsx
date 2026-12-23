@@ -2370,17 +2370,17 @@ export default function HomeDashboard({
             )}
           </div>
         ) : (
-          <table className="w-full text-left border-collapse text-zinc-300">
+          <table className="w-full table-fixed text-left border-collapse text-zinc-300">
             <thead>
               <tr className="border-b border-zinc-800/60 text-zinc-500 text-xs font-mono font-bold tracking-wider uppercase">
-                <th className="py-3 px-3 text-center w-12 hidden sm:table-cell">#</th>
+                <th className="py-3 px-2 text-center w-11 hidden sm:table-cell">#</th>
                 <th className="py-2.5 sm:py-3 px-2">Title</th>
-                <th className="py-3 px-2 hidden md:table-cell">Album</th>
-                <th className="py-3 px-2 hidden sm:table-cell">Genre</th>
-                <th className="py-3 px-3 text-center w-16 hidden sm:table-cell">
+                <th className="py-3 px-2 hidden md:table-cell w-[22%]">Album</th>
+                <th className="py-3 px-2 hidden lg:table-cell w-[14%]">Genre</th>
+                <th className="py-3 px-2 text-center w-16 hidden sm:table-cell">
                   <Clock size={15} className="inline-block" />
                 </th>
-                <th className="py-2.5 sm:py-3 px-2 sm:px-3 text-center w-14"></th>
+                <th className="py-2.5 sm:py-3 px-2 text-center w-20"></th>
               </tr>
             </thead>
             <tbody>
@@ -2421,8 +2421,8 @@ export default function HomeDashboard({
                     </td>
 
                     {/* Title & Artist */}
-                    <td className="py-3.5 px-2 align-middle">
-                      <div className="flex items-center gap-3">
+                    <td className="py-3.5 px-2 align-middle overflow-hidden">
+                      <div className="flex items-center gap-3 min-w-0">
                         <div className="w-9 h-9 bg-zinc-800 rounded overflow-hidden shrink-0 border border-zinc-800">
                           <img
                             src={track.thumbnail}
@@ -2461,19 +2461,19 @@ export default function HomeDashboard({
                     </td>
 
                     {/* Album */}
-                    <td className="py-3.5 px-2 align-middle hidden md:table-cell text-zinc-400 truncate max-w-[150px]">
+                    <td className="py-3.5 px-2 align-middle hidden md:table-cell text-zinc-400 overflow-hidden">
                       <span 
                         onClick={() => onAlbumClick && onAlbumClick(track.album || "Single", track.artist, track.thumbnail)}
-                        className="hover:underline cursor-pointer hover:text-zinc-200 transition"
+                        className="hover:underline cursor-pointer hover:text-zinc-200 transition block truncate"
                       >
                         {track.album}
                       </span>
                     </td>
 
                     {/* Genre */}
-                    <td className="py-3.5 px-2 align-middle hidden sm:table-cell text-zinc-500 font-medium">
-                      <span className="bg-zinc-800/40 border border-zinc-800 px-2 py-0.5 rounded text-xs">
-                        {track.genre}
+                    <td className="py-3.5 px-2 align-middle hidden lg:table-cell text-zinc-500 font-medium overflow-hidden">
+                      <span className="bg-white/[0.06] border border-white/[0.08] px-2 py-0.5 rounded text-xs inline-block max-w-full truncate align-middle">
+                        {track.genre || "Music"}
                       </span>
                     </td>
 
