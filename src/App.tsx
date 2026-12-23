@@ -1790,7 +1790,7 @@ export default function App() {
   const fmAudioRef = useRef<HTMLAudioElement | null>(null);
   const fmHlsRef = useRef<Hls | null>(null);
 
-  const stopFmPlayback = useCallback(() => {
+  const stopFmPlayback = useCallback((keepNativeAlive = false) => {
     if (fmHlsRef.current) {
       fmHlsRef.current.destroy();
       fmHlsRef.current = null;
@@ -1800,7 +1800,7 @@ export default function App() {
       fmAudioRef.current.removeAttribute("src");
       fmAudioRef.current.load();
     }
-    if (Capacitor.isNativePlatform() && (isFmPlaying || isFmBuffering) && activeFm) {
+    if (keepNativeAlive !== true && Capacitor.isNativePlatform() && (isFmPlaying || isFmBuffering) && activeFm) {
       MediaNotification.update({
         title: activeFm.name || "Live FM Radio",
         artist: `${activeFm.country || "Global"} • ${activeFm.genre || "Live FM"}`,
@@ -1822,7 +1822,7 @@ export default function App() {
       return;
     }
     setIsPlaying(false);
-    stopFmPlayback();
+    stopFmPlayback(Capacitor.isNativePlatform());
     setActiveFm(station);
     setFmError(null);
     setIsFmBuffering(true);
@@ -2455,6 +2455,7 @@ export default function App() {
     }
 
     if (!currentTrack) {
+      if (activeFm && (isFmPlaying || isFmBuffering)) return;
       MediaNotification.dismiss().catch(() => {});
       if (typeof window !== "undefined" && window.electronAPI?.updateThumbarState) {
         window.electronAPI.updateThumbarState({ isPlaying: false, hasTrack: false });
