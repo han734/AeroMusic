@@ -124,6 +124,7 @@ public class MediaNotificationService extends Service implements AudioManager.On
     private boolean isBuffering = false;
     private String lastError = "";
     private boolean resumeOnFocusGain = false;
+    private boolean isForegroundStarted = false;
 
     // Native background queue for zero-WebView track transitions (Spotify-style)
     private final List<QueueItem> nativeQueue = new ArrayList<>();
@@ -475,6 +476,13 @@ public class MediaNotificationService extends Service implements AudioManager.On
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         MediaButtonReceiver.handleIntent(mediaSession, intent);
+        if (!isForegroundStarted) {
+            try {
+                showNotification(lastBitmap);
+            } catch (Exception e) {
+                Log.w(TAG, "Early startForeground fallback failed: " + e.getMessage());
+            }
+        }
         if (intent == null) return START_STICKY;
 
         String action = intent.getAction();
@@ -529,6 +537,7 @@ public class MediaNotificationService extends Service implements AudioManager.On
                 }
                 abandonAudioFocus();
                 releaseWakeLock();
+                isForegroundStarted = false;
                 stopForeground(true);
                 stopSelf();
                 return START_NOT_STICKY;
@@ -746,9 +755,11 @@ public class MediaNotificationService extends Service implements AudioManager.On
         } else {
             startForeground(NOTIFICATION_ID, notification);
         }
+        isForegroundStarted = true;
         if (!lastIsPlaying) {
             releaseWakeLock();
             stopForeground(false);
+            isForegroundStarted = false;
             notificationManager.notify(NOTIFICATION_ID, notification);
         } else {
             acquireWakeLock();
