@@ -493,27 +493,88 @@ app.get("/api/curated", async (req, res) => {
   res.json({ success: true, tracks: filtered.slice(0, limitVal) });
 });
 
+const CLOUD_FALLBACK_BASE = "https://aeromusic.onrender.com";
+const isLocalDesktopServer = () => !process.env.RENDER && !process.env.RENDER_EXTERNAL_URL;
+const PLAYLIST_COVERS_CACHE_FILE = path.join(process.cwd(), "data", "playlist_covers.json");
+const PLAYLIST_COVERS_TTL_MS = 24 * 3600_000;
 const playlistCoverCache = new Map<string, { url: string; cachedAt: number }>();
+let playlistCoversLoaded = false;
+
+function ensurePlaylistCoversLoaded() {
+  if (playlistCoversLoaded) return;
+  playlistCoversLoaded = true;
+  try {
+    if (fs.existsSync(PLAYLIST_COVERS_CACHE_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(PLAYLIST_COVERS_CACHE_FILE, "utf8"));
+      if (raw && typeof raw === "object") {
+        for (const [id, entry] of Object.entries(raw as any)) {
+          if (entry && typeof (entry as any).url === "string" && typeof (entry as any).cachedAt === "number") {
+            playlistCoverCache.set(id, { url: (entry as any).url, cachedAt: (entry as any).cachedAt });
+          }
+        }
+      }
+    }
+  } catch {}
+}
+
+function persistPlaylistCovers() {
+  try {
+    const dir = path.dirname(PLAYLIST_COVERS_CACHE_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const obj: Record<string, { url: string; cachedAt: number }> = {};
+    for (const [id, entry] of playlistCoverCache.entries()) obj[id] = entry;
+    fs.writeFileSync(PLAYLIST_COVERS_CACHE_FILE, JSON.stringify(obj, null, 2), "utf8");
+  } catch {}
+}
 
 app.post("/api/playlist-covers", async (req, res) => {
+  ensurePlaylistCoversLoaded();
   const items = Array.isArray(req.body?.items) ? req.body.items : [];
   const covers: Record<string, string> = {};
-  const toFetch: Array<{ id: string; query: string }> = [];
+  let toFetch: Array<{ id: string; query: string }> = [];
 
   for (const item of items.slice(0, 100)) {
     const id = String(item?.id || "").trim();
     const query = String(item?.query || "").trim();
     if (!id || !query) continue;
     const cached = playlistCoverCache.get(id);
-    if (cached && Date.now() - cached.cachedAt < 6 * 3600_000) {
+    if (cached && Date.now() - cached.cachedAt < PLAYLIST_COVERS_TTL_MS) {
       if (cached.url) covers[id] = cached.url;
     } else {
       toFetch.push({ id, query });
     }
   }
 
-  for (let i = 0; i < toFetch.length; i += 8) {
-    const batch = toFetch.slice(i, i + 8);
+  let cacheDirty = false;
+
+  // On local desktop servers, fetch missing covers via the shared Render cloud cache first
+  // (avoids triggering Google's temporary 403 automated-query block on the user's home IP).
+  if (toFetch.length > 0 && isLocalDesktopServer()) {
+    try {
+      const cloudRes = await fetch(`${CLOUD_FALLBACK_BASE}/api/playlist-covers`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: toFetch }),
+        signal: AbortSignal.timeout(12000),
+      });
+      if (cloudRes.ok) {
+        const cloudData: any = await cloudRes.json();
+        const cloudCovers = cloudData?.covers || {};
+        for (const [id, url] of Object.entries(cloudCovers)) {
+          if (typeof url === "string" && url) {
+            covers[id] = url;
+            playlistCoverCache.set(id, { url, cachedAt: Date.now() });
+            cacheDirty = true;
+          }
+        }
+        toFetch = toFetch.filter((item) => !covers[item.id]);
+      }
+    } catch {}
+  }
+
+  // Throttled direct fetch (batches of 2 with 250ms spacing) to stay under rate limits
+  for (let i = 0; i < toFetch.length; i += 2) {
+    const batch = toFetch.slice(i, i + 2);
     await Promise.all(
       batch.map(async ({ id, query }) => {
         try {
@@ -525,12 +586,17 @@ app.post("/api/playlist-covers", async (req, res) => {
           if (url) {
             covers[id] = url;
             playlistCoverCache.set(id, { url, cachedAt: Date.now() });
+            cacheDirty = true;
           }
         } catch {}
       })
     );
+    if (i + 2 < toFetch.length) {
+      await new Promise((r) => setTimeout(r, 250));
+    }
   }
 
+  if (cacheDirty) persistPlaylistCovers();
   res.json({ success: true, covers });
 });
 
@@ -557,6 +623,24 @@ app.post("/api/search", async (req, res) => {
           const bMatch = pSet.has(b.genre?.toLowerCase()) ? -1 : 0;
           return aMatch - bMatch;
         });
+      } catch {}
+    }
+
+    // On local desktop servers, fall back to Render cloud search if home IP was rate-limited (403)
+    if (sortedTracks.length === 0 && result.allAlbums.length === 0 && isLocalDesktopServer()) {
+      try {
+        const cloudRes = await fetch(`${CLOUD_FALLBACK_BASE}/api/search`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query: cleanQuery, preferredGenres }),
+          signal: AbortSignal.timeout(10000),
+        });
+        if (cloudRes.ok) {
+          const cloudData: any = await cloudRes.json();
+          if (cloudData?.success && ((cloudData.tracks?.length || 0) > 0 || (cloudData.albums?.length || 0) > 0)) {
+            return res.json(cloudData);
+          }
+        }
       } catch {}
     }
 
@@ -616,7 +700,16 @@ app.post("/api/search", async (req, res) => {
 // 2b. Friday New Releases — Powered by YouTube Music
 app.get("/api/new-releases", async (req, res) => {
   try {
-    const tracks = await ytMusicGetNewReleases(30);
+    let tracks = await ytMusicGetNewReleases(30);
+    if ((!tracks || tracks.length === 0) && isLocalDesktopServer()) {
+      try {
+        const cloudRes = await fetch(`${CLOUD_FALLBACK_BASE}/api/new-releases`, { signal: AbortSignal.timeout(10000) });
+        if (cloudRes.ok) {
+          const cloudData: any = await cloudRes.json();
+          if (Array.isArray(cloudData?.tracks) && cloudData.tracks.length > 0) tracks = cloudData.tracks;
+        }
+      } catch {}
+    }
     return res.json({ success: true, tracks });
   } catch (err: any) {
     console.warn("YouTube Music new releases failed:", err.message || err);
