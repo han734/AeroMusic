@@ -5222,16 +5222,68 @@ app.get("/api/users/profile/:username", async (req, res) => {
 // Admin Console Endpoints
 const ADMIN_SESSION_TTL_MS = 24 * 3600_000;
 const adminSessions: { token: string; createdAt: number }[] = [];
+let adminSessionsLoaded = false;
+
+async function ensureAdminSessionsLoaded() {
+  if (adminSessionsLoaded) return;
+  adminSessionsLoaded = true;
+  try {
+    const saved = await fetchFromSupabase("admin:sessions");
+    if (Array.isArray(saved)) {
+      const now = Date.now();
+      for (const s of saved) {
+        if (s?.token && typeof s.createdAt === "number" && now - s.createdAt < ADMIN_SESSION_TTL_MS) {
+          if (!adminSessions.some((x) => x.token === s.token)) adminSessions.push(s);
+        }
+      }
+    }
+  } catch {}
+}
+
+function persistAdminSessions() {
+  saveToSupabase("admin:sessions", adminSessions).catch(() => {});
+}
+
+const adminAuditLog: { id: string; timestamp: string; action: string; target: string; details: string }[] = [];
+let adminAuditLoaded = false;
+
+async function ensureAdminAuditLoaded() {
+  if (adminAuditLoaded) return;
+  adminAuditLoaded = true;
+  try {
+    const saved = await fetchFromSupabase("admin:audit_log");
+    if (Array.isArray(saved)) {
+      for (const item of saved.slice(0, 200)) adminAuditLog.push(item);
+    }
+  } catch {}
+}
+
+async function recordAdminAudit(action: string, target: string, details = "") {
+  await ensureAdminAuditLoaded();
+  adminAuditLog.unshift({
+    id: crypto.randomBytes(6).toString("hex"),
+    timestamp: new Date().toISOString(),
+    action,
+    target,
+    details: String(details || "").slice(0, 240),
+  });
+  if (adminAuditLog.length > 200) adminAuditLog.length = 200;
+  saveToSupabase("admin:audit_log", adminAuditLog).catch(() => {});
+}
 
 function pruneExpiredAdminSessions(now = Date.now()) {
+  let removed = false;
   for (let i = adminSessions.length - 1; i >= 0; i--) {
     if (now - adminSessions[i].createdAt >= ADMIN_SESSION_TTL_MS) {
       adminSessions.splice(i, 1);
+      removed = true;
     }
   }
+  if (removed) persistAdminSessions();
 }
 
-app.post("/api/admin/login", (req, res) => {
+app.post("/api/admin/login", async (req, res) => {
+  await ensureAdminSessionsLoaded();
   const { password } = req.body || {};
   const adminPass = (process.env.ADMIN_PASSWORD || "").trim();
   if (!adminPass) {
@@ -5243,12 +5295,15 @@ app.post("/api/admin/login", (req, res) => {
     pruneExpiredAdminSessions(now);
     const token = crypto.randomBytes(24).toString("hex");
     adminSessions.push({ token, createdAt: now });
+    persistAdminSessions();
+    recordAdminAudit("ADMIN_LOGIN", "admin", "Signed into Admin Console").catch(() => {});
     return res.json({ success: true, token });
   }
   return res.status(401).json({ success: false, error: "Invalid admin console password." });
 });
 
-function validateAdminToken(req: any, res: any, next: any) {
+async function validateAdminToken(req: any, res: any, next: any) {
+  await ensureAdminSessionsLoaded();
   const authHeader = req.headers.authorization;
   if (!authHeader) {
     return res.status(401).json({ success: false, error: "Authorization required." });
@@ -5322,7 +5377,72 @@ app.post("/api/admin/update-tier", validateAdminToken, async (req, res) => {
   {
   }
 
+  recordAdminAudit("UPDATE_TIER", username, `Changed tier to ${tier}`).catch(() => {});
   res.json({ success: true, message: `Successfully updated ${username} to ${tier}.` });
+});
+
+// Admin: Reset a user's AeroWrapped stats (uses statsResetAt so stale caches wipe automatically)
+app.post("/api/admin/reset-user-stats", validateAdminToken, async (req, res) => {
+  const { username } = req.body || {};
+  if (!username) {
+    return res.status(400).json({ success: false, error: "Username is required." });
+  }
+  const users = await readUsers();
+  const userIndex = users.findIndex((u) => u.username.toLowerCase() === String(username).toLowerCase());
+  if (userIndex === -1) {
+    return res.status(404).json({ success: false, error: "User not found." });
+  }
+  const resetAt = Date.now();
+  users[userIndex].listeningStats = {
+    totalDuration: 0,
+    songPlays: {},
+    artistPlays: {},
+    genrePlays: {},
+    statsResetAt: resetAt,
+  };
+  await upsertUser(users[userIndex]);
+  await recordAdminAudit("RESET_STATS", users[userIndex].username, `Cleared AeroWrapped stats (statsResetAt=${resetAt})`);
+  res.json({ success: true, message: `Cleared AeroWrapped stats for ${users[userIndex].username}.`, statsResetAt: resetAt });
+});
+
+// Admin: System Health & WebSocket Stats
+app.get("/api/admin/health", validateAdminToken, (req, res) => {
+  const mem = process.memoryUsage();
+  const activeSockets = wssInstance ? wssInstance.clients.size : 0;
+  let activeRoomsCount = 0;
+  let roomListenersCount = 0;
+  try {
+    activeRoomsCount = rooms.size;
+    for (const r of rooms.values()) roomListenersCount += r.members.length;
+  } catch {}
+  res.json({
+    success: true,
+    health: {
+      uptimeSeconds: Math.floor(process.uptime()),
+      rssMb: Math.round((mem.rss / 1024 / 1024) * 10) / 10,
+      heapUsedMb: Math.round((mem.heapUsed / 1024 / 1024) * 10) / 10,
+      nodeVersion: process.version,
+      activeWebSockets: activeSockets,
+      activeRooms: activeRoomsCount,
+      roomListeners: roomListenersCount,
+      activeAdminSessions: adminSessions.length,
+    },
+  });
+});
+
+// Admin: Audit Log
+app.get("/api/admin/audit-log", validateAdminToken, async (req, res) => {
+  await ensureAdminAuditLoaded();
+  res.json({ success: true, entries: adminAuditLog.slice(0, 200) });
+});
+
+// Admin: Revoke all active admin sessions
+app.post("/api/admin/revoke-sessions", validateAdminToken, async (req, res) => {
+  const count = adminSessions.length;
+  adminSessions.length = 0;
+  persistAdminSessions();
+  await recordAdminAudit("REVOKE_ADMIN_SESSIONS", "all", `Revoked ${count} active admin session(s)`);
+  res.json({ success: true, revoked: count });
 });
 
 // Admin Moderation: Suspend / Unsuspend User
@@ -5363,6 +5483,7 @@ app.post("/api/admin/suspend-user", validateAdminToken, async (req, res) => {
   {
   }
 
+  recordAdminAudit(isSuspend ? "SUSPEND_USER" : "UNSUSPEND_USER", username, isSuspend ? (reason || "No reason provided") : "Restored access").catch(() => {});
   res.json({
     success: true,
     message: isSuspend
@@ -5421,6 +5542,7 @@ app.post("/api/admin/reset-password", validateAdminToken, async (req, res) => {
   {
   }
 
+  recordAdminAudit("RESET_PASSWORD", username, "Admin reset user password").catch(() => {});
   res.json({
     success: true,
     message: `Password for '${username}' was reset successfully.`,
@@ -5458,6 +5580,7 @@ app.post("/api/admin/delete-user", validateAdminToken, async (req, res) => {
     console.warn("Failed to invalidate sessions on user deletion:", err);
   }
 
+  recordAdminAudit("DELETE_USER", username, "Permanently deleted account").catch(() => {});
   res.json({
     success: true,
     message: `User '${username}' and all associated sessions have been permanently deleted.`
