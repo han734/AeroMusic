@@ -374,7 +374,13 @@ export default function MyLibrary({
       </div>
 
       {/* Split/Dual Layout Panels Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6 items-start min-h-0 relative z-10">
+      <div
+        className={`grid gap-6 items-start min-h-0 relative z-10 ${
+          activeSubTab === "all"
+            ? "grid-cols-1 md:grid-cols-2 xl:grid-cols-3"
+            : "grid-cols-1"
+        }`}
+      >
         
         {/* Panel 4: Downloaded Playlists List */}
         {(activeSubTab === "all" || activeSubTab === "downloaded") && (
@@ -667,7 +673,13 @@ export default function MyLibrary({
             </div>
 
             {/* Scrollable list */}
-            <div className="flex-1 overflow-y-auto pr-1 space-y-3 custom-scrollbar">
+            <div
+              className={`flex-1 overflow-y-auto pr-1 custom-scrollbar ${
+                activeSubTab === "playlists"
+                  ? "grid grid-cols-1 lg:grid-cols-2 gap-3 content-start"
+                  : "space-y-3"
+              }`}
+            >
               {filteredPlaylists.length === 0 ? (
                 <div className="h-full flex flex-col items-center justify-center text-center text-zinc-600">
                   <ListMusic size={36} className="opacity-15 mb-2" />
