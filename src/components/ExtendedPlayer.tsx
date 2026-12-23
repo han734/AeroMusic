@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { Play, Pause, SkipBack, SkipForward, Minimize2, Shuffle, Repeat, Heart, Check, Download, Volume2, VolumeX, Music, Languages, Loader2, ListMusic, ListPlus, Sparkles, Tv, ChevronDown, Share2 } from "lucide-react";
+import { Play, Pause, SkipBack, SkipForward, Minimize2, Shuffle, Repeat, Heart, Check, Download, Volume2, VolumeX, Music, Languages, Loader2, ListMusic, ListPlus, ListChecks, Sparkles, Tv, ChevronDown, Share2 } from "lucide-react";
 import { Track } from "../types";
 import { aeroFetch, getHighResArtwork } from "../lib/api";
 import ExplicitBadge from "./ExplicitBadge";
@@ -33,6 +33,7 @@ interface ExtendedPlayerProps {
   downloadPercent?: number | null;
   onShareTrack?: (track: Track) => void;
   onAddToPlaylist?: (track: Track) => void;
+  isInAnyPlaylist?: boolean;
 }
 
 export default function ExtendedPlayer({
@@ -63,6 +64,7 @@ export default function ExtendedPlayer({
   downloadPercent,
   onShareTrack,
   onAddToPlaylist,
+  isInAnyPlaylist = false,
 }: ExtendedPlayerProps) {
   const [mobileView, setMobileView] = useState<"artwork" | "lyrics">("artwork");
   const [artworkSrc, setArtworkSrc] = useState<string>("");
@@ -619,10 +621,14 @@ export default function ExtendedPlayer({
               {onAddToPlaylist && (
                 <button
                   onClick={() => onAddToPlaylist(currentTrack)}
-                  className="p-2 text-white/70 hover:text-white hover:bg-white/10 rounded-full transition cursor-pointer"
-                  title="Add to playlist"
+                  className={`p-2 rounded-full transition cursor-pointer ${
+                    isInAnyPlaylist
+                      ? "text-violet-300 bg-violet-500/20 hover:bg-violet-500/30"
+                      : "text-white/70 hover:text-white hover:bg-white/10"
+                  }`}
+                  title={isInAnyPlaylist ? "In playlist — click to manage" : "Add to playlist"}
                 >
-                  <ListPlus size={15} />
+                  {isInAnyPlaylist ? <ListChecks size={15} /> : <ListPlus size={15} />}
                 </button>
               )}
               {onShareTrack && (
@@ -968,10 +974,14 @@ export default function ExtendedPlayer({
         {onAddToPlaylist && (
           <button
             onClick={() => onAddToPlaylist(currentTrack)}
-            className="h-9 px-3 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/10 flex items-center gap-1.5 text-xs font-medium text-white/90 transition cursor-pointer"
-            title="Add to playlist"
+            className={`h-9 px-3 rounded-full border flex items-center gap-1.5 text-xs font-medium transition cursor-pointer ${
+              isInAnyPlaylist
+                ? "bg-violet-500/20 hover:bg-violet-500/30 border-violet-400/40 text-violet-200"
+                : "bg-white/[0.08] hover:bg-white/[0.16] border-white/10 text-white/90"
+            }`}
+            title={isInAnyPlaylist ? "In playlist — click to manage" : "Add to playlist"}
           >
-            <ListPlus size={14} />
+            {isInAnyPlaylist ? <ListChecks size={14} /> : <ListPlus size={14} />}
           </button>
         )}
         {onShareTrack && (

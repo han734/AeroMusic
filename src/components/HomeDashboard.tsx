@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { Play, Pause, Heart, Clock, Music, Sparkles, Download, Check, Trash2, TrendingUp, Globe, MapPin, Compass, Flame, FolderArchive, FileDown, CheckCircle, Radio, Camera, Sliders, Volume2, Zap, Layers, RefreshCw, ExternalLink, Lock, Unlock } from "lucide-react";
+import { Play, Pause, Heart, Clock, Music, Sparkles, Download, Check, Trash2, TrendingUp, Globe, MapPin, Compass, Flame, FolderArchive, FileDown, CheckCircle, Radio, Camera, Sliders, Volume2, Zap, Layers, RefreshCw, ExternalLink, Lock, Unlock, ListPlus, ListChecks, Pencil, Copy, ArrowUp, ArrowDown, Search, X } from "lucide-react";
 import { exportPlaylistAsM3U, exportPlaylistAsZIP } from "../lib/exportUtils";
 import { Track, Playlist } from "../types";
 import { aeroFetch, saveApiBaseUrl, getPlaceholderUrl, getApiBaseUrl } from "../lib/api";
@@ -46,6 +46,12 @@ interface HomeDashboardProps {
   newReleases: Track[];
   onArtistClick?: (artistName: string) => void;
   onAlbumClick?: (albumName: string, artistName: string, thumbnail?: string) => void;
+  playlistTrackIds?: Set<string>;
+  onAddToPlaylist?: (track: Track) => void;
+  onRemoveTrackFromPlaylist?: (playlistId: string, trackId: string) => void;
+  onUpdatePlaylist?: (playlistId: string, updates: { name?: string; description?: string; coverUrl?: string }) => void;
+  onMoveTrackInPlaylist?: (playlistId: string, fromIndex: number, toIndex: number) => void;
+  onDuplicatePlaylist?: (playlist: Playlist) => void;
   currentUser: { username: string; avatar: string } | null;
   onLogout: () => void;
 }
@@ -69,6 +75,12 @@ export default function HomeDashboard({
   newReleases,
   onArtistClick,
   onAlbumClick,
+  playlistTrackIds,
+  onAddToPlaylist,
+  onRemoveTrackFromPlaylist,
+  onUpdatePlaylist,
+  onMoveTrackInPlaylist,
+  onDuplicatePlaylist,
   currentUser,
   onLogout,
 }: HomeDashboardProps) {
@@ -999,6 +1011,65 @@ export default function HomeDashboard({
     return likedTracks.some((t) => t.id === track.id);
   };
 
+  const isCustomPlaylist = Boolean(selectedPlaylist && playlists.some((p) => p.id === selectedPlaylist.id));
+  const [playlistSearch, setPlaylistSearch] = useState("");
+  const [playlistSort, setPlaylistSort] = useState<"custom" | "title" | "artist" | "album" | "duration">("custom");
+  const [isEditingPlaylist, setIsEditingPlaylist] = useState(false);
+  const [editPlName, setEditPlName] = useState("");
+  const [editPlDesc, setEditPlDesc] = useState("");
+  const [editPlCover, setEditPlCover] = useState("");
+
+  useEffect(() => {
+    setPlaylistSearch("");
+    setPlaylistSort("custom");
+    setIsEditingPlaylist(false);
+  }, [selectedPlaylist?.id]);
+
+  const parseDurToSec = (dur?: string): number => {
+    if (!dur) return 0;
+    const parts = dur.trim().split(":").map((n) => parseInt(n, 10));
+    if (parts.some((n) => Number.isNaN(n))) return 0;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return 0;
+  };
+
+  const totalPlaylistDurationLabel = useMemo(() => {
+    const secs = tracksToShow.reduce((acc, t) => acc + parseDurToSec(t.duration), 0);
+    if (secs <= 0) return "";
+    const hrs = Math.floor(secs / 3600);
+    const mins = Math.floor((secs % 3600) / 60);
+    return hrs > 0 ? `${hrs} hr ${mins} min` : `${mins} min`;
+  }, [tracksToShow]);
+
+  const displayedTracks = useMemo(() => {
+    let list = [...tracksToShow];
+    const q = playlistSearch.trim().toLowerCase();
+    if (q) {
+      list = list.filter(
+        (t) =>
+          (t.title || "").toLowerCase().includes(q) ||
+          (t.artist || "").toLowerCase().includes(q) ||
+          (t.album || "").toLowerCase().includes(q)
+      );
+    }
+    if (playlistSort === "title") list.sort((a, b) => (a.title || "").localeCompare(b.title || ""));
+    else if (playlistSort === "artist") list.sort((a, b) => (a.artist || "").localeCompare(b.artist || ""));
+    else if (playlistSort === "album") list.sort((a, b) => (a.album || "").localeCompare(b.album || ""));
+    else if (playlistSort === "duration") list.sort((a, b) => parseDurToSec(a.duration) - parseDurToSec(b.duration));
+    return list;
+  }, [tracksToShow, playlistSearch, playlistSort]);
+
+  const canReorder = isCustomPlaylist && playlistSort === "custom" && !playlistSearch.trim() && Boolean(onMoveTrackInPlaylist);
+
+  const openEditPlaylistModal = () => {
+    if (!selectedPlaylist) return;
+    setEditPlName(selectedPlaylist.name || "");
+    setEditPlDesc(selectedPlaylist.description || "");
+    setEditPlCover(selectedPlaylist.coverUrl || "");
+    setIsEditingPlaylist(true);
+  };
+
   return (
     <div id="home-dashboard" className="flex-1 overflow-y-auto p-3.5 sm:p-5 md:p-6 text-white bg-black select-none relative custom-scrollbar animate-fade-in">
       
@@ -1298,8 +1369,38 @@ export default function HomeDashboard({
                   )}
                 </button>
               )}
-              <div className="text-xs text-zinc-500 font-mono">
-                <span>{tracksToShow.length} songs</span>
+              <div className="text-xs text-zinc-500 font-mono flex items-center gap-2">
+                <span>{tracksToShow.length} song{tracksToShow.length === 1 ? "" : "s"}</span>
+                {totalPlaylistDurationLabel && (
+                  <>
+                    <span>•</span>
+                    <span>{totalPlaylistDurationLabel}</span>
+                  </>
+                )}
+              </div>
+
+              {/* Edit / Duplicate controls */}
+              <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
+                {isCustomPlaylist && onUpdatePlaylist && (
+                  <button
+                    onClick={openEditPlaylistModal}
+                    className="bg-zinc-800/80 hover:bg-zinc-700/80 hover:text-violet-400 text-zinc-300 text-xs font-semibold px-3 py-1.5 rounded-lg border border-zinc-700/50 transition flex items-center gap-1.5 cursor-pointer"
+                    title="Edit playlist name, description, or cover"
+                  >
+                    <Pencil size={13} />
+                    <span>Edit</span>
+                  </button>
+                )}
+                {onDuplicatePlaylist && selectedPlaylist && (
+                  <button
+                    onClick={() => onDuplicatePlaylist({ ...selectedPlaylist, tracks: tracksToShow })}
+                    className="bg-zinc-800/80 hover:bg-zinc-700/80 hover:text-violet-400 text-zinc-300 text-xs font-semibold px-3 py-1.5 rounded-lg border border-zinc-700/50 transition flex items-center gap-1.5 cursor-pointer"
+                    title={isCustomPlaylist ? "Duplicate playlist" : "Save an editable copy to your library"}
+                  >
+                    <Copy size={13} />
+                    <span>{isCustomPlaylist ? "Duplicate" : "Save Copy"}</span>
+                  </button>
+                )}
               </div>
 
               {/* Export triggers */}
@@ -2354,12 +2455,137 @@ export default function HomeDashboard({
         </div>
       )}
 
+      {/* Edit Playlist Modal */}
+      {isEditingPlaylist && selectedPlaylist && onUpdatePlaylist && (
+        <div
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/75 backdrop-blur-md p-4"
+          onClick={() => setIsEditingPlaylist(false)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              onUpdatePlaylist(selectedPlaylist.id, {
+                name: editPlName.trim() || selectedPlaylist.name,
+                description: editPlDesc.trim(),
+                coverUrl: editPlCover.trim(),
+              });
+              setIsEditingPlaylist(false);
+            }}
+            className="w-full max-w-md rounded-3xl bg-zinc-950/95 border border-white/10 shadow-2xl p-5 space-y-4 text-white"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold tracking-tight">Edit playlist details</h3>
+              <button
+                type="button"
+                onClick={() => setIsEditingPlaylist(false)}
+                className="p-1.5 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">Name</label>
+                <input
+                  type="text"
+                  value={editPlName}
+                  onChange={(e) => setEditPlName(e.target.value)}
+                  className="mt-1 w-full bg-zinc-900 border border-white/10 focus:border-violet-500/60 rounded-xl px-3 py-2 text-sm text-white outline-none"
+                  required
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">Description</label>
+                <textarea
+                  value={editPlDesc}
+                  onChange={(e) => setEditPlDesc(e.target.value)}
+                  rows={2}
+                  className="mt-1 w-full bg-zinc-900 border border-white/10 focus:border-violet-500/60 rounded-xl px-3 py-2 text-sm text-white outline-none resize-none"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">Cover Image URL or Upload</label>
+                <div className="mt-1 flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={editPlCover}
+                    onChange={(e) => setEditPlCover(e.target.value)}
+                    placeholder="https://..."
+                    className="flex-1 bg-zinc-900 border border-white/10 focus:border-violet-500/60 rounded-xl px-3 py-2 text-xs text-white outline-none min-w-0"
+                  />
+                  <label className="bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold px-3 py-2 rounded-xl border border-white/10 cursor-pointer shrink-0">
+                    Upload
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          if (typeof reader.result === "string") setEditPlCover(reader.result);
+                        };
+                        reader.readAsDataURL(file);
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsEditingPlaylist(false)}
+                className="px-4 py-2 rounded-full text-xs font-semibold text-zinc-400 hover:text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 rounded-full bg-violet-500 hover:bg-violet-400 text-black text-xs font-extrabold cursor-pointer transition"
+              >
+                Save Changes
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Tracks Table */}
       {selectedPlaylist && (
         <div className="bg-zinc-900/40 md:bg-zinc-900/30 border border-white/[0.06] md:border-zinc-800/40 rounded-2xl md:rounded-xl overflow-hidden p-2.5 sm:p-4 mt-4 md:mt-6">
-          <h4 className="text-base md:text-lg font-bold mb-2.5 md:mb-4 px-1 font-sans text-zinc-200">
-            Songs
-          </h4>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3 md:mb-4 px-1">
+            <h4 className="text-base md:text-lg font-bold font-sans text-zinc-200">
+              Songs {playlistSearch.trim() ? `(${displayedTracks.length} of ${tracksToShow.length})` : ""}
+            </h4>
+            {tracksToShow.length > 0 && (
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="relative flex items-center">
+                  <Search size={13} className="absolute left-2.5 text-zinc-500 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={playlistSearch}
+                    onChange={(e) => setPlaylistSearch(e.target.value)}
+                    placeholder="Find in playlist..."
+                    className="bg-zinc-950/70 border border-white/10 focus:border-violet-500/50 rounded-lg pl-8 pr-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 outline-none w-44 sm:w-48"
+                  />
+                </div>
+                <select
+                  value={playlistSort}
+                  onChange={(e) => setPlaylistSort(e.target.value as any)}
+                  className="bg-zinc-950/70 border border-white/10 focus:border-violet-500/50 rounded-lg px-2.5 py-1.5 text-xs text-zinc-300 outline-none cursor-pointer"
+                >
+                  <option value="custom">Custom order</option>
+                  <option value="title">Title (A–Z)</option>
+                  <option value="artist">Artist (A–Z)</option>
+                  <option value="album">Album (A–Z)</option>
+                  <option value="duration">Duration</option>
+                </select>
+              </div>
+            )}
+          </div>
 
         {tracksToShow.length === 0 ? (
           <div className="text-center py-12 text-zinc-500">
@@ -2380,17 +2606,18 @@ export default function HomeDashboard({
                 <th className="py-3 px-2 text-center w-16 hidden sm:table-cell">
                   <Clock size={15} className="inline-block" />
                 </th>
-                <th className="py-2.5 sm:py-3 px-2 text-center w-20"></th>
+                <th className="py-2.5 sm:py-3 px-2 text-center w-32 sm:w-36"></th>
               </tr>
             </thead>
             <tbody>
-              {tracksToShow.map((track, index) => {
+              {displayedTracks.map((track, index) => {
                 const isSelected = currentTrack?.id === track.id || (
                   !!currentTrack &&
                   currentTrack.title === track.title &&
                   currentTrack.artist === track.artist
                 );
                 const liked = isTrackLiked(track);
+                const inAnyPl = playlistTrackIds ? playlistTrackIds.has(track.id) : false;
 
                 return (
                   <tr
@@ -2482,9 +2709,29 @@ export default function HomeDashboard({
                       {track.duration}
                     </td>
 
-                    {/* Like / Actions */}
-                    <td className="py-3 px-2 sm:py-3.5 sm:px-3 text-center align-middle">
-                      <div className="flex items-center justify-center gap-2 sm:gap-3">
+                    {/* Like / Playlist / Reorder / Remove / Download Actions */}
+                    <td className="py-3 px-1 sm:py-3.5 sm:px-2 text-center align-middle">
+                      <div className="flex items-center justify-center gap-1.5 sm:gap-2">
+                        {canReorder && (
+                          <div className="hidden md:flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition">
+                            <button
+                              disabled={index === 0}
+                              onClick={() => onMoveTrackInPlaylist && selectedPlaylist && onMoveTrackInPlaylist(selectedPlaylist.id, index, index - 1)}
+                              className="text-zinc-500 hover:text-white disabled:opacity-20 cursor-pointer"
+                              title="Move up"
+                            >
+                              <ArrowUp size={12} />
+                            </button>
+                            <button
+                              disabled={index === displayedTracks.length - 1}
+                              onClick={() => onMoveTrackInPlaylist && selectedPlaylist && onMoveTrackInPlaylist(selectedPlaylist.id, index, index + 1)}
+                              className="text-zinc-500 hover:text-white disabled:opacity-20 cursor-pointer"
+                              title="Move down"
+                            >
+                              <ArrowDown size={12} />
+                            </button>
+                          </div>
+                        )}
                         <button
                           onClick={() => onToggleLike(track)}
                           className={`transition cursor-pointer ${
@@ -2492,15 +2739,35 @@ export default function HomeDashboard({
                           }`}
                           title={liked ? "Unlike Song" : "Like Song"}
                         >
-                          <Heart size={16} fill={liked ? "currentColor" : "none"} />
+                          <Heart size={15} fill={liked ? "currentColor" : "none"} />
                         </button>
+                        {onAddToPlaylist && (
+                          <button
+                            onClick={() => onAddToPlaylist(track)}
+                            className={`transition cursor-pointer ${
+                              inAnyPl ? "text-violet-400" : "text-zinc-600 hover:text-zinc-300"
+                            }`}
+                            title={inAnyPl ? "In a playlist — click to manage" : "Add to playlist"}
+                          >
+                            {inAnyPl ? <ListChecks size={15} /> : <ListPlus size={15} />}
+                          </button>
+                        )}
+                        {isCustomPlaylist && onRemoveTrackFromPlaylist && selectedPlaylist && (
+                          <button
+                            onClick={() => onRemoveTrackFromPlaylist(selectedPlaylist.id, track.id)}
+                            className="text-zinc-600 hover:text-red-400 transition cursor-pointer"
+                            title="Remove from this playlist"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
                         {selectedPlaylist?.id === "downloaded-songs" ? (
                           <button
                             onClick={() => onDeleteDownloadedTrack && onDeleteDownloadedTrack(track)}
                             className="text-red-500 hover:text-red-400 transition cursor-pointer"
                             title="Delete downloaded song"
                           >
-                            <Trash2 size={16} />
+                            <Trash2 size={15} />
                           </button>
                         ) : (
                           <button
@@ -2513,9 +2780,9 @@ export default function HomeDashboard({
                             title={downloadedTracks.some((t) => t.id === track.id) ? "Downloaded for Offline Playback" : "Download MP3 / Offline"}
                           >
                             {downloadedTracks.some((t) => t.id === track.id) ? (
-                              <Check size={16} className="stroke-[3]" />
+                              <Check size={15} className="stroke-[3]" />
                             ) : (
-                              <Download size={16} />
+                              <Download size={15} />
                             )}
                           </button>
                         )}

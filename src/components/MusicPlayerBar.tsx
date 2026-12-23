@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Volume2, VolumeX, Heart, Music, Tv, Video, Loader2, ListMusic, ListPlus, Download, Check, Minimize2, Maximize2, FileText, Share2, Radio, Sparkles, Square } from "lucide-react";
+import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Volume2, VolumeX, Heart, Music, Tv, Video, Loader2, ListMusic, ListPlus, ListChecks, Download, Check, Minimize2, Maximize2, FileText, Share2, Radio, Sparkles, Square } from "lucide-react";
 import { Track } from "../types";
 import { FmStation } from "./RadioHub";
 import { getPlaceholderUrl } from "../lib/api";
@@ -41,6 +41,7 @@ interface MusicPlayerBarProps {
   downloadPercent?: number | null;
   onShareTrack?: (track: Track) => void;
   onAddToPlaylist?: (track: Track) => void;
+  isInAnyPlaylist?: boolean;
   // Unified Live FM Radio mode (replaces song UI seamlessly when FM is active)
   activeFm?: FmStation | null;
   isFmPlaying?: boolean;
@@ -94,6 +95,7 @@ export default function MusicPlayerBar({
   downloadPercent,
   onShareTrack,
   onAddToPlaylist,
+  isInAnyPlaylist = false,
   activeFm = null,
   isFmPlaying = false,
   isFmBuffering = false,
@@ -425,10 +427,12 @@ export default function MusicPlayerBar({
                 {onAddToPlaylist && (
                   <button
                     onClick={() => onAddToPlaylist(currentTrack)}
-                    className="hidden sm:flex p-1.5 text-zinc-400 hover:text-white transition cursor-pointer shrink-0 active:scale-90"
-                    title="Add to playlist"
+                    className={`hidden sm:flex p-1.5 transition cursor-pointer shrink-0 active:scale-90 ${
+                      isInAnyPlaylist ? "text-violet-400 hover:text-violet-300" : "text-zinc-400 hover:text-white"
+                    }`}
+                    title={isInAnyPlaylist ? "In playlist — click to manage" : "Add to playlist"}
                   >
-                    <ListPlus size={16} />
+                    {isInAnyPlaylist ? <ListChecks size={16} /> : <ListPlus size={16} />}
                   </button>
                 )}
                 {onShareTrack && (

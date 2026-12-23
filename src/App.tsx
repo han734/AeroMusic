@@ -176,6 +176,8 @@ export default function App() {
   const [isExtendedPlayer, setIsExtendedPlayer] = useState<boolean>(false);
   const [shareTrack, setShareTrack] = useState<Track | null>(null);
   const [playlistModalTrack, setPlaylistModalTrack] = useState<Track | null>(null);
+  const [undoPlaylistRemove, setUndoPlaylistRemove] = useState<{ playlistId: string; playlistName: string; track: Track; index: number } | null>(null);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Co-Listening Room States
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
@@ -2871,6 +2873,128 @@ export default function App() {
     });
   };
 
+  const playlistTrackIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const pl of playlists) {
+      for (const t of pl.tracks || []) {
+        if (t?.id) ids.add(t.id);
+      }
+    }
+    return ids;
+  }, [playlists]);
+
+  const persistPlaylists = (next: Playlist[], mergePlaylists = true) => {
+    try {
+      localStorage.setItem("premium-custom-playlists", JSON.stringify(next));
+    } catch {}
+    const token = localStorage.getItem("aero-session-token");
+    if (token && currentUser) {
+      aeroFetch("/api/auth/update-profile", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ playlists: next, mergePlaylists }),
+      }).catch((err) => console.warn("Failed to sync playlists:", err));
+    }
+  };
+
+  const handleRemoveTrackFromPlaylist = (playlistId: string, trackId: string) => {
+    let removedTrack: Track | null = null;
+    let removedIndex = -1;
+    let plName = "";
+    setPlaylists((prev) => {
+      const next = prev.map((pl) => {
+        if (pl.id !== playlistId) return pl;
+        plName = pl.name;
+        const tracks = pl.tracks || [];
+        const idx = tracks.findIndex((t) => t.id === trackId);
+        if (idx === -1) return pl;
+        removedTrack = tracks[idx];
+        removedIndex = idx;
+        const updated = { ...pl, tracks: tracks.filter((_, i) => i !== idx) };
+        if (selectedPlaylist?.id === playlistId) setSelectedPlaylist(updated);
+        return updated;
+      });
+      persistPlaylists(next, false);
+      return next;
+    });
+    if (removedTrack) {
+      if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+      setUndoPlaylistRemove({ playlistId, playlistName: plName, track: removedTrack, index: removedIndex });
+      undoTimerRef.current = setTimeout(() => setUndoPlaylistRemove(null), 5000);
+    }
+  };
+
+  const handleUndoRemoveTrack = () => {
+    if (!undoPlaylistRemove) return;
+    const { playlistId, track, index } = undoPlaylistRemove;
+    if (undoTimerRef.current) clearTimeout(undoTimerRef.current);
+    setUndoPlaylistRemove(null);
+    setPlaylists((prev) => {
+      const next = prev.map((pl) => {
+        if (pl.id !== playlistId) return pl;
+        const tracks = [...(pl.tracks || [])];
+        if (!tracks.some((t) => t.id === track.id)) {
+          tracks.splice(Math.max(0, Math.min(index, tracks.length)), 0, track);
+        }
+        const updated = { ...pl, tracks };
+        if (selectedPlaylist?.id === playlistId) setSelectedPlaylist(updated);
+        return updated;
+      });
+      persistPlaylists(next, true);
+      return next;
+    });
+  };
+
+  const handleUpdatePlaylist = (playlistId: string, updates: { name?: string; description?: string; coverUrl?: string }) => {
+    setPlaylists((prev) => {
+      const next = prev.map((pl) => {
+        if (pl.id !== playlistId) return pl;
+        const updated: Playlist = {
+          ...pl,
+          ...(updates.name !== undefined ? { name: updates.name.trim() || pl.name } : {}),
+          ...(updates.description !== undefined ? { description: updates.description } : {}),
+          ...(updates.coverUrl !== undefined ? { coverUrl: updates.coverUrl } : {}),
+        };
+        if (selectedPlaylist?.id === playlistId) setSelectedPlaylist(updated);
+        return updated;
+      });
+      persistPlaylists(next, false);
+      return next;
+    });
+  };
+
+  const handleMoveTrackInPlaylist = (playlistId: string, fromIndex: number, toIndex: number) => {
+    setPlaylists((prev) => {
+      const next = prev.map((pl) => {
+        if (pl.id !== playlistId) return pl;
+        const tracks = [...(pl.tracks || [])];
+        if (fromIndex < 0 || toIndex < 0 || fromIndex >= tracks.length || toIndex >= tracks.length) return pl;
+        const [moved] = tracks.splice(fromIndex, 1);
+        tracks.splice(toIndex, 0, moved);
+        const updated = { ...pl, tracks };
+        if (selectedPlaylist?.id === playlistId) setSelectedPlaylist(updated);
+        return updated;
+      });
+      persistPlaylists(next, false);
+      return next;
+    });
+  };
+
+  const handleDuplicatePlaylist = (playlist: Playlist) => {
+    const copy: Playlist = {
+      id: `pl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: `${playlist.name} (Copy)`,
+      description: playlist.description || "Copied playlist",
+      coverUrl: playlist.coverUrl || playlist.tracks?.[0]?.thumbnail || "",
+      tracks: [...(playlist.tracks || [])],
+    };
+    handleAddPlaylist(copy);
+    setSelectedPlaylist(copy);
+  };
+
   const handleCreatePlaylistWithTrack = (name: string, track: Track) => {
     const newPl: Playlist = {
       id: `pl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -3161,6 +3285,12 @@ export default function App() {
               newReleases={newReleases}
               onArtistClick={handleArtistClick}
               onAlbumClick={handleAlbumClick}
+              playlistTrackIds={playlistTrackIds}
+              onAddToPlaylist={(t) => setPlaylistModalTrack(t)}
+              onRemoveTrackFromPlaylist={handleRemoveTrackFromPlaylist}
+              onUpdatePlaylist={handleUpdatePlaylist}
+              onMoveTrackInPlaylist={handleMoveTrackInPlaylist}
+              onDuplicatePlaylist={handleDuplicatePlaylist}
               currentUser={null}
               onLogout={() => {}}
             />
@@ -3553,6 +3683,7 @@ export default function App() {
           activeVideoIdOverride={activeVideoIdOverride}
           onShareTrack={(t) => setShareTrack(t)}
           onAddToPlaylist={(t) => setPlaylistModalTrack(t)}
+          isInAnyPlaylist={currentTrack ? playlistTrackIds.has(currentTrack.id) : false}
           onToggleMv={async (enabled) => {
             if (enabled) {
               if (currentTrack) {
@@ -3686,6 +3817,7 @@ export default function App() {
           showVideo={showVideo}
           onShareTrack={(t) => setShareTrack(t)}
           onAddToPlaylist={(t) => setPlaylistModalTrack(t)}
+          isInAnyPlaylist={currentTrack ? playlistTrackIds.has(currentTrack.id) : false}
           onToggleMv={async (enabled) => {
             if (enabled) {
               if (currentTrack) {
@@ -3714,6 +3846,20 @@ export default function App() {
         track={shareTrack}
         roomId={activeRoomId}
       />
+
+      {undoPlaylistRemove && (
+        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[140] bg-zinc-900/95 border border-white/15 backdrop-blur-md text-white px-4 py-2.5 rounded-full shadow-2xl flex items-center gap-3 text-xs animate-fade-in">
+          <span className="text-zinc-200 max-w-[220px] truncate">
+            Removed <strong className="text-white">{undoPlaylistRemove.track.title}</strong>
+          </span>
+          <button
+            onClick={handleUndoRemoveTrack}
+            className="text-violet-400 hover:text-violet-300 font-bold uppercase tracking-wider cursor-pointer shrink-0"
+          >
+            Undo
+          </button>
+        </div>
+      )}
 
       {/* Add / Remove Track in Playlists */}
       <Suspense fallback={null}>
