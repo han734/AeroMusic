@@ -28,6 +28,7 @@ const RadioHub = lazy(() => import("./components/RadioHub"));
 const FmExtendedPlayer = lazy(() => import("./components/FmExtendedPlayer"));
 const FmIdentifyModal = lazy(() => import("./components/FmIdentifyModal"));
 const ConnectDevicesModal = lazy(() => import("./components/ConnectDevicesModal"));
+const AddToPlaylistModal = lazy(() => import("./components/AddToPlaylistModal"));
 
 function TabLoadingFallback() {
   return (
@@ -151,6 +152,7 @@ export default function App() {
   const [isMiniPlayer, setIsMiniPlayer] = useState<boolean>(false);
   const [isExtendedPlayer, setIsExtendedPlayer] = useState<boolean>(false);
   const [shareTrack, setShareTrack] = useState<Track | null>(null);
+  const [playlistModalTrack, setPlaylistModalTrack] = useState<Track | null>(null);
 
   // Co-Listening Room States
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
@@ -2758,6 +2760,53 @@ export default function App() {
     }
   };
 
+  const handleToggleTrackInPlaylist = (playlistId: string, track: Track) => {
+    setPlaylists((prev) => {
+      const next = prev.map((pl) => {
+        if (pl.id !== playlistId) return pl;
+        const exists = (pl.tracks || []).some((t) => t.id === track.id);
+        const updatedTracks = exists
+          ? (pl.tracks || []).filter((t) => t.id !== track.id)
+          : [track, ...(pl.tracks || [])];
+        const updatedPl: Playlist = {
+          ...pl,
+          tracks: updatedTracks,
+          coverUrl: pl.coverUrl || track.thumbnail || "",
+        };
+        if (selectedPlaylist?.id === playlistId) {
+          setSelectedPlaylist(updatedPl);
+        }
+        return updatedPl;
+      });
+      try {
+        localStorage.setItem("premium-custom-playlists", JSON.stringify(next));
+      } catch {}
+      const token = localStorage.getItem("aero-session-token");
+      if (token && currentUser) {
+        aeroFetch("/api/auth/update-profile", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ playlists: next, mergePlaylists: true }),
+        }).catch((err) => console.warn("Failed to sync playlist track update:", err));
+      }
+      return next;
+    });
+  };
+
+  const handleCreatePlaylistWithTrack = (name: string, track: Track) => {
+    const newPl: Playlist = {
+      id: `pl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      description: "Custom playlist",
+      coverUrl: track.thumbnail || "",
+      tracks: [track],
+    };
+    handleAddPlaylist(newPl);
+  };
+
   const handleSelectPlaylist = (pl: Playlist) => {
     setSelectedPlaylist(pl);
   };
@@ -3323,6 +3372,7 @@ export default function App() {
           onClearQueue={handleClearQueue}
           activeVideoIdOverride={activeVideoIdOverride}
           onShareTrack={(t) => setShareTrack(t)}
+          onAddToPlaylist={(t) => setPlaylistModalTrack(t)}
           onToggleMv={async (enabled) => {
             if (enabled) {
               if (currentTrack) {
@@ -3455,6 +3505,7 @@ export default function App() {
           activeVideoIdOverride={activeVideoIdOverride}
           showVideo={showVideo}
           onShareTrack={(t) => setShareTrack(t)}
+          onAddToPlaylist={(t) => setPlaylistModalTrack(t)}
           onToggleMv={async (enabled) => {
             if (enabled) {
               if (currentTrack) {
@@ -3483,6 +3534,17 @@ export default function App() {
         track={shareTrack}
         roomId={activeRoomId}
       />
+
+      {/* Add / Remove Track in Playlists */}
+      <Suspense fallback={null}>
+        <AddToPlaylistModal
+          track={playlistModalTrack}
+          playlists={playlists}
+          onClose={() => setPlaylistModalTrack(null)}
+          onToggleTrackInPlaylist={handleToggleTrackInPlaylist}
+          onCreatePlaylistWithTrack={handleCreatePlaylistWithTrack}
+        />
+      </Suspense>
 
       {/* AeroConnect Multi-Device Switcher & Remote Control */}
       <Suspense fallback={null}>

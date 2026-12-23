@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Volume2, VolumeX, Heart, Music, Tv, Video, Loader2, ListMusic, Download, Check, Minimize2, Maximize2, FileText, Share2, Radio, Sparkles, Square } from "lucide-react";
+import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Volume2, VolumeX, Heart, Music, Tv, Video, Loader2, ListMusic, ListPlus, Download, Check, Minimize2, Maximize2, FileText, Share2, Radio, Sparkles, Square } from "lucide-react";
 import { Track } from "../types";
 import { FmStation } from "./RadioHub";
 import { getPlaceholderUrl } from "../lib/api";
@@ -40,6 +40,7 @@ interface MusicPlayerBarProps {
   downloadingTrackId?: string | null;
   downloadPercent?: number | null;
   onShareTrack?: (track: Track) => void;
+  onAddToPlaylist?: (track: Track) => void;
   // Unified Live FM Radio mode (replaces song UI seamlessly when FM is active)
   activeFm?: FmStation | null;
   isFmPlaying?: boolean;
@@ -92,6 +93,7 @@ export default function MusicPlayerBar({
   downloadingTrackId,
   downloadPercent,
   onShareTrack,
+  onAddToPlaylist,
   activeFm = null,
   isFmPlaying = false,
   isFmBuffering = false,
@@ -420,6 +422,15 @@ export default function MusicPlayerBar({
                 >
                   <Heart size={16} fill={isLiked ? "currentColor" : "none"} />
                 </button>
+                {onAddToPlaylist && (
+                  <button
+                    onClick={() => onAddToPlaylist(currentTrack)}
+                    className="hidden sm:flex p-1.5 text-zinc-400 hover:text-white transition cursor-pointer shrink-0 active:scale-90"
+                    title="Add to playlist"
+                  >
+                    <ListPlus size={16} />
+                  </button>
+                )}
                 {onShareTrack && (
                   <button
                     onClick={() => onShareTrack(currentTrack)}

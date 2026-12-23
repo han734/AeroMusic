@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { Play, Pause, SkipBack, SkipForward, Minimize2, Shuffle, Repeat, Heart, Check, Download, Volume2, VolumeX, Music, Languages, Loader2, ListMusic, Sparkles, Tv, ChevronDown, Share2 } from "lucide-react";
+import { Play, Pause, SkipBack, SkipForward, Minimize2, Shuffle, Repeat, Heart, Check, Download, Volume2, VolumeX, Music, Languages, Loader2, ListMusic, ListPlus, Sparkles, Tv, ChevronDown, Share2 } from "lucide-react";
 import { Track } from "../types";
 import { aeroFetch, getHighResArtwork } from "../lib/api";
 import ExplicitBadge from "./ExplicitBadge";
@@ -32,6 +32,7 @@ interface ExtendedPlayerProps {
   downloadingTrackId?: string | null;
   downloadPercent?: number | null;
   onShareTrack?: (track: Track) => void;
+  onAddToPlaylist?: (track: Track) => void;
 }
 
 export default function ExtendedPlayer({
@@ -61,6 +62,7 @@ export default function ExtendedPlayer({
   downloadingTrackId,
   downloadPercent,
   onShareTrack,
+  onAddToPlaylist,
 }: ExtendedPlayerProps) {
   const [mobileView, setMobileView] = useState<"artwork" | "lyrics">("artwork");
   const [artworkSrc, setArtworkSrc] = useState<string>("");
@@ -614,6 +616,15 @@ export default function ExtendedPlayer({
                   </button>
                 );
               })()}
+              {onAddToPlaylist && (
+                <button
+                  onClick={() => onAddToPlaylist(currentTrack)}
+                  className="p-2 text-white/70 hover:text-white hover:bg-white/10 rounded-full transition cursor-pointer"
+                  title="Add to playlist"
+                >
+                  <ListPlus size={15} />
+                </button>
+              )}
               {onShareTrack && (
                 <button
                   onClick={() => onShareTrack(currentTrack)}
@@ -952,6 +963,15 @@ export default function ExtendedPlayer({
           >
             {loadingMv ? <Loader2 size={14} className="animate-spin" /> : <Tv size={14} />}
             <span>Video</span>
+          </button>
+        )}
+        {onAddToPlaylist && (
+          <button
+            onClick={() => onAddToPlaylist(currentTrack)}
+            className="h-9 px-3 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/10 flex items-center gap-1.5 text-xs font-medium text-white/90 transition cursor-pointer"
+            title="Add to playlist"
+          >
+            <ListPlus size={14} />
           </button>
         )}
         {onShareTrack && (
