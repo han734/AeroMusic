@@ -30,6 +30,20 @@ let serverPort = 3000;
 // Resolve aero-music.app to 127.0.0.1 inside Electron's network stack (bypasses YouTube domain blocks offline)
 app.commandLine.appendSwitch('host-resolver-rules', 'MAP aero-music.app 127.0.0.1');
 
+// Ensure only a single AeroMusic instance runs; relaunching focuses the existing window
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+}
+
 // ─────────────────────────────────────────────
 // Port availability check
 // ─────────────────────────────────────────────
@@ -135,12 +149,30 @@ function createWindow(port) {
     return { action: 'deny' };
   });
 
+  let hasShownWindow = false;
+  const showMainWindowOnce = () => {
+    if (hasShownWindow || !mainWindow || mainWindow.isDestroyed()) return;
+    hasShownWindow = true;
+    mainWindow.show();
+    mainWindow.focus();
+    updateTaskbarThumbnailButtons();
+  };
+
+  // Fallback to 127.0.0.1 if the mapped hostname fails to load
+  let triedLocalFallback = false;
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, _errorDescription, validatedURL) => {
+    if (!triedLocalFallback && errorCode !== -3 && mainWindow && !mainWindow.isDestroyed()) {
+      triedLocalFallback = true;
+      console.warn('[Electron] Load failed for', validatedURL, 'falling back to 127.0.0.1');
+      mainWindow.loadURL(`http://127.0.0.1:${port}`);
+    }
+  });
+
   mainWindow.loadURL(`http://aero-music.app:${port}`);
 
-  mainWindow.once('ready-to-show', () => {
-    mainWindow.show();
-    updateTaskbarThumbnailButtons();
-  });
+  mainWindow.once('ready-to-show', showMainWindowOnce);
+  // Guarantee window becomes visible even if ready-to-show is delayed
+  setTimeout(showMainWindowOnce, 3000);
 
   mainWindow.on('closed', () => {
     mainWindow = null;
