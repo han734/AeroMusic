@@ -1026,6 +1026,31 @@ async function resolveBestYouTubeMatch(
             }
           }
 
+          // 4b. Language Match / Mismatch Guard (prevents Telugu/Tamil/Malayalam/Kannada <-> Hindi swaps)
+          const LANG_REGEXES: Array<[string, RegExp]> = [
+            ["telugu", /\b(telugu|tollywood)\b/i],
+            ["tamil", /\b(tamil|kollywood)\b/i],
+            ["hindi", /\b(hindi|bollywood)\b/i],
+            ["malayalam", /\b(malayalam|mollywood)\b/i],
+            ["kannada", /\b(kannada|sandalwood)\b/i],
+            ["punjabi", /\b(punjabi)\b/i],
+            ["bengali", /\b(bengali|bangla)\b/i],
+            ["marathi", /\b(marathi)\b/i],
+            ["gujarati", /\b(gujarati)\b/i],
+          ];
+          const expectedLangText = `${coreLower || ""} ${primaryArtist || ""} ${movieOrContext || ""}`;
+          const candLangText = `${lowerTitle} ${lowerChannel}`;
+          const expectedLangs = LANG_REGEXES.filter(([, rx]) => rx.test(expectedLangText)).map(([l]) => l);
+          const candLangs = LANG_REGEXES.filter(([, rx]) => rx.test(candLangText)).map(([l]) => l);
+          if (expectedLangs.length > 0 && candLangs.length > 0) {
+            const hasMatchingLang = expectedLangs.some((l) => candLangs.includes(l));
+            if (hasMatchingLang) {
+              score += 280;
+            } else {
+              score -= 500;
+            }
+          }
+
           // 5. Channel Credibility & Official Releases
           if (lowerChannel.endsWith("- topic")) {
             score += 220;
@@ -3776,13 +3801,134 @@ app.post("/api/import-tracks", async (req, res) => {
 
   console.log(`Importing custom track list for playlist: "${playlistName || "Custom Playlist"}" with ${inputTracks.length} tracks.`);
 
-  // Helper: fetch real YouTube Music artwork + metadata for an imported track
-  async function resolveTrackMetadata(title: string, artist: string): Promise<{ id?: string; thumbnail: string; album: string; duration: string; genre: string }> {
+  // Helper: fetch real YouTube Music artwork + metadata using language, album, singer, and duration scoring
+  const IMPORT_LANG_PATTERNS: Array<[string, RegExp]> = [
+    ["telugu", /\b(telugu|tollywood)\b/i],
+    ["tamil", /\b(tamil|kollywood)\b/i],
+    ["hindi", /\b(hindi|bollywood)\b/i],
+    ["malayalam", /\b(malayalam|mollywood)\b/i],
+    ["kannada", /\b(kannada|sandalwood)\b/i],
+    ["punjabi", /\b(punjabi)\b/i],
+    ["bengali", /\b(bengali|bangla)\b/i],
+    ["marathi", /\b(marathi)\b/i],
+    ["gujarati", /\b(gujarati)\b/i],
+  ];
+  const detectLangs = (text: string): string[] =>
+    IMPORT_LANG_PATTERNS.filter(([, rx]) => rx.test(text || "")).map(([lang]) => lang);
+  const parseDurSec = (dur?: string): number => {
+    if (!dur || typeof dur !== "string") return 0;
+    const parts = dur.trim().split(":").map((n) => parseInt(n, 10));
+    if (parts.some((n) => Number.isNaN(n))) return 0;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return 0;
+  };
+  const normAlphaNum = (s: string): string => (s || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  const IMPORT_MOD_RX = /\b(slowed|reverb|sped up|remix|mashup|lofi|lo-fi|karaoke|instrumental|cover|8d|nightcore)\b/i;
+
+  async function resolveTrackMetadata(
+    title: string,
+    artist: string,
+    album?: string,
+    duration?: string,
+    genre?: string,
+    plName?: string
+  ): Promise<{ id?: string; thumbnail: string; album: string; duration: string; genre: string }> {
     try {
-      const query = `${artist} ${title}`;
-      const songs = await ytMusicSearchSongs(query, 1);
+      const trackLangs = detectLangs(`${title} ${album || ""} ${genre || ""}`);
+      const playlistLangs = trackLangs.length === 0 ? detectLangs(plName || "") : [];
+      const expectedLangs = trackLangs.length > 0 ? trackLangs : playlistLangs;
+      const langHint = expectedLangs.length === 1 ? expectedLangs[0] : "";
+      const cleanAlbum = (album || "").trim();
+      const queryParts = [title, artist, cleanAlbum && normAlphaNum(cleanAlbum) !== normAlphaNum(title) ? cleanAlbum : "", langHint && !title.toLowerCase().includes(langHint) && !cleanAlbum.toLowerCase().includes(langHint) ? langHint : ""].filter(Boolean);
+      const query = queryParts.join(" ");
+
+      let songs = await ytMusicSearchSongs(query, 8);
+      if (songs.length === 0) {
+        songs = await ytMusicSearchSongs(`${artist} ${title}`, 8);
+      }
+
       if (songs.length > 0) {
-        const best = songs[0];
+        const reqTitleNorm = normAlphaNum(title);
+        const reqAlbumNorm = normAlphaNum(cleanAlbum);
+        const reqArtistTokens = normAlphaNum(artist)
+          .split(/\s+/)
+          .filter((tok) => tok.length >= 3);
+        const reqDurSec = parseDurSec(duration);
+        const reqHasMod = IMPORT_MOD_RX.test(title);
+
+        let best = songs[0];
+        let bestScore = -99999;
+
+        for (let idx = 0; idx < songs.length; idx++) {
+          const cand = songs[idx];
+          const candTitleNorm = normAlphaNum(cand.title || "");
+          const candArtistNorm = normAlphaNum(cand.artist || "");
+          const candAlbumNorm = normAlphaNum(cand.album || "");
+          const candAll = `${cand.title || ""} ${cand.album || ""} ${cand.artist || ""}`;
+
+          let score = Math.max(0, 20 - idx * 2); // tiny tie-breaker favoring original rank
+
+          // Title match
+          if (reqTitleNorm && candTitleNorm === reqTitleNorm) score += 260;
+          else if (reqTitleNorm && (candTitleNorm.includes(reqTitleNorm) || reqTitleNorm.includes(candTitleNorm))) score += 180;
+          else {
+            const reqToks = reqTitleNorm.split(/\s+/).filter((t) => t.length >= 2);
+            const matchedToks = reqToks.filter((t) => candTitleNorm.includes(t)).length;
+            if (reqToks.length > 0) {
+              const ratio = matchedToks / reqToks.length;
+              if (ratio >= 0.75) score += 140;
+              else if (ratio < 0.35) score -= 250;
+            }
+          }
+
+          // Artist / singer overlap (critical when composers are identical across dubbed languages)
+          if (reqArtistTokens.length > 0) {
+            let hits = 0;
+            for (const tok of reqArtistTokens) {
+              if (candArtistNorm.includes(tok) || candTitleNorm.includes(tok)) hits++;
+            }
+            const ratio = hits / reqArtistTokens.length;
+            score += Math.round(ratio * 220);
+            if (hits === 0) score -= 120;
+          }
+
+          // Album / Movie match (strongly separates Telugu vs Hindi releases)
+          if (reqAlbumNorm && reqAlbumNorm.length >= 3 && candAlbumNorm) {
+            if (candAlbumNorm === reqAlbumNorm) score += 260;
+            else if (candAlbumNorm.includes(reqAlbumNorm) || reqAlbumNorm.includes(candAlbumNorm)) score += 170;
+          }
+
+          // Language match / hard mismatch penalty
+          const candLangs = detectLangs(candAll);
+          if (expectedLangs.length > 0 && candLangs.length > 0) {
+            if (expectedLangs.some((l) => candLangs.includes(l))) {
+              score += 320;
+            } else {
+              score -= 500;
+            }
+          }
+
+          // Duration closeness
+          const candDurSec = parseDurSec(cand.duration);
+          if (reqDurSec > 0 && candDurSec > 0) {
+            const diff = Math.abs(reqDurSec - candDurSec);
+            if (diff <= 3) score += 120;
+            else if (diff <= 8) score += 60;
+            else if (diff > 25) score -= 150;
+          }
+
+          // Version modifier guard
+          if (!reqHasMod && IMPORT_MOD_RX.test(cand.title || "")) {
+            score -= 300;
+          }
+
+          if (score > bestScore) {
+            bestScore = score;
+            best = cand;
+          }
+        }
+
         return {
           id: best.id,
           thumbnail: best.thumbnail,
@@ -3837,7 +3983,7 @@ app.post("/api/import-tracks", async (req, res) => {
       // Enrich top tracks (or any track that already has full metadata) to establish high-res cover art
       if (!finalThumbnail || !finalId) {
         try {
-          const ytmMeta = await resolveTrackMetadata(title, artist);
+          const ytmMeta = await resolveTrackMetadata(title, artist, t.album, t.duration, t.genre, playlistName);
           if (ytmMeta.id) finalId = ytmMeta.id;
           if (!finalThumbnail && ytmMeta.thumbnail) finalThumbnail = ytmMeta.thumbnail;
           if (!finalAlbum && ytmMeta.album) finalAlbum = ytmMeta.album;
