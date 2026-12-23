@@ -293,6 +293,16 @@ export default function YoutubeStreamPlayer({
       return null;
     };
 
+    const isPublicWebBrowser = !isCapacitor && !isElectronPlayer && !isLocalOrLanServer;
+
+    // On public web browsers, use YouTube's official IFrame Player API directly
+    // from the guest's own IP (avoids Render datacenter IP blocks & 6.5s wait).
+    if (isPublicWebBrowser) {
+      setStreamUrl(null);
+      setStreamLoading(false);
+      return;
+    }
+
     const serverPromise = isCapacitor
       ? Promise.resolve(null)
       : aeroFetch(`/api/stream-url?id=${encodeURIComponent(videoId)}`, {

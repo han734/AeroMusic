@@ -5665,7 +5665,7 @@ function removeUserFromAllRooms(ws: WebSocket) {
         broadcastToRoom(roomId, {
           type: "user_left",
           username: removedUser.username,
-          members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar, isHost: !!m.isHost })),
+          members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar, isHost: !!m.isHost, verified: !!(m as any).verifiedUsername })),
         });
 
         // Add System message
@@ -5762,6 +5762,7 @@ async function startServer() {
     let clientUsername = "Anonymous";
     let connectUsernameKey: string | null = null;
     let connectDeviceId: string | null = null;
+    let lastChatAt = 0;
 
     // Set a timeout for connections that don't respond to ping
     let aliveTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -5796,10 +5797,23 @@ async function startServer() {
           }
 
           case "join": {
-            const { roomId, username, avatar, token } = data;
+            const { roomId: rawRoomId, username, avatar, token } = data;
+            const roomId = String(rawRoomId || "").trim().toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 32);
+            if (!roomId || roomId.length < 3) {
+              ws.send(JSON.stringify({ type: "room_error", message: "Invalid room code. Use letters, numbers, and hyphens only." }));
+              return;
+            }
+            const existingRoom = rooms.get(roomId);
+            if (existingRoom && existingRoom.members.length >= 50 && !existingRoom.members.some((m) => m.ws === ws)) {
+              ws.send(JSON.stringify({ type: "room_error", message: "This room is full (max 50 listeners)." }));
+              return;
+            }
             currentRoomId = roomId;
-            clientUsername = username || `User ${userId}`;
-            const cleanAvatar = avatar || "🎵";
+            clientUsername = String(username || `User ${userId}`).trim().slice(0, 24) || `User ${userId}`;
+            const rawAvatar = typeof avatar === "string" ? avatar : "🎵";
+            const cleanAvatar = rawAvatar.startsWith("data:image/") && rawAvatar.length < 200_000
+              ? rawAvatar
+              : (rawAvatar.trim().slice(0, 8) || "🎵");
 
             let room = rooms.get(roomId);
             let verifiedUsername: string | null = null;
@@ -5863,7 +5877,7 @@ async function startServer() {
                 progressSeconds: room.progressSeconds,
                 lastUpdated: room.lastUpdated,
                 chatHistory: room.chatHistory,
-                members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar, isHost: !!m.isHost })),
+                members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar, isHost: !!m.isHost, verified: !!(m as any).verifiedUsername })),
                 yourId: userId,
                 hostUsername: room.hostUsername,
               })
@@ -5876,7 +5890,7 @@ async function startServer() {
                 type: "user_joined",
                 username: clientUsername,
                 avatar: cleanAvatar,
-                members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar, isHost: !!m.isHost })),
+                members: room.members.map((m) => ({ id: m.id, username: m.username, avatar: m.avatar, isHost: !!m.isHost, verified: !!(m as any).verifiedUsername })),
               },
               ws
             );
@@ -5966,7 +5980,10 @@ async function startServer() {
             const room = rooms.get(currentRoomId);
             if (!room) return;
 
-            const cleanText = typeof data.text === "string" ? data.text.trim() : "";
+            const nowChat = Date.now();
+            if (nowChat - lastChatAt < 500) return;
+            lastChatAt = nowChat;
+            const cleanText = typeof data.text === "string" ? data.text.trim().slice(0, 500) : "";
             if (!cleanText) return;
             const { avatar } = data;
             const chatMsg: ChatMsg = {
@@ -6170,10 +6187,30 @@ async function startServer() {
     app.use(express.static(distPath, { index: false }));
     app.get("*", (req, res) => {
       res.setHeader("Cache-Control", "no-cache");
-      res.sendFile(path.join(distPath, "index.html"));
-    });
-    app.get("*", (req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
+      const indexFile = path.join(distPath, "index.html");
+      const rawRoom = typeof req.query.room === "string" ? req.query.room.trim().toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 32) : "";
+      if (rawRoom) {
+        try {
+          let html = fs.readFileSync(indexFile, "utf8");
+          const ogTitle = `Join Co-Listening Room ${rawRoom} • AeroMusic`;
+          const ogDesc = "Tap to listen together in real time — join with a guest name or sign in. No account required.";
+          const ogTags = [
+            `<meta property="og:type" content="website" />`,
+            `<meta property="og:title" content="${ogTitle}" />`,
+            `<meta property="og:description" content="${ogDesc}" />`,
+            `<meta name="twitter:card" content="summary" />`,
+            `<meta name="twitter:title" content="${ogTitle}" />`,
+            `<meta name="twitter:description" content="${ogDesc}" />`,
+          ].join("\n    ");
+          html = html
+            .replace(/<title>[^<]*<\/title>/i, `<title>${ogTitle}</title>`)
+            .replace(/<\/head>/i, `    ${ogTags}\n  </head>`);
+          res.setHeader("Content-Type", "text/html; charset=utf-8");
+          res.send(html);
+          return;
+        } catch {}
+      }
+      res.sendFile(indexFile);
     });
   }
 

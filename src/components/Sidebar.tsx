@@ -153,7 +153,6 @@ export default function Sidebar({
         >
           <Radio size={18} className="text-violet-400" />
           <span className="flex-1 text-left">Co-Listening Room</span>
-          {isWebOnly && <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300">APP</span>}
         </button>
 
         <button

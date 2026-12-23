@@ -12,8 +12,12 @@ import {
   LogOut, 
   Music,
   Share2,
-  Clock
+  Clock,
+  Link2,
+  Crown,
+  BadgeCheck
 } from "lucide-react";
+import { Capacitor } from "@capacitor/core";
 import { Track } from "../types";
 
 interface ListeningRoomProps {
@@ -27,10 +31,11 @@ interface ListeningRoomProps {
   
   // WebSocket States passed from App.tsx
   activeRoomId: string | null;
-  roomMembers: Array<{ id: string; username: string; avatar: string }>;
+  roomMembers: Array<{ id: string; username: string; avatar: string; isHost?: boolean; verified?: boolean }>;
   roomMessages: Array<{ id: string; username: string; avatar: string; text: string; timestamp: string }>;
   isConnecting: boolean;
   isHost: boolean;
+  initialRoomCode?: string | null;
   
   // Handlers
   onJoinRoom: (roomId: string, username: string, avatar: string) => void;
@@ -59,6 +64,7 @@ export default function ListeningRoom({
   roomMessages,
   isConnecting,
   isHost,
+  initialRoomCode,
   onJoinRoom,
   onLeaveRoom,
   onSendMessage,
@@ -68,7 +74,12 @@ export default function ListeningRoom({
   roomError
 }: ListeningRoomProps) {
   // Join Room Form states
-  const [roomIdInput, setRoomIdInput] = useState("");
+  const [roomIdInput, setRoomIdInput] = useState(() => initialRoomCode || "");
+  useEffect(() => {
+    if (initialRoomCode && !activeRoomId) {
+      setRoomIdInput(initialRoomCode);
+    }
+  }, [initialRoomCode, activeRoomId]);
   const [usernameInput, setUsernameInput] = useState(() => {
     return localStorage.getItem("aero-listening-username") || "";
   });
@@ -79,6 +90,7 @@ export default function ListeningRoom({
   // Chat typing state
   const [chatInput, setChatInput] = useState("");
   const [copied, setCopied] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -102,13 +114,54 @@ export default function ListeningRoom({
     onJoinRoom(newRoomId, usernameInput.trim(), selectedAvatar);
   };
 
+  const extractRoomCode = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    try {
+      if (/^https?:\/\//i.test(trimmed)) {
+        const u = new URL(trimmed);
+        const q = u.searchParams.get("room");
+        if (q) return q.trim().toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 32);
+      }
+    } catch {}
+    const match = trimmed.match(/[?&]room=([A-Za-z0-9-]+)/i);
+    const candidate = match ? match[1] : trimmed;
+    return candidate.trim().toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 32);
+  };
+
+  const getInviteUrl = (roomId: string) => {
+    const isDesktop = typeof window !== "undefined" && Boolean((window as any).electronAPI || /Electron/i.test(navigator.userAgent));
+    const isNative = Capacitor.isNativePlatform();
+    const base = (!isDesktop && !isNative && typeof window !== "undefined" && /^https?:\/\//i.test(window.location.origin))
+      ? window.location.origin
+      : "https://aeromusic.onrender.com";
+    return `${base}/?room=${encodeURIComponent(roomId)}`;
+  };
+
+  const copyText = async (text: string) => {
+    if (typeof navigator !== "undefined" && navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+  };
+
   const handleJoinExistingRoom = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!usernameInput.trim() || !roomIdInput.trim()) return;
+    const parsedCode = extractRoomCode(roomIdInput);
+    if (!usernameInput.trim() || !parsedCode) return;
     
     localStorage.setItem("aero-listening-username", usernameInput.trim());
     localStorage.setItem("aero-listening-avatar", selectedAvatar);
-    onJoinRoom(roomIdInput.trim().toUpperCase(), usernameInput.trim(), selectedAvatar);
+    onJoinRoom(parsedCode, usernameInput.trim(), selectedAvatar);
   };
 
   const handleSendChat = (e: React.FormEvent) => {
@@ -121,21 +174,18 @@ export default function ListeningRoom({
   const handleCopyCode = async () => {
     if (!activeRoomId) return;
     try {
-      if (typeof navigator !== "undefined" && navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(activeRoomId);
-      } else {
-        const ta = document.createElement("textarea");
-        ta.value = activeRoomId;
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.focus();
-        ta.select();
-        document.execCommand("copy");
-        document.body.removeChild(ta);
-      }
+      await copyText(activeRoomId);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
+    } catch {}
+  };
+
+  const handleCopyLink = async () => {
+    if (!activeRoomId) return;
+    try {
+      await copyText(getInviteUrl(activeRoomId));
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
     } catch {}
   };
 
@@ -282,8 +332,8 @@ export default function ListeningRoom({
                     type="text"
                     value={roomIdInput}
                     onChange={(e) => setRoomIdInput(e.target.value)}
-                    placeholder="ENTER ROOM CODE (e.g. AERO-CHILL-201)"
-                    className="flex-1 bg-zinc-950 border border-zinc-800 focus:border-violet-500/50 rounded-xl px-3 py-2.5 text-xs font-mono uppercase text-zinc-100 outline-none transition"
+                    placeholder="ROOM CODE OR INVITE LINK"
+                    className="flex-1 bg-zinc-950 border border-zinc-800 focus:border-violet-500/50 rounded-xl px-3 py-2.5 text-xs font-mono text-zinc-100 outline-none transition"
                   />
                   <button
                     type="submit"
@@ -328,13 +378,21 @@ export default function ListeningRoom({
                 </div>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={handleCopyLink}
+                  className="bg-violet-500 hover:bg-violet-400 text-black px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition duration-200 shadow"
+                  title="Copy shareable invite link"
+                >
+                  {copiedLink ? <Check size={13} /> : <Link2 size={13} />}
+                  <span>{copiedLink ? "Link Copied!" : "Copy Invite Link"}</span>
+                </button>
                 <button
                   onClick={onLeaveRoom}
-                  className="bg-zinc-900 hover:bg-red-500/10 border border-zinc-800 hover:border-red-500/30 text-zinc-400 hover:text-red-400 px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer transition duration-200"
+                  className="bg-zinc-900 hover:bg-red-500/10 border border-zinc-800 hover:border-red-500/30 text-zinc-400 hover:text-red-400 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer transition duration-200"
                 >
                   <LogOut size={13} />
-                  <span>Leave Room</span>
+                  <span>Leave</span>
                 </button>
               </div>
             </div>
@@ -502,7 +560,23 @@ export default function ListeningRoom({
                       )}
                     </span>
                     <div className="flex-1 min-w-0">
-                      <p className="text-xs font-bold text-zinc-100 truncate">{member.username}</p>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <p className="text-xs font-bold text-zinc-100 truncate">{member.username}</p>
+                        {member.isHost && (
+                          <span className="inline-flex items-center gap-0.5 text-[8px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 shrink-0">
+                            <Crown size={8} /> Host
+                          </span>
+                        )}
+                        {member.verified ? (
+                          <span title="Verified AeroMusic Account" className="inline-flex shrink-0">
+                            <BadgeCheck size={12} className="text-violet-400" />
+                          </span>
+                        ) : (
+                          <span className="text-[8px] font-mono uppercase px-1 py-0.5 rounded bg-zinc-800 text-zinc-400 shrink-0">
+                            Guest
+                          </span>
+                        )}
+                      </div>
                       <span className="text-[9px] font-mono text-violet-400 flex items-center gap-1 mt-0.5">
                         <span className="h-1.5 w-1.5 rounded-full bg-violet-500 inline-block animate-pulse"></span>
                         <span>Connected</span>

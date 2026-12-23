@@ -156,10 +156,23 @@ export default function App() {
 
   // Co-Listening Room States
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
-  const [roomMembers, setRoomMembers] = useState<Array<{ id: string; username: string; avatar: string }>>([]);
+  const [roomMembers, setRoomMembers] = useState<Array<{ id: string; username: string; avatar: string; isHost?: boolean; verified?: boolean }>>([]);
   const [roomMessages, setRoomMessages] = useState<Array<{ id: string; username: string; avatar: string; text: string; timestamp: string }>>([]);
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
   const [lastRemoteSync, setLastRemoteSync] = useState<{ track: Track | null; isPlaying: boolean; progressSeconds: number; timestamp: number } | null>(null);
+  const [pendingRoomCode, setPendingRoomCode] = useState<string | null>(() => {
+    try {
+      const raw = new URLSearchParams(window.location.search).get("room");
+      if (!raw) return null;
+      const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 32);
+      return cleaned.length >= 3 ? cleaned : null;
+    } catch {
+      return null;
+    }
+  });
+  const [guestJoinName, setGuestJoinName] = useState<string>(() => localStorage.getItem("aero-listening-username") || "");
+  const [guestJoinAvatar, setGuestJoinAvatar] = useState<string>(() => localStorage.getItem("aero-listening-avatar") || "🎧");
+  const [showAuthInsteadOfGuest, setShowAuthInsteadOfGuest] = useState<boolean>(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [isOfflineMode, setIsOfflineMode] = useState<boolean>(false);
   const [explicitLogout, setExplicitLogout] = useState<boolean>(false);
@@ -662,6 +675,27 @@ export default function App() {
     }
   }, [activeRoomId]);
 
+  // Auto-open Co-Listening Room tab when arriving via a ?room=CODE invite link
+  useEffect(() => {
+    if (pendingRoomCode && (currentUser || isOfflineMode)) {
+      setActiveTab("listening-room");
+    }
+  }, [pendingRoomCode, currentUser, isOfflineMode]);
+
+  // Auto re-sync with host when returning to a backgrounded browser tab
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible" && activeRoomIdRef.current && socketRef.current?.readyState === 1) {
+        socketRef.current.send(JSON.stringify({
+          type: "request_sync",
+          token: localStorage.getItem("aero-session-token") || undefined
+        }));
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
+
   const handleJoinRoom = (roomId: string, username: string, avatar: string, isReconnect = false) => {
     // Clear any previous error
     setRoomError(null);
@@ -777,6 +811,12 @@ export default function App() {
             });
             break;
           }
+          case "room_error": {
+            setRoomError(data.message || "Unable to join room.");
+            setActiveRoomId(null);
+            setIsConnecting(false);
+            break;
+          }
           case "system_announcement": {
             setActiveAnnouncement(data.announcement);
             setIsAnnouncementDismissed(false);
@@ -797,10 +837,10 @@ export default function App() {
       if (socketRef.current !== ws) return;
       
       // If we were in a room and the connection drops unexpectedly, attempt reconnection
-      if (activeRoomIdRef.current && joinParamsRef.current && reconnectAttemptsRef.current < 3) {
-        const delay = Math.min(1000 * Math.pow(2, reconnectAttemptsRef.current), 8000);
+      if (activeRoomIdRef.current && joinParamsRef.current && reconnectAttemptsRef.current < 5) {
+        const delay = Math.min(1000 * Math.pow(2, reconnectAttemptsRef.current), 10000);
         reconnectAttemptsRef.current++;
-        console.log(`WebSocket disconnected. Reconnecting in ${delay}ms (attempt ${reconnectAttemptsRef.current}/3)...`);
+        console.log(`WebSocket disconnected. Reconnecting in ${delay}ms (attempt ${reconnectAttemptsRef.current}/5)...`);
         
         reconnectTimeoutRef.current = setTimeout(() => {
           if (joinParamsRef.current) {
@@ -2827,6 +2867,86 @@ export default function App() {
   }
 
   if (!currentUser && !isOfflineMode) {
+    if (pendingRoomCode && !showAuthInsteadOfGuest) {
+      const GUEST_AVATARS = ["🎧", "🎵", "🎸", "🎹", "🎙️", "📻", "⚡", "🔥", "🌈", "🐱", "🦊", "👽"];
+      const handleQuickGuestJoin = (e: React.FormEvent) => {
+        e.preventDefault();
+        const cleanName = guestJoinName.trim().slice(0, 24);
+        if (!cleanName) return;
+        localStorage.setItem("aero-listening-username", cleanName);
+        localStorage.setItem("aero-listening-avatar", guestJoinAvatar);
+        setCurrentUser({ ...offlineGuestUser, username: cleanName });
+        setIsOfflineMode(true);
+        setExplicitLogout(false);
+        setActiveTab("listening-room");
+        handleJoinRoom(pendingRoomCode, cleanName, guestJoinAvatar);
+      };
+      return (
+        <div className="h-[100dvh] w-screen bg-zinc-950 flex flex-col items-center p-4 py-6 sm:py-8 select-none relative overflow-y-auto custom-scrollbar text-white font-sans">
+          <div className="fixed top-1/4 left-1/4 w-96 h-96 bg-violet-600/15 rounded-full filter blur-[110px] pointer-events-none animate-pulse" />
+          <div className="fixed bottom-1/4 right-1/4 w-96 h-96 bg-fuchsia-600/10 rounded-full filter blur-[110px] pointer-events-none animate-pulse" style={{ animationDelay: "2s" }} />
+          <div className="w-full max-w-md relative z-10 my-auto">
+            <div className="flex flex-col items-center mb-5">
+              <div className="w-14 h-14 rounded-2xl overflow-hidden border border-white/10 shadow-xl shadow-violet-500/20 mb-2.5 bg-zinc-900">
+                <img src="/logo.png" alt="AeroMusic" className="w-full h-full object-cover" />
+              </div>
+              <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-violet-300 bg-violet-500/15 border border-violet-500/30 px-2.5 py-0.5 rounded-full mb-2">
+                Invited to Co-Listening Room
+              </span>
+              <h1 className="text-2xl font-black font-mono tracking-wider text-white">{pendingRoomCode}</h1>
+              <p className="text-zinc-400 text-xs mt-1 text-center">Enter a guest name to join instantly — no account needed</p>
+            </div>
+            <form onSubmit={handleQuickGuestJoin} className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 sm:p-6 backdrop-blur-md shadow-2xl space-y-5">
+              <div className="space-y-2">
+                <label className="text-[10px] font-mono font-bold text-zinc-400 uppercase tracking-wider">Guest Name</label>
+                <input
+                  type="text"
+                  value={guestJoinName}
+                  onChange={(e) => setGuestJoinName(e.target.value)}
+                  placeholder="e.g. Alex"
+                  maxLength={24}
+                  autoFocus
+                  className="w-full bg-zinc-950 border border-zinc-800 focus:border-violet-500/60 rounded-xl px-4 py-3 text-sm text-zinc-100 outline-none transition"
+                />
+              </div>
+              <div className="space-y-2">
+                <label className="text-[10px] font-mono font-bold text-zinc-400 uppercase tracking-wider">Pick Avatar</label>
+                <div className="grid grid-cols-6 gap-2 bg-zinc-950 p-2.5 rounded-2xl border border-zinc-800/60">
+                  {GUEST_AVATARS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={() => setGuestJoinAvatar(emoji)}
+                      className={`text-lg p-1.5 rounded-xl transition cursor-pointer ${
+                        guestJoinAvatar === emoji
+                          ? "bg-violet-500/20 border-2 border-violet-500 scale-105"
+                          : "hover:bg-zinc-800/50 border-2 border-transparent"
+                      }`}
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={!guestJoinName.trim()}
+                className="w-full bg-violet-500 hover:bg-violet-400 text-black font-extrabold py-3.5 rounded-xl shadow-lg transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed text-sm"
+              >
+                Join Room &amp; Sync Audio
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAuthInsteadOfGuest(true)}
+                className="w-full text-center text-xs text-zinc-400 hover:text-violet-300 transition cursor-pointer pt-1"
+              >
+                Have an AeroMusic account? <span className="underline font-semibold">Sign in instead</span>
+              </button>
+            </form>
+          </div>
+        </div>
+      );
+    }
     if (!isElectron && !Capacitor.isNativePlatform() && showLandingPage) {
       return (
         <LandingPage
@@ -3215,7 +3335,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === "listening-room" && (isElectron || Capacitor.isNativePlatform()) && (
+          {activeTab === "listening-room" && (
             <Suspense fallback={<TabLoadingFallback />}>
               <ListeningRoom
                 currentTrack={currentTrack}
@@ -3230,6 +3350,7 @@ export default function App() {
                 roomMessages={roomMessages}
                 isConnecting={isConnecting}
                 isHost={isHost}
+                initialRoomCode={pendingRoomCode}
                 onJoinRoom={handleJoinRoom}
                 onLeaveRoom={handleLeaveRoom}
                 onSendMessage={handleSendMessage}
