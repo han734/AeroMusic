@@ -136,7 +136,7 @@ export default function FmExtendedPlayer({
       </div>
 
       {/* Header bar (md:pr-44 clears Electron frameless window controls on desktop) */}
-      <div className="relative z-10 flex items-center justify-between px-4 sm:px-8 md:pr-44 pt-5 pb-3">
+      <div className="relative z-10 flex items-center justify-between px-4 sm:px-8 md:pr-44 pt-3 pb-2 shrink-0">
         <button
           onClick={onClose}
           className="flex items-center gap-2 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 transition cursor-pointer"
@@ -210,7 +210,7 @@ export default function FmExtendedPlayer({
       </div>
 
       {/* Main Content */}
-      <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 py-4 gap-6 max-w-2xl w-full mx-auto overflow-y-auto">
+      <div className="relative z-10 flex-1 min-h-0 flex flex-col items-center justify-center px-6 py-2 gap-3.5 sm:gap-4 max-w-2xl w-full mx-auto overflow-y-auto custom-scrollbar">
         {/* Station Artwork with Live/Buffering ring & overlay */}
         <div className="relative group">
           <div
@@ -223,7 +223,7 @@ export default function FmExtendedPlayer({
             }`}
           />
           <div
-            className={`relative w-56 h-56 sm:w-64 sm:h-64 md:w-72 md:h-72 rounded-3xl overflow-hidden bg-zinc-900 border shadow-2xl transition-all duration-500 ${
+            className={`relative w-44 h-44 sm:w-52 sm:h-52 md:w-56 md:h-56 max-w-[30vh] max-h-[30vh] rounded-3xl overflow-hidden bg-zinc-900 border shadow-2xl transition-all duration-500 ${
               isBuffering
                 ? "border-violet-400/60"
                 : isPlaying
@@ -262,8 +262,8 @@ export default function FmExtendedPlayer({
         </div>
 
         {/* Station Metadata */}
-        <div className="text-center max-w-lg w-full space-y-2">
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white line-clamp-2">
+        <div className="text-center max-w-lg w-full space-y-1.5">
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white line-clamp-1">
             {station.name}
           </h1>
           <p className="text-sm text-zinc-300 flex items-center justify-center gap-1.5 flex-wrap">
@@ -297,8 +297,8 @@ export default function FmExtendedPlayer({
         </div>
 
         {/* Live Status / Equalizer Bar */}
-        <div className="w-full max-w-sm flex flex-col items-center gap-2">
-          <div className="h-12 flex items-end justify-center gap-1.5 w-full">
+        <div className="w-full max-w-sm flex flex-col items-center gap-1.5">
+          <div className="h-9 flex items-end justify-center gap-1.5 w-full">
             {eqBars.map((height, idx) => (
               <div
                 key={idx}
@@ -346,7 +346,7 @@ export default function FmExtendedPlayer({
         )}
 
         {/* Primary Playback Controls */}
-        <div className="flex items-center justify-center gap-5 sm:gap-7 pt-1">
+        <div className="flex items-center justify-center gap-4 sm:gap-6">
           {onToggleFavorite && (
             <button
               onClick={onToggleFavorite}
@@ -372,7 +372,7 @@ export default function FmExtendedPlayer({
 
           <button
             onClick={() => (isPlaying || isBuffering ? onStop() : onPlayToggle())}
-            className={`w-16 h-16 sm:w-[70px] sm:h-[70px] rounded-full flex items-center justify-center shadow-2xl transition cursor-pointer active:scale-95 ${
+            className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center shadow-2xl transition cursor-pointer active:scale-95 ${
               isBuffering
                 ? "bg-violet-600/90 hover:bg-violet-500 text-white shadow-violet-500/35"
                 : isPlaying
