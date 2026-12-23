@@ -5747,9 +5747,13 @@ async function startServer() {
     }
   };
 
-  // Ping/pong keepalive - check every 30 seconds
+  // Ping/pong keepalive - check every 30 seconds (standard ws isAlive pattern)
   const keepAliveInterval = setInterval(() => {
-    wss.clients.forEach((client) => {
+    wss.clients.forEach((client: any) => {
+      if (client.isAlive === false) {
+        return client.terminate();
+      }
+      client.isAlive = false;
       if (client.readyState === WebSocket.OPEN) {
         client.ping();
       }
@@ -5764,13 +5768,9 @@ async function startServer() {
     let connectDeviceId: string | null = null;
     let lastChatAt = 0;
 
-    // Set a timeout for connections that don't respond to ping
-    let aliveTimeout: ReturnType<typeof setTimeout> | null = null;
+    (ws as any).isAlive = true;
     ws.on("pong", () => {
-      if (aliveTimeout) clearTimeout(aliveTimeout);
-      aliveTimeout = setTimeout(() => {
-        ws.terminate();
-      }, 10000);
+      (ws as any).isAlive = true;
     });
 
     ws.on("message", async (rawMessage) => {
@@ -6016,6 +6016,12 @@ async function startServer() {
             break;
           }
 
+          case "leave": {
+            removeUserFromAllRooms(ws);
+            currentRoomId = null;
+            break;
+          }
+
           case "request_sync": {
             if (!currentRoomId) return;
             const room = rooms.get(currentRoomId);
@@ -6138,14 +6144,12 @@ async function startServer() {
     });
 
     ws.on("close", () => {
-      if (aliveTimeout) clearTimeout(aliveTimeout);
       adminClients.delete(ws);
       removeConnectedDevice(connectUsernameKey, connectDeviceId);
       removeUserFromAllRooms(ws);
     });
 
     ws.on("error", () => {
-      if (aliveTimeout) clearTimeout(aliveTimeout);
       adminClients.delete(ws);
       removeConnectedDevice(connectUsernameKey, connectDeviceId);
       removeUserFromAllRooms(ws);

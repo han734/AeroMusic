@@ -888,6 +888,9 @@ export default function App() {
     joinParamsRef.current = null;
     
     if (socketRef.current) {
+      if (socketRef.current.readyState === 1) {
+        try { socketRef.current.send(JSON.stringify({ type: "leave" })); } catch {}
+      }
       socketRef.current.close();
       socketRef.current = null;
     }
