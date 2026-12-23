@@ -557,7 +557,7 @@ export default function MusicPlayerBar({
               />
               <div className="w-full h-1 group-hover:h-1.5 bg-white/20 rounded-full relative overflow-hidden transition-all duration-150">
                 <div
-                  className="absolute left-0 top-0 bottom-0 bg-white group-hover:bg-white rounded-full transition-all"
+                  className="absolute left-0 top-0 bottom-0 bg-violet-500 group-hover:bg-violet-400 rounded-full transition-all"
                   style={{ width: `${percentProgress}%` }}
                 />
               </div>
@@ -716,7 +716,7 @@ export default function MusicPlayerBar({
             {/* Integrated Edge-Running Bottom Progress Line */}
             <div className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-white/10">
               <div
-                className="h-full bg-white rounded-r-full transition-all duration-300"
+                className="h-full bg-violet-500 rounded-r-full transition-all duration-300"
                 style={{ width: `${percentProgress}%` }}
               />
             </div>

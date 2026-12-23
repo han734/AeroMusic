@@ -650,7 +650,7 @@ export default function ExtendedPlayer({
               />
               <div className="w-full h-1.5 bg-white/20 rounded-full relative overflow-hidden">
                 <div
-                  className="absolute left-0 top-0 bottom-0 bg-white rounded-full"
+                  className="absolute left-0 top-0 bottom-0 bg-violet-500 group-hover:bg-violet-400 rounded-full transition-colors"
                   style={{ width: `${percentProgress}%` }}
                 />
               </div>
