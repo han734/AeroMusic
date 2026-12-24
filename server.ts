@@ -3961,12 +3961,20 @@ async function resolveItunesMetadata(
   const BAD_MOD_RX = /\b(karaoke|tribute|cover|instrumental|8d|slowed|reverb|sped up|nightcore|lofi|lo-fi|mashup|ringtone|karaoke version|originally performed)\b/i;
   const COMPILATION_RX = /\b(best of|greatest hits|top \d+|compilation|vol\.\s*\d+|collection|essential|super hits|non[- ]?stop|jukebox|anthology)\b/i;
 
-  const cleanTitle = (title || "").replace(/\s*\(feat\..*?\)|\s*\[feat\..*?\]/gi, "").trim();
+  const fromMovieMatch = (title || "").match(/\(\s*from\s+["'“”]?([^"'“”)]+)["'“”]?\s*\)/i);
+  const extractedMovie = fromMovieMatch ? fromMovieMatch[1].trim() : "";
+  const effectiveAlbum = (!album || normTight(album) === normTight(title || "")) && extractedMovie ? extractedMovie : (album || "");
+  const cleanTitle = (title || "")
+    .replace(/\(\s*(feat\.?|ft\.?|with|from)\b[^)]*\)/gi, "")
+    .replace(/\[\s*(feat\.?|ft\.?|with|from)\b[^\]]*\]/gi, "")
+    .replace(/\s*-\s*[^\x00-\x7F]+.*$/, "") // strip trailing native-script subtitle like " - അംശം"
+    .replace(/\s+/g, " ")
+    .trim() || title;
   const primaryArtist = (artist || "").split(/[,;&]/)[0]?.trim() || artist;
   const reqTitleNorm = norm(cleanTitle);
   const reqTitleTight = normTight(cleanTitle);
-  const reqAlbumNorm = norm(album || "");
-  const reqAlbumTight = normTight(album || "");
+  const reqAlbumNorm = norm(effectiveAlbum);
+  const reqAlbumTight = normTight(effectiveAlbum);
   const reqArtistTokens = norm(artist).split(/\s+/).filter((tok) => tok.length >= 3);
   const reqDurSec = parseDur(duration);
   const reqHasMod = BAD_MOD_RX.test(title || "");
@@ -3975,7 +3983,7 @@ async function resolveItunesMetadata(
 
   const countries = isIndian ? ["IN", "US"] : ["US", "IN"];
   const queries = [
-    reqAlbumNorm && reqAlbumTight !== reqTitleTight ? `${cleanTitle} ${album}` : "",
+    reqAlbumNorm && reqAlbumTight !== reqTitleTight ? `${cleanTitle} ${effectiveAlbum}` : "",
     `${cleanTitle} ${primaryArtist}`,
     cleanTitle,
   ].filter(Boolean);
@@ -4047,15 +4055,15 @@ async function resolveItunesMetadata(
             bestResult = r;
           }
         }
-        // Stop early once we have an exact/near-exact official match
-        if (bestScore >= 520) break;
+        // Stop early once we have an exact/near-exact official match (halves iTunes API traffic)
+        if (bestScore >= 400) break;
       } catch {}
     }
-    if (bestScore >= 520) break;
+    if (bestScore >= 400) break;
   }
 
   // Reject weak/mismatched covers instead of showing a wrong stranger's album art
-  if (!bestResult || bestScore < 160) return null;
+  if (!bestResult || bestScore < 135) return null;
 
   const art = String(bestResult.artworkUrl100).replace(/100x100bb/i, "600x600bb");
   const secs = bestResult.trackTimeMillis ? Math.floor(bestResult.trackTimeMillis / 1000) : 0;
