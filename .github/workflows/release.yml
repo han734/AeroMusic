@@ -63,6 +63,8 @@ jobs:
           }
 
       - name: Build web & server bundle
+        env:
+          VITE_GITHUB_BUILD: "true"
         run: npm run build
 
       - name: Build Windows NSIS installer
@@ -111,6 +113,8 @@ jobs:
         run: npm install --no-audit --no-fund
 
       - name: Build web & server bundle
+        env:
+          VITE_GITHUB_BUILD: "true"
         run: npm run build
 
       - name: Sync Capacitor Android

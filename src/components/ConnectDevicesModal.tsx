@@ -1,5 +1,5 @@
-import React from "react";
-import { X, Monitor, Smartphone, Globe, Play, Pause, SkipBack, SkipForward, ArrowRightLeft, Radio } from "lucide-react";
+import React, { useState } from "react";
+import { X, Monitor, Smartphone, Globe, Play, Pause, SkipBack, SkipForward, ArrowRightLeft, Radio, Pencil, Check } from "lucide-react";
 import { Track } from "../types";
 
 export interface ConnectedDeviceInfo {
@@ -25,6 +25,7 @@ interface ConnectDevicesModalProps {
   onSendCommand: (targetDeviceId: string, command: "play" | "pause" | "next" | "prev" | "volume", value?: number) => void;
   onTransferToHere: (sourceDevice: ConnectedDeviceInfo) => void;
   onTransferHereToDevice: (targetDeviceId: string) => void;
+  onRenameDevice?: (newName: string) => void;
 }
 
 function formatTime(sec: number): string {
@@ -56,7 +57,10 @@ export default function ConnectDevicesModal({
   onSendCommand,
   onTransferToHere,
   onTransferHereToDevice,
+  onRenameDevice,
 }: ConnectDevicesModalProps) {
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [renameInput, setRenameInput] = useState("");
   if (!isOpen) return null;
 
   const selfDevice = devices.find((d) => d.deviceId === selfDeviceId);
@@ -109,15 +113,65 @@ export default function ConnectDevicesModal({
                     <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center shrink-0">
                       <PlatformIcon platform={selfDevice?.platform || "web"} className="w-5 h-5 text-emerald-400" />
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold truncate">
-                          {selfDevice?.deviceName || "This Device"}
-                        </span>
-                        <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/20">
-                          This device
-                        </span>
-                      </div>
+                    <div className="min-w-0 flex-1">
+                      {isRenaming ? (
+                        <form
+                          className="flex items-center gap-1.5"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const trimmed = renameInput.trim().slice(0, 32);
+                            if (trimmed && onRenameDevice) onRenameDevice(trimmed);
+                            setIsRenaming(false);
+                          }}
+                        >
+                          <input
+                            type="text"
+                            autoFocus
+                            maxLength={32}
+                            value={renameInput}
+                            onChange={(e) => setRenameInput(e.target.value)}
+                            placeholder="Device name..."
+                            className="bg-zinc-900 border border-emerald-400/40 rounded-lg px-2 py-1 text-xs text-white outline-none w-36 min-w-0"
+                          />
+                          <button
+                            type="submit"
+                            className="p-1 rounded-lg bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 cursor-pointer"
+                            title="Save name"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setIsRenaming(false)}
+                            className="p-1 rounded-lg bg-white/5 text-white/50 hover:text-white cursor-pointer"
+                            title="Cancel"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </form>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-semibold truncate">
+                            {selfDevice?.deviceName || "This Device"}
+                          </span>
+                          <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/20 shrink-0">
+                            This device
+                          </span>
+                          {onRenameDevice && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRenameInput(selfDevice?.deviceName || "");
+                                setIsRenaming(true);
+                              }}
+                              className="p-1 rounded-md text-white/40 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
+                              title="Rename this device"
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      )}
                       <p className="text-xs text-white/50 truncate mt-0.5">
                         {currentTrack
                           ? `${isPlaying ? "Playing" : "Paused"} · ${currentTrack.title}`

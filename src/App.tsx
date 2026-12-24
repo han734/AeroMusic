@@ -2663,7 +2663,20 @@ export default function App() {
     const isCap = Capacitor.isNativePlatform();
     const isElec = typeof window !== "undefined" && (window.navigator.userAgent.toLowerCase().includes("electron") || !!(window as any).electronAPI);
     const platform = isCap ? "Android" : isElec ? "Windows" : "Web";
-    const deviceName = isCap ? "AeroMusic Android" : isElec ? "AeroMusic Desktop" : "AeroMusic Web";
+    const defaultDeviceName = isCap ? "AeroMusic Android" : isElec ? "AeroMusic Desktop" : "AeroMusic Web";
+
+    const getEffectiveDeviceName = async () => {
+      try {
+        const saved = localStorage.getItem("aero-device-name")?.trim();
+        if (saved) return saved;
+        const api = (window as any).electronAPI;
+        if (isElec && typeof api?.getDeviceName === "function") {
+          const host = String(await api.getDeviceName() || "").trim();
+          if (host) return host;
+        }
+      } catch {}
+      return defaultDeviceName;
+    };
 
     const connect = () => {
       if (disposed) return;
@@ -2671,12 +2684,14 @@ export default function App() {
         const ws = new WebSocket(getWebSocketUrl());
         connectWsRef.current = ws;
 
-        ws.onopen = () => {
+        ws.onopen = async () => {
           const token = localStorage.getItem("aero-session-token") || undefined;
+          const resolvedName = await getEffectiveDeviceName();
+          if (ws.readyState !== WebSocket.OPEN) return;
           ws.send(JSON.stringify({
             type: "connect_register",
             deviceId: connectDeviceIdRef.current,
-            deviceName,
+            deviceName: resolvedName,
             platform,
             username,
             token,
@@ -3885,6 +3900,31 @@ export default function App() {
           onClose={() => setIsConnectModalOpen(false)}
           selfDeviceId={connectDeviceIdRef.current}
           devices={connectDevices}
+          onRenameDevice={(newName) => {
+            const clean = newName.trim().slice(0, 32);
+            if (!clean) return;
+            try { localStorage.setItem("aero-device-name", clean); } catch {}
+            setConnectDevices((prev) =>
+              prev.map((d) => (d.deviceId === connectDeviceIdRef.current ? { ...d, deviceName: clean } : d))
+            );
+            if (connectWsRef.current?.readyState === WebSocket.OPEN && currentUser?.username) {
+              const isCap = Capacitor.isNativePlatform();
+              const isElec = typeof window !== "undefined" && (window.navigator.userAgent.toLowerCase().includes("electron") || !!(window as any).electronAPI);
+              connectWsRef.current.send(JSON.stringify({
+                type: "connect_register",
+                deviceId: connectDeviceIdRef.current,
+                deviceName: clean,
+                platform: isCap ? "Android" : isElec ? "Windows" : "Web",
+                username: currentUser.username,
+                token: localStorage.getItem("aero-session-token") || undefined,
+                track: currentTrack,
+                isPlaying,
+                progressSeconds: progressRef.current || 0,
+                durationSeconds: duration || 0,
+                volume,
+              }));
+            }
+          }}
           isLoggedIn={Boolean(currentUser?.username)}
           currentTrack={currentTrack}
           isPlaying={isPlaying}

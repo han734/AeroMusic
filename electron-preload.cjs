@@ -6,6 +6,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('electronAPI', {
   // Allows the renderer to ask for the current server port if needed
   getServerPort: () => ipcRenderer.invoke('get-server-port'),
+  // Returns the OS hostname (e.g. "Gladiator") for AeroConnect device naming
+  getDeviceName: () => ipcRenderer.invoke('get-device-name'),
   // Signals that the renderer is ready (optional UX hook)
   rendererReady: () => ipcRenderer.send('renderer-ready'),
   // Toggles the Developer Tools visibility

@@ -598,8 +598,24 @@ export async function ytMusicGetCurated(query: string, limit = 25): Promise<YtMu
  * Top Charts / Trending Hits (India or Global)
  */
 export async function ytMusicGetCharts(country = "IN", limit = 50): Promise<YtMusicTrack[]> {
-  const query = country.toUpperCase() === "IN" ? "Trending India Hits" : "Global Top Hits";
-  return await ytMusicSearchSongs(query, limit);
+  const isIndia = country.toUpperCase() === "IN";
+  const queries = isIndia
+    ? ["Trending India Hits", "Top Bollywood Songs", "Top Tamil Telugu Hindi Hits"]
+    : ["Global Top Hits", "Billboard Hot 100 Hits", "Top Viral Pop Songs"];
+
+  const seen = new Set<string>();
+  const collected: YtMusicTrack[] = [];
+  for (const q of queries) {
+    if (collected.length >= limit) break;
+    const batch = await ytMusicSearchSongs(q, Math.max(limit, 50));
+    for (const track of batch) {
+      if (!track?.id || seen.has(track.id)) continue;
+      seen.add(track.id);
+      collected.push(track);
+      if (collected.length >= limit) break;
+    }
+  }
+  return collected.slice(0, limit);
 }
 
 /**

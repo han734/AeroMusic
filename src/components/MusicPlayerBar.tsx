@@ -396,9 +396,11 @@ export default function MusicPlayerBar({
                 />
               </div>
               <div className="min-w-0 flex-1">
-                <p className="text-[10px] uppercase tracking-[0.2em] text-white/65 truncate font-medium">
-                  <ArtistLinks artist={currentTrack.artist} onArtistClick={onArtistClick} linkClassName="hover:text-white hover:underline cursor-pointer transition" />
-                </p>
+                {currentTrack.album && (
+                  <p className="text-[10px] uppercase tracking-[0.2em] text-white/65 truncate font-medium">
+                    {currentTrack.album}
+                  </p>
+                )}
                 <p 
                   className="text-sm font-bold truncate leading-tight text-white hover:text-white/80 cursor-pointer flex items-center gap-1.5 mt-0.5" 
                   onClick={() => onToggleExtendedPlayer()}

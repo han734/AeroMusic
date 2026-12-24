@@ -8,6 +8,7 @@ import { ytMusicGetCurated, ytMusicGetCharts, ytMusicSearchSongs, ytMusicGetTrac
 import { useAllowExplicit, filterExplicitTracks } from "../lib/contentFilter";
 import ExplicitBadge from "./ExplicitBadge";
 import ArtistLinks from "./ArtistLinks";
+import { getBrandedCuratedCover } from "../lib/curatedCovers";
 import AuthPanel from "./AuthPanel";
 
 interface EQSliders {
@@ -99,7 +100,7 @@ export default function HomeDashboard({
   });
 
   const getCuratedCover = (id: string, fallback = "") =>
-    playlistCovers[id] || getPlaceholderUrl(fallback);
+    getBrandedCuratedCover(id) || playlistCovers[id] || getPlaceholderUrl(fallback);
 
   useEffect(() => {
     const items = [
@@ -435,7 +436,7 @@ export default function HomeDashboard({
         tracks = await fetchChartTracks("us", 50);
         break;
       case "global-viral-50":
-        const tempTracks = await fetchChartTracks("us", 40);
+        const tempTracks = await fetchChartTracks("us", 50);
         tracks = [...tempTracks].reverse();
         break;
       case "aero-top-20":
@@ -448,7 +449,7 @@ export default function HomeDashboard({
         tracks = await fetchChartTracks("gb", 30);
         break;
       case "country-india":
-        tracks = await fetchChartTracks("in", 30);
+        tracks = await fetchChartTracks("in", 50);
         break;
       case "country-japan":
         tracks = await fetchChartTracks("jp", 30);
@@ -722,7 +723,7 @@ export default function HomeDashboard({
         name = "Viral 50 - Global";
         description = "The most shared and talked-about tracks on the planet.";
         coverUrl = getCuratedCover(id);
-        const tempTracks = await fetchChartTracks("us", 40);
+        const tempTracks = await fetchChartTracks("us", 50);
         tracks = [...tempTracks].reverse();
         break;
       case "aero-top-20":
@@ -736,7 +737,7 @@ export default function HomeDashboard({
         name = "Top Songs - United States";
         description = "Billboard chart leaders, stadium anthems, and the current sounds of America.";
         coverUrl = getCuratedCover(id);
-        tracks = await fetchChartTracks("us", 30);
+        tracks = await fetchChartTracks("us", 50);
         break;
       case "country-uk":
         name = "Top Songs - United Kingdom";
@@ -749,7 +750,7 @@ export default function HomeDashboard({
         name = "Top Songs - India";
         description = "Desi chart leaders, Bollywood tunes, and regional hits.";
         coverUrl = getCuratedCover(id);
-        tracks = await fetchChartTracks("in", 30);
+        tracks = await fetchChartTracks("in", 50);
         break;
       case "country-japan":
         name = "Top Songs - Japan";

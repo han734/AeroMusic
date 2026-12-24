@@ -628,7 +628,10 @@ export default function SettingsPanel({
               </div>
             </div>
           </div>
+        </div>
+      </div>
 
+      <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
           <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-2xl p-5 backdrop-blur-sm shadow-xl">
             <div className="flex items-center gap-3 pb-3 mb-4 border-b border-zinc-800/50">
               <div className="p-2 bg-blue-500/10 rounded-lg text-blue-400">
@@ -828,7 +831,7 @@ export default function SettingsPanel({
           </div>
 
           {/* Discord Rich Presence (Desktop / Electron) */}
-          <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-2xl p-5 backdrop-blur-sm shadow-xl">
+          <div className="md:col-span-2 bg-zinc-900/40 border border-zinc-800/80 rounded-2xl p-5 backdrop-blur-sm shadow-xl">
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-zinc-800/50">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-[#5865F2]/10 rounded-lg text-[#5865F2]">
@@ -890,7 +893,6 @@ export default function SettingsPanel({
               </div>
             </div>
           </div>
-        </div>
       </div>
 
       {/* Support & Admin Feedback Section */}
@@ -1037,6 +1039,7 @@ export default function SettingsPanel({
         )}
       </div>
 
+      {!__IS_GITHUB_BUILD__ && (
       <div className="mt-8 bg-zinc-900/40 border border-zinc-800/80 rounded-2xl p-5 backdrop-blur-sm shadow-xl">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 mb-4 border-b border-zinc-800/50">
           <div className="flex items-center gap-3">
@@ -1122,6 +1125,7 @@ export default function SettingsPanel({
           </div>
         </div>
       </div>
+      )}
 
       <style>{`
         @keyframes equalizerWave {

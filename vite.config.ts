@@ -4,8 +4,14 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const isGitHubBuild =
+    process.env.GITHUB_ACTIONS === 'true' || process.env.VITE_GITHUB_BUILD === 'true';
+
   return {
     base: './',
+    define: {
+      __IS_GITHUB_BUILD__: JSON.stringify(isGitHubBuild),
+    },
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {

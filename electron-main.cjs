@@ -265,6 +265,14 @@ ipcMain.handle('get-server-port', () => {
   return serverPort;
 });
 
+ipcMain.handle('get-device-name', () => {
+  try {
+    return require('os').hostname() || 'AeroMusic Desktop';
+  } catch {
+    return 'AeroMusic Desktop';
+  }
+});
+
 ipcMain.on('renderer-ready', () => {
   console.log('Renderer process is ready.');
   updateTaskbarThumbnailButtons();

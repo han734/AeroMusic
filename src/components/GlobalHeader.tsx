@@ -32,6 +32,7 @@ export default function GlobalHeader({
   onOpenConnectModal,
 }: GlobalHeaderProps) {
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
   const allowExplicit = useAllowExplicit();
   const isElectron = typeof window !== "undefined" && (
     window.navigator.userAgent.toLowerCase().includes("electron") ||
@@ -152,18 +153,60 @@ export default function GlobalHeader({
         </button>
 
         {/* Notifications Bell (Desktop) */}
-        <button
-          onClick={() => setShowProfileMenu((prev) => !prev)}
-          className="hidden md:flex w-8 h-8 rounded-full bg-zinc-900/60 hover:bg-zinc-800 text-zinc-350 hover:text-white items-center justify-center transition cursor-pointer border border-zinc-850/40"
-          title="What's New"
-        >
-          <Bell size={14} />
-        </button>
+        <div className="relative hidden md:block">
+          <button
+            onClick={() => {
+              setShowProfileMenu(false);
+              setShowNotifications((prev) => !prev);
+            }}
+            className={`w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer border ${
+              showNotifications
+                ? "bg-zinc-800 text-white border-violet-500/50"
+                : "bg-zinc-900/60 hover:bg-zinc-800 text-zinc-350 hover:text-white border-zinc-850/40"
+            }`}
+            title="What's New"
+          >
+            <Bell size={14} />
+          </button>
+
+          {showNotifications && (
+            <>
+              <div
+                className="fixed inset-0 z-40 bg-transparent cursor-default"
+                onClick={() => setShowNotifications(false)}
+              />
+              <div className="absolute right-0 mt-2.5 w-72 bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl z-50 flex flex-col text-[13px] font-sans text-zinc-200 select-none overflow-hidden">
+                <div className="px-4 py-3 border-b border-zinc-800/80 flex items-center justify-between">
+                  <span className="font-bold text-white text-sm">What&apos;s New</span>
+                  <button
+                    onClick={() => setShowNotifications(false)}
+                    className="text-zinc-500 hover:text-zinc-200 p-0.5 rounded-full hover:bg-zinc-800 transition cursor-pointer"
+                    title="Close"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                <div className="px-4 py-8 flex flex-col items-center justify-center text-center">
+                  <div className="w-10 h-10 rounded-full bg-zinc-800/80 border border-white/5 flex items-center justify-center text-zinc-400 mb-3">
+                    <Bell size={18} />
+                  </div>
+                  <div className="font-semibold text-zinc-100 text-xs">You&apos;re all caught up</div>
+                  <div className="text-[11px] text-zinc-500 mt-1 leading-relaxed">
+                    No new notifications or announcements right now.
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
 
         {/* User Profile Widget */}
         <div className="relative">
           <button
-            onClick={() => setShowProfileMenu(!showProfileMenu)}
+            onClick={() => {
+              setShowNotifications(false);
+              setShowProfileMenu((prev) => !prev);
+            }}
             className={`flex items-center gap-2 bg-zinc-900/70 hover:bg-zinc-800 border ${
               privateSession ? "border-blue-500/50 hover:border-blue-400" : "border-white/10 hover:border-zinc-750"
             } p-1 rounded-full text-xs font-semibold cursor-pointer transition select-none hover:scale-105 active:scale-95`}
@@ -310,15 +353,6 @@ export default function GlobalHeader({
                 >
                   <span>Log out</span>
                 </button>
-
-                {/* Divider */}
-                <div className="h-px bg-zinc-700/40 my-1 w-full" />
-
-                {/* Your Updates Section */}
-                <div className="px-4 py-2">
-                  <div className="font-bold text-white text-[13px]">Your Updates</div>
-                  <div className="text-[11px] text-zinc-400 mt-1">You have no notifications</div>
-                </div>
 
               </div>
             </>

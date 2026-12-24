@@ -1,5 +1,6 @@
 import { Track, ListeningStats } from "../types";
 import { aeroFetch } from "./api";
+import { splitArtists } from "./artistUtils";
 
 export interface TimeListeningProfile {
   [period: string]: {
@@ -80,8 +81,9 @@ export function recordListeningHistory(track: Track, username?: string): void {
 
     const periodData = timeProfile[period];
     if (track.artist) {
-      const art = track.artist.trim();
-      periodData.artists[art] = (periodData.artists[art] || 0) + 1;
+      for (const art of splitArtists(track.artist)) {
+        if (art) periodData.artists[art] = (periodData.artists[art] || 0) + 1;
+      }
     }
     if (track.genre) {
       const g = track.genre.toLowerCase().trim();

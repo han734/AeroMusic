@@ -64,6 +64,12 @@ export default function UserProfileView({
   const [isSaving, setIsSaving] = useState(false);
 
   const isOwnProfile = currentUser && currentUser.username.toLowerCase() === username.toLowerCase();
+  const displayPlaylists = isOwnProfile && Array.isArray(currentUser?.playlists)
+    ? currentUser.playlists
+    : (profile?.playlists || []);
+  const displayLikedTracks = isOwnProfile && Array.isArray(currentUser?.likedTracks)
+    ? currentUser.likedTracks
+    : (profile?.likedTracks || []);
 
   const fetchProfile = async () => {
     setLoading(true);
@@ -215,11 +221,6 @@ export default function UserProfileView({
 
           {/* User Details metadata */}
           <div className="flex-1 text-center md:text-left space-y-3 min-w-0">
-            <span className="bg-violet-600/10 border border-violet-500/20 text-violet-400 font-extrabold text-[9px] uppercase px-3 py-1 rounded-full font-mono tracking-widest inline-flex items-center gap-1.5 shadow-sm">
-              <Sparkles size={10} />
-              AeroMusic {getNormalizedTierName(profile.tier)}
-            </span>
-
             <div className="flex flex-col md:flex-row md:items-baseline md:gap-3 justify-center md:justify-start">
               <h2 className="text-3xl md:text-5xl font-black tracking-tight text-white truncate max-w-full leading-none">
                 {profile.username}
@@ -326,7 +327,7 @@ export default function UserProfileView({
                 : "text-zinc-400 hover:text-white bg-zinc-900/40 hover:bg-zinc-800"
             }`}
           >
-            Playlists ({profile.playlists.length})
+            Playlists ({displayPlaylists.length})
           </button>
           <button
             onClick={() => setActiveSubTab("favorites")}
@@ -336,14 +337,14 @@ export default function UserProfileView({
                 : "text-zinc-400 hover:text-white bg-zinc-900/40 hover:bg-zinc-800"
             }`}
           >
-            Favorites ({profile.likedTracks.length})
+            Favorites ({displayLikedTracks.length})
           </button>
         </div>
 
         {/* Playlists View Grid */}
         {activeSubTab === "playlists" && (
           <div className="space-y-4">
-            {profile.playlists.length === 0 ? (
+            {displayPlaylists.length === 0 ? (
               <div className="text-center py-20 text-zinc-550 border border-zinc-900/60 rounded-2xl bg-zinc-900/10">
                 <Music className="mx-auto mb-3 opacity-30 animate-pulse" size={40} />
                 <p className="text-sm font-semibold">No playlists available</p>
@@ -351,7 +352,7 @@ export default function UserProfileView({
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-                {profile.playlists.map((playlist) => {
+                {displayPlaylists.map((playlist) => {
                   const hasTracks = playlist.tracks && playlist.tracks.length > 0;
                   const thumb = playlist.coverUrl || (hasTracks ? playlist.tracks[0].thumbnail : "");
                   
@@ -400,7 +401,7 @@ export default function UserProfileView({
         {/* Favorites Tracklist */}
         {activeSubTab === "favorites" && (
           <div className="space-y-4">
-            {profile.likedTracks.length === 0 ? (
+            {displayLikedTracks.length === 0 ? (
               <div className="text-center py-20 text-zinc-550 border border-zinc-900/60 rounded-2xl bg-zinc-900/10">
                 <Heart className="mx-auto mb-3 opacity-30 animate-pulse" size={40} />
                 <p className="text-sm font-semibold">No favorite tracks</p>
@@ -418,18 +419,18 @@ export default function UserProfileView({
                     </tr>
                   </thead>
                   <tbody>
-                    {profile.likedTracks.map((track, idx) => {
+                    {displayLikedTracks.map((track, idx) => {
                       return (
                         <tr
                           key={track.id + "-" + idx}
-                          onDoubleClick={() => onTrackSelect(track, profile.likedTracks)}
+                          onDoubleClick={() => onTrackSelect(track, displayLikedTracks)}
                           className="hover:bg-white/5 border-b border-zinc-900/35 last:border-0 rounded-lg group transition cursor-pointer select-none"
                         >
                           {/* Index / Play action */}
                           <td className="py-3 px-3 text-center text-zinc-500 font-mono text-xs">
                             <span className="group-hover:hidden">{idx + 1}</span>
                             <button
-                              onClick={() => onTrackSelect(track, profile.likedTracks)}
+                              onClick={() => onTrackSelect(track, displayLikedTracks)}
                               className="hidden group-hover:inline-block text-violet-400 focus:outline-none"
                             >
                               <Play size={10} fill="currentColor" />
