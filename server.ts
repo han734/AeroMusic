@@ -3898,7 +3898,7 @@ try {
 } catch { importMatchCache = {}; }
 let importCacheLoadedFromSupabase = false;
 let importCacheSaveTimer: NodeJS.Timeout | null = null;
-const IMPORT_CACHE_KEY = "global:import_match_cache";
+const IMPORT_CACHE_KEY = "global:import_match_cache_v2";
 const IMPORT_CACHE_MAX_ENTRIES = 5000;
 
 async function ensureImportCacheLoaded() {
@@ -3945,36 +3945,128 @@ function scheduleImportCacheSave() {
 }
 async function resolveItunesMetadata(
   title: string,
-  artist: string
+  artist: string,
+  album?: string,
+  duration?: string,
+  playlistName?: string
 ): Promise<{ thumbnail?: string; album?: string; duration?: string; genre?: string; explicit?: boolean } | null> {
-  try {
-    const primaryArtist = (artist || "").split(/[,;&]/)[0]?.trim() || artist;
-    const term = `${title} ${primaryArtist}`.trim();
-    const res = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=3`, {
-      signal: AbortSignal.timeout(4000),
-    });
-    if (!res.ok) return null;
-    const data: any = await res.json();
-    const results = Array.isArray(data?.results) ? data.results : [];
-    if (results.length === 0) return null;
-    const norm = (s: string) => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-    const targetTitle = norm(title);
-    const best =
-      results.find((r: any) => norm(r.trackName || "").includes(targetTitle) || targetTitle.includes(norm(r.trackName || ""))) ||
-      results[0];
-    const art = best.artworkUrl100 ? String(best.artworkUrl100).replace(/100x100bb/i, "600x600bb") : "";
-    const secs = best.trackTimeMillis ? Math.floor(best.trackTimeMillis / 1000) : 0;
-    const dur = secs > 0 ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : undefined;
-    return {
-      thumbnail: art || undefined,
-      album: best.collectionName || undefined,
-      duration: dur,
-      genre: best.primaryGenreName || undefined,
-      explicit: typeof best.trackExplicitness === "string" ? best.trackExplicitness.toLowerCase().includes("explicit") : undefined,
-    };
-  } catch {
-    return null;
+  const norm = (s: string) => (s || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  const normTight = (s: string) => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const parseDur = (d?: string): number => {
+    if (!d) return 0;
+    const parts = d.trim().split(":").map((x) => parseInt(x, 10));
+    if (parts.some((n) => Number.isNaN(n))) return 0;
+    return parts.length === 2 ? parts[0] * 60 + parts[1] : parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : 0;
+  };
+  const BAD_MOD_RX = /\b(karaoke|tribute|cover|instrumental|8d|slowed|reverb|sped up|nightcore|lofi|lo-fi|mashup|ringtone|karaoke version|originally performed)\b/i;
+  const COMPILATION_RX = /\b(best of|greatest hits|top \d+|compilation|vol\.\s*\d+|collection|essential|super hits|non[- ]?stop|jukebox|anthology)\b/i;
+
+  const cleanTitle = (title || "").replace(/\s*\(feat\..*?\)|\s*\[feat\..*?\]/gi, "").trim();
+  const primaryArtist = (artist || "").split(/[,;&]/)[0]?.trim() || artist;
+  const reqTitleNorm = norm(cleanTitle);
+  const reqTitleTight = normTight(cleanTitle);
+  const reqAlbumNorm = norm(album || "");
+  const reqAlbumTight = normTight(album || "");
+  const reqArtistTokens = norm(artist).split(/\s+/).filter((tok) => tok.length >= 3);
+  const reqDurSec = parseDur(duration);
+  const reqHasMod = BAD_MOD_RX.test(title || "");
+  const isIndian = /\b(tamil|telugu|hindi|malayalam|kannada|punjabi|bollywood|kollywood|tollywood|mollywood|desi|indian|carnatic|anirudh|rahman|yuvan|harris|ilayaraja|thaman|dsp|arijit|pritam|shreya|sid sriram|sid|g\.?v\.?\s*prakash|santhosh|vishal|shankar|diljit|ap dhillon|badshah)\b/i
+    .test(`${title} ${artist} ${album || ""} ${playlistName || ""}`);
+
+  const countries = isIndian ? ["IN", "US"] : ["US", "IN"];
+  const queries = [
+    reqAlbumNorm && reqAlbumTight !== reqTitleTight ? `${cleanTitle} ${album}` : "",
+    `${cleanTitle} ${primaryArtist}`,
+    cleanTitle,
+  ].filter(Boolean);
+
+  let bestResult: any = null;
+  let bestScore = -99999;
+
+  for (const country of countries) {
+    for (const q of queries) {
+      try {
+        const url = `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&country=${country}&limit=10`;
+        const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+        if (!res.ok) continue;
+        const data: any = await res.json();
+        const results = Array.isArray(data?.results) ? data.results : [];
+        for (const r of results) {
+          if (!r || !r.artworkUrl100) continue;
+          const cTitleNorm = norm(r.trackName || "");
+          const cTitleTight = normTight(r.trackName || "");
+          const cArtistNorm = norm(r.artistName || "");
+          const cAlbumNorm = norm(r.collectionName || "");
+          const cAlbumTight = normTight(r.collectionName || "");
+
+          let score = 0;
+
+          // Title scoring
+          if (reqTitleTight && cTitleTight === reqTitleTight) score += 260;
+          else if (reqTitleNorm && (cTitleNorm.includes(reqTitleNorm) || reqTitleNorm.includes(cTitleNorm))) score += 170;
+          else {
+            const reqToks = reqTitleNorm.split(/\s+/).filter((t) => t.length >= 2);
+            const hits = reqToks.filter((t) => cTitleNorm.includes(t)).length;
+            if (reqToks.length > 0 && hits / reqToks.length >= 0.7) score += 120;
+            else score -= 220;
+          }
+
+          // Artist overlap
+          if (reqArtistTokens.length > 0) {
+            const hits = reqArtistTokens.filter((tok) => cArtistNorm.includes(tok) || cTitleNorm.includes(tok)).length;
+            const ratio = hits / reqArtistTokens.length;
+            score += Math.round(ratio * 220);
+            if (hits === 0) score -= 200;
+          }
+
+          // Album / Movie match (critical for exact cover art!)
+          if (reqAlbumTight && reqAlbumTight.length >= 3 && cAlbumTight) {
+            if (cAlbumTight === reqAlbumTight) score += 320;
+            else if (cAlbumNorm.includes(reqAlbumNorm) || reqAlbumNorm.includes(cAlbumNorm)) score += 210;
+            else if (COMPILATION_RX.test(r.collectionName || "")) score -= 180;
+          } else if (COMPILATION_RX.test(r.collectionName || "")) {
+            score -= 100;
+          }
+
+          // Duration closeness
+          const cDurSec = r.trackTimeMillis ? Math.floor(r.trackTimeMillis / 1000) : 0;
+          if (reqDurSec > 0 && cDurSec > 0) {
+            const diff = Math.abs(reqDurSec - cDurSec);
+            if (diff <= 3) score += 130;
+            else if (diff <= 8) score += 60;
+            else if (diff > 25) score -= 150;
+          }
+
+          // Guard against covers, karaoke, remixes, slowed
+          if (!reqHasMod && BAD_MOD_RX.test(`${r.trackName || ""} ${r.artistName || ""}`)) {
+            score -= 300;
+          }
+
+          if (score > bestScore) {
+            bestScore = score;
+            bestResult = r;
+          }
+        }
+        // Stop early once we have an exact/near-exact official match
+        if (bestScore >= 520) break;
+      } catch {}
+    }
+    if (bestScore >= 520) break;
   }
+
+  // Reject weak/mismatched covers instead of showing a wrong stranger's album art
+  if (!bestResult || bestScore < 160) return null;
+
+  const art = String(bestResult.artworkUrl100).replace(/100x100bb/i, "600x600bb");
+  const secs = bestResult.trackTimeMillis ? Math.floor(bestResult.trackTimeMillis / 1000) : 0;
+  const dur = secs > 0 ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : undefined;
+  return {
+    thumbnail: art || undefined,
+    album: bestResult.collectionName || undefined,
+    duration: dur,
+    genre: bestResult.primaryGenreName || undefined,
+    explicit: typeof bestResult.trackExplicitness === "string" ? bestResult.trackExplicitness.toLowerCase().includes("explicit") : undefined,
+  };
 }
 app.post("/api/import-tracks", async (req, res) => {
   const { playlistName, tracks: inputTracks, metadataOnly } = req.body;
@@ -4192,7 +4284,7 @@ app.post("/api/import-tracks", async (req, res) => {
 
       // Fast, zero-rate-limit iTunes Search API fallback for 600x600 artwork + official metadata
       if (!finalThumbnail) {
-        const itunes = await resolveItunesMetadata(title, artist);
+        const itunes = await resolveItunesMetadata(title, artist, t.album, t.duration, playlistName);
         if (itunes) {
           if (itunes.thumbnail) finalThumbnail = itunes.thumbnail;
           if (!finalAlbum && itunes.album) finalAlbum = itunes.album;
