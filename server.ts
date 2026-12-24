@@ -3888,6 +3888,57 @@ app.post("/api/spotify-import", async (req, res) => {
 
 // 5a2. Arbitrary Track List Importer (CSV/JSON upload resolver)
 let localYtmBlockedUntil = 0;
+const importCacheFilePath = path.join(writableDataDir, "import_cache.json");
+const IMPORT_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+let importMatchCache: Record<string, { id?: string; thumbnail?: string; album?: string; duration?: string; genre?: string; explicit?: boolean; ts: number }> = {};
+try {
+  if (fs.existsSync(importCacheFilePath)) {
+    importMatchCache = JSON.parse(fs.readFileSync(importCacheFilePath, "utf8") || "{}");
+  }
+} catch { importMatchCache = {}; }
+let importCacheSaveTimer: NodeJS.Timeout | null = null;
+function scheduleImportCacheSave() {
+  if (importCacheSaveTimer) return;
+  importCacheSaveTimer = setTimeout(() => {
+    importCacheSaveTimer = null;
+    try {
+      fs.writeFileSync(importCacheFilePath, JSON.stringify(importMatchCache), "utf8");
+    } catch {}
+  }, 1500);
+}
+async function resolveItunesMetadata(
+  title: string,
+  artist: string
+): Promise<{ thumbnail?: string; album?: string; duration?: string; genre?: string; explicit?: boolean } | null> {
+  try {
+    const primaryArtist = (artist || "").split(/[,;&]/)[0]?.trim() || artist;
+    const term = `${title} ${primaryArtist}`.trim();
+    const res = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=3`, {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+    const data: any = await res.json();
+    const results = Array.isArray(data?.results) ? data.results : [];
+    if (results.length === 0) return null;
+    const norm = (s: string) => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const targetTitle = norm(title);
+    const best =
+      results.find((r: any) => norm(r.trackName || "").includes(targetTitle) || targetTitle.includes(norm(r.trackName || ""))) ||
+      results[0];
+    const art = best.artworkUrl100 ? String(best.artworkUrl100).replace(/100x100bb/i, "600x600bb") : "";
+    const secs = best.trackTimeMillis ? Math.floor(best.trackTimeMillis / 1000) : 0;
+    const dur = secs > 0 ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : undefined;
+    return {
+      thumbnail: art || undefined,
+      album: best.collectionName || undefined,
+      duration: dur,
+      genre: best.primaryGenreName || undefined,
+      explicit: typeof best.trackExplicitness === "string" ? best.trackExplicitness.toLowerCase().includes("explicit") : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
 app.post("/api/import-tracks", async (req, res) => {
   const { playlistName, tracks: inputTracks } = req.body;
   if (!inputTracks || !Array.isArray(inputTracks)) {
@@ -4073,9 +4124,21 @@ app.post("/api/import-tracks", async (req, res) => {
       let finalThumbnail = t.thumbnail;
       let finalAlbum = t.album;
       let finalDuration = t.duration;
-      let finalGenre = t.genre || "Music";
+      let finalGenre = t.genre && t.genre !== "Music" ? t.genre : "";
+      let finalExplicit: boolean | undefined = typeof t.isExplicit === "boolean" ? t.isExplicit : typeof t.explicit === "boolean" ? t.explicit : undefined;
 
-      // Enrich top tracks (or any track that already has full metadata) to establish high-res cover art
+      const cacheKey = `${normAlphaNum(artist.split(/[,;&]/)[0] || artist)}::${normAlphaNum(title)}`;
+      const cached = importMatchCache[cacheKey];
+      if (cached && Date.now() - cached.ts < IMPORT_CACHE_TTL_MS) {
+        if (!finalId && cached.id) finalId = cached.id;
+        if (!finalThumbnail && cached.thumbnail) finalThumbnail = cached.thumbnail;
+        if (!finalAlbum && cached.album) finalAlbum = cached.album;
+        if (!finalDuration && cached.duration) finalDuration = cached.duration;
+        if (!finalGenre && cached.genre && cached.genre !== "Music") finalGenre = cached.genre;
+        if (finalExplicit === undefined && typeof cached.explicit === "boolean") finalExplicit = cached.explicit;
+      }
+
+      // Enrich missing YouTube ID / cover art (skip local YouTube if circuit-breaker is tripped)
       const skipLocalLookup = isLocalDesktopServer() && Date.now() < localYtmBlockedUntil;
       if (!skipLocalLookup && (!finalThumbnail || !finalId)) {
         try {
@@ -4084,16 +4147,38 @@ app.post("/api/import-tracks", async (req, res) => {
           if (!finalThumbnail && ytmMeta.thumbnail) finalThumbnail = ytmMeta.thumbnail;
           if (!finalAlbum && ytmMeta.album) finalAlbum = ytmMeta.album;
           if (!finalDuration && ytmMeta.duration) finalDuration = ytmMeta.duration;
-          if (ytmMeta.genre) finalGenre = ytmMeta.genre;
+          // Preserve real CSV genre (never overwrite with generic "Music")
+          if (!finalGenre && ytmMeta.genre && ytmMeta.genre !== "Music") finalGenre = ytmMeta.genre;
         } catch (_) {}
+      }
+
+      // Fast, zero-rate-limit iTunes Search API fallback for 600x600 artwork + official metadata
+      if (!finalThumbnail) {
+        const itunes = await resolveItunesMetadata(title, artist);
+        if (itunes) {
+          if (itunes.thumbnail) finalThumbnail = itunes.thumbnail;
+          if (!finalAlbum && itunes.album) finalAlbum = itunes.album;
+          if (!finalDuration && itunes.duration) finalDuration = itunes.duration;
+          if (!finalGenre && itunes.genre) finalGenre = itunes.genre;
+          if (finalExplicit === undefined && typeof itunes.explicit === "boolean") finalExplicit = itunes.explicit;
+        }
+      }
+
+      if (finalId || finalThumbnail) {
+        importMatchCache[cacheKey] = {
+          id: finalId && !String(finalId).startsWith("spotify-imp-") ? finalId : undefined,
+          thumbnail: finalThumbnail || undefined,
+          album: finalAlbum || undefined,
+          duration: finalDuration || undefined,
+          genre: finalGenre || undefined,
+          explicit: finalExplicit,
+          ts: Date.now(),
+        };
+        scheduleImportCacheSave();
       }
 
       if (finalThumbnail && !primaryPlaylistCover) {
         primaryPlaylistCover = finalThumbnail;
-      }
-
-      if (!finalThumbnail) {
-        finalThumbnail = "";
       }
 
       return {
@@ -4101,9 +4186,10 @@ app.post("/api/import-tracks", async (req, res) => {
         title,
         artist,
         album: finalAlbum || title,
-        thumbnail: finalThumbnail,
+        thumbnail: finalThumbnail || "",
         duration: finalDuration || "3:30",
-        genre: finalGenre,
+        genre: finalGenre || "Music",
+        ...(finalExplicit !== undefined ? { isExplicit: finalExplicit } : {}),
       };
     });
 

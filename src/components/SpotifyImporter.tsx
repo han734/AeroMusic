@@ -10,6 +10,7 @@ type ParsedTrack = {
   album?: string;
   duration?: string;
   thumbnail?: string;
+  isExplicit?: boolean;
   genre?: string;
 };
 
@@ -111,6 +112,7 @@ function parseCSV(text: string): ParsedTrack[] {
   const durationAliases = ["duration (ms)", "track duration (ms)", "duration_ms", "durationms", "duration", "time", "length"];
   const coverAliases = ["album image url", "track image url", "image url", "cover url", "image", "cover", "thumbnail", "art", "artwork", "imageurl", "coverurl"];
   const genreAliases = ["genres", "genre", "artist genres"];
+  const explicitAliases = ["explicit", "is explicit", "explicit content"];
 
   const titleIdx = findHeaderIndex(headers, titleAliases);
   const artistIdx = findHeaderIndex(headers, artistAliases);
@@ -118,6 +120,7 @@ function parseCSV(text: string): ParsedTrack[] {
   const durationIdx = findHeaderIndex(headers, durationAliases);
   const coverIdx = findHeaderIndex(headers, coverAliases);
   const genreIdx = findHeaderIndex(headers, genreAliases);
+  const explicitIdx = findHeaderIndex(headers, explicitAliases);
 
   if (titleIdx === -1 || artistIdx === -1) {
     throw new Error("Could not find Title or Artist columns in CSV file.");
@@ -140,8 +143,10 @@ function parseCSV(text: string): ParsedTrack[] {
       const thumbnail = rawThumb && rawThumb.startsWith("http") ? rawThumb : undefined;
       const rawGenre = genreIdx !== -1 && cols[genreIdx] ? cols[genreIdx].split(",")[0]?.trim() : undefined;
       const genre = rawGenre || undefined;
+      const rawExplicit = explicitIdx !== -1 && cols[explicitIdx] ? cols[explicitIdx].trim().toLowerCase() : "";
+      const isExplicit = rawExplicit === "true" || rawExplicit === "1" || rawExplicit === "yes" ? true : rawExplicit === "false" || rawExplicit === "0" || rawExplicit === "no" ? false : undefined;
 
-      tracks.push({ title, artist, album, duration, thumbnail, genre });
+      tracks.push({ title, artist, album, duration, thumbnail, genre, isExplicit });
     }
   }
   return tracks;
@@ -309,10 +314,11 @@ export default function SpotifyImporter({
         setStatusText(`Resolving ${parsedTracks.length} tracks using AeroAI...`);
 
         const playlistName = file.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ");
-        const CHUNK_SIZE = 12;
+        const CHUNK_SIZE = 16;
         const stamp = Date.now();
         const combinedTracks: Track[] = [];
         let fallbackCount = 0;
+        let artCount = 0;
 
         setProgress({ done: 0, total: parsedTracks.length, matched: 0 });
         setStatusText(`Resolving 0 / ${parsedTracks.length} tracks using AeroAI...`);
@@ -334,12 +340,13 @@ export default function SpotifyImporter({
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ playlistName, tracks: chunk }),
-              timeout: 25000,
+              timeout: 30000,
             });
             const data = await response.json();
             if (response.ok && data?.success && Array.isArray(data.tracks) && data.tracks.length > 0) {
               for (const t of data.tracks) {
                 if (String(t?.id || "").startsWith("spotify-imp-")) fallbackCount++;
+                if (t?.thumbnail) artCount++;
                 combinedTracks.push(t);
               }
             } else {
@@ -349,6 +356,7 @@ export default function SpotifyImporter({
             // Preserve unmatched chunk using locally parsed metadata so the playlist import never aborts
             chunk.forEach((t, idx) => {
               fallbackCount++;
+              if (t.thumbnail) artCount++;
               combinedTracks.push({
                 id: `spotify-imp-${stamp}-${doneBefore + idx}`,
                 title: t.title,
@@ -357,12 +365,13 @@ export default function SpotifyImporter({
                 thumbnail: t.thumbnail || "",
                 duration: t.duration || "3:30",
                 genre: t.genre || "Music",
+                isExplicit: t.isExplicit,
               });
             });
           }
 
           const doneNow = Math.min(i + chunk.length, parsedTracks.length);
-          setProgress({ done: doneNow, total: parsedTracks.length, matched: combinedTracks.length - fallbackCount });
+          setProgress({ done: doneNow, total: parsedTracks.length, matched: Math.max(combinedTracks.length - fallbackCount, artCount) });
         }
 
         // If stopped early, keep remaining tracks as lazy-resolve placeholders so nothing is lost
@@ -378,6 +387,7 @@ export default function SpotifyImporter({
               thumbnail: t.thumbnail || "",
               duration: t.duration || "3:30",
               genre: t.genre || "Music",
+              isExplicit: t.isExplicit,
             });
           }
         }
@@ -387,18 +397,18 @@ export default function SpotifyImporter({
         const newPlaylist: Playlist = {
           id: `spotify-file-${stamp}`,
           name: playlistName || "Imported Playlist",
-          description: `Imported from ${file.name} containing ${combinedTracks.length} tracks (${matchedCount} matched).`,
+          description: `Imported from ${file.name} containing ${combinedTracks.length} tracks (${matchedCount} direct matches, ${artCount} with cover art).`,
           tracks: combinedTracks,
           coverUrl,
         };
         setImportedPlaylist(newPlaylist);
         if (stoppedEarly) {
           setImportNote(
-            `Stopped early — ${matchedCount} tracks matched so far. The remaining ${fallbackCount} tracks were still added and will resolve automatically when played.`
+            `Stopped early — ${matchedCount} direct matches & ${artCount} covers saved so far. Remaining tracks will resolve automatically when played.`
           );
         } else if (fallbackCount > 0) {
           setImportNote(
-            `${matchedCount} of ${combinedTracks.length} tracks matched with YouTube Music. The remaining ${fallbackCount} track${fallbackCount === 1 ? "" : "s"} will resolve automatically when played.`
+            `${matchedCount} of ${combinedTracks.length} tracks matched directly with YouTube Music (${artCount} with cover art). The remaining ${fallbackCount} track${fallbackCount === 1 ? "" : "s"} kept their official metadata and will resolve automatically when played.`
           );
         }
       } catch (err: any) {
