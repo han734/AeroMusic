@@ -264,6 +264,7 @@ export default function SpotifyImporter({
 }: SpotifyImporterProps) {
   const [loading, setLoading] = useState(false);
   const [statusText, setStatusText] = useState("");
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [importedPlaylist, setImportedPlaylist] = useState<Playlist | null>(null);
   const [isSaved, setIsSaved] = useState(false);
   const [importNote, setImportNote] = useState("");
@@ -273,6 +274,7 @@ export default function SpotifyImporter({
   const processFile = (file: File) => {
     setFileError("");
     setLoading(true);
+    setProgress(null);
     setImportedPlaylist(null);
     setIsSaved(false);
     setImportNote("");
@@ -305,47 +307,70 @@ export default function SpotifyImporter({
         setStatusText(`Resolving ${parsedTracks.length} tracks using AeroAI...`);
 
         const playlistName = file.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ");
-        try {
-          const response = await aeroFetch("/api/import-tracks", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ playlistName, tracks: parsedTracks }),
-            timeout: 300000, // 5 minutes timeout for full metadata resolution on large playlists
-          });
+        const CHUNK_SIZE = 12;
+        const stamp = Date.now();
+        const combinedTracks: Track[] = [];
+        let fallbackCount = 0;
 
-          const data = await response.json();
-          if (data.success && data.tracks && data.tracks.length > 0) {
-            const newPlaylist: Playlist = {
-              id: `spotify-file-${Date.now()}`,
-              name: data.playlistName || playlistName || "Imported Playlist",
-              description: `Imported from ${file.name} containing ${data.tracks.length} matched tracks.`,
-              tracks: data.tracks,
-              coverUrl: data.tracks.find((t: any) => t.thumbnail)?.thumbnail || ""
-            };
-            setImportedPlaylist(newPlaylist);
-          } else {
-            setFileError(data.error || "Failed to resolve tracks on the server.");
+        setProgress({ done: 0, total: parsedTracks.length });
+        setStatusText(`Resolving 0 / ${parsedTracks.length} tracks using AeroAI...`);
+
+        for (let i = 0; i < parsedTracks.length; i += CHUNK_SIZE) {
+          const chunk = parsedTracks.slice(i, i + CHUNK_SIZE);
+          const doneBefore = i;
+          setStatusText(
+            `Resolving ${doneBefore + 1}–${Math.min(doneBefore + chunk.length, parsedTracks.length)} of ${parsedTracks.length} tracks using AeroAI...`
+          );
+
+          try {
+            const response = await aeroFetch("/api/import-tracks", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ playlistName, tracks: chunk }),
+              timeout: 60000,
+            });
+            const data = await response.json();
+            if (response.ok && data?.success && Array.isArray(data.tracks) && data.tracks.length > 0) {
+              for (const t of data.tracks) {
+                if (String(t?.id || "").startsWith("spotify-imp-")) fallbackCount++;
+                combinedTracks.push(t);
+              }
+            } else {
+              throw new Error(data?.error || `HTTP ${response.status}`);
+            }
+          } catch {
+            // Preserve unmatched chunk using locally parsed metadata so the playlist import never aborts
+            chunk.forEach((t, idx) => {
+              fallbackCount++;
+              combinedTracks.push({
+                id: `spotify-imp-${stamp}-${doneBefore + idx}`,
+                title: t.title,
+                artist: t.artist,
+                album: t.album || t.title,
+                thumbnail: t.thumbnail || "",
+                duration: t.duration || "3:30",
+                genre: t.genre || "Music",
+              });
+            });
           }
-        } catch (netErr) {
-          // Offline / standalone fallback: build playable playlist directly from locally parsed metadata
-          const fallbackCover = parsedTracks.find((t) => t.thumbnail)?.thumbnail || "";
-          const stamp = Date.now();
-          const localTracks: Track[] = parsedTracks.map((t, idx) => ({
-            id: `spotify-imp-${stamp}-${idx}`,
-            title: t.title,
-            artist: t.artist,
-            album: t.album || t.title,
-            thumbnail: t.thumbnail || fallbackCover,
-            duration: t.duration || "3:30",
-            genre: t.genre || "Music",
-          }));
-          setImportedPlaylist({
-            id: `spotify-file-${stamp}`,
-            name: playlistName || "Imported Playlist",
-            description: `Imported from ${file.name} containing ${localTracks.length} tracks.`,
-            tracks: localTracks,
-            coverUrl: fallbackCover,
-          });
+
+          setProgress({ done: Math.min(i + chunk.length, parsedTracks.length), total: parsedTracks.length });
+        }
+
+        const coverUrl = combinedTracks.find((t) => t.thumbnail)?.thumbnail || "";
+        const matchedCount = combinedTracks.length - fallbackCount;
+        const newPlaylist: Playlist = {
+          id: `spotify-file-${stamp}`,
+          name: playlistName || "Imported Playlist",
+          description: `Imported from ${file.name} containing ${combinedTracks.length} tracks (${matchedCount} matched).`,
+          tracks: combinedTracks,
+          coverUrl,
+        };
+        setImportedPlaylist(newPlaylist);
+        if (fallbackCount > 0) {
+          setImportNote(
+            `${matchedCount} of ${combinedTracks.length} tracks matched with YouTube Music. The remaining ${fallbackCount} track${fallbackCount === 1 ? "" : "s"} will resolve automatically when played.`
+          );
         }
       } catch (err: any) {
         let errorMsg = err?.message || "An error occurred while parsing the file.";
@@ -444,6 +469,7 @@ export default function SpotifyImporter({
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (file) processFile(file);
+                e.target.value = "";
               }}
             />
             <div className="bg-zinc-900 p-3 rounded-2xl border border-zinc-800 text-zinc-300">
@@ -460,12 +486,27 @@ export default function SpotifyImporter({
           </div>
           
           {loading && (
-            <div className="bg-violet-500/5 border border-violet-500/10 rounded-xl p-4 mt-3 flex items-center gap-3 animate-pulse">
-              <Loader2 size={18} className="animate-spin text-violet-400 shrink-0" />
-              <div className="space-y-1">
-                <p className="text-xs font-semibold text-violet-400 font-mono uppercase tracking-wider">AeroAI Stream Mapping Active</p>
-                <p className="text-xs text-zinc-400">{statusText}</p>
+            <div className="bg-violet-500/5 border border-violet-500/10 rounded-xl p-4 mt-3 space-y-2.5">
+              <div className="flex items-center gap-3">
+                <Loader2 size={18} className="animate-spin text-violet-400 shrink-0" />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="text-xs font-semibold text-violet-400 font-mono uppercase tracking-wider">AeroAI Stream Mapping Active</p>
+                  <p className="text-xs text-zinc-400 truncate">{statusText}</p>
+                </div>
+                {progress && progress.total > 0 && (
+                  <span className="text-[11px] font-mono font-bold text-violet-300 shrink-0">
+                    {Math.round((progress.done / progress.total) * 100)}%
+                  </span>
+                )}
               </div>
+              {progress && progress.total > 0 && (
+                <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-violet-500 transition-all duration-300 rounded-full"
+                    style={{ width: `${Math.min(100, Math.round((progress.done / progress.total) * 100))}%` }}
+                  />
+                </div>
+              )}
             </div>
           )}
           

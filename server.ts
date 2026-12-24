@@ -140,7 +140,7 @@ function createRateLimiter(windowMs: number, maxRequests: number, label: string)
 app.use("/api/auth/login", createRateLimiter(15 * 60_000, 20, "login"));
 app.use("/api/admin/login", createRateLimiter(15 * 60_000, 10, "admin login"));
 app.use("/api/radio/identify", createRateLimiter(60_000, 20, "radio song identifier"));
-app.use("/api/import-tracks", createRateLimiter(60_000, 10, "playlist importer"));
+app.use("/api/import-tracks", createRateLimiter(60_000, 40, "playlist importer"));
 
 function timingSafeEqualStr(a: string, b: string): boolean {
   const bufA = Buffer.from(a, "utf8");
@@ -4106,36 +4106,43 @@ app.post("/api/import-tracks", async (req, res) => {
     });
 
     const chunkResults = await Promise.all(chunkPromises);
-    // On local desktop servers, if most tracks in a chunk failed to resolve (likely home IP 403),
-    // automatically retry the unresolved subset via Render cloud backend.
-    if (isLocalDesktopServer() && chunkResults.filter((r) => !r.thumbnail || String(r.id || "").startsWith("spotify-imp-")).length >= Math.max(2, Math.ceil(chunkResults.length / 2))) {
+    resolvedTracks.push(...chunkResults);
+    if (i + concurrencyLimit < inputTracks.length && !clientDisconnected) {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+
+  // On local desktop servers, if any tracks failed to resolve (e.g. home IP 403),
+  // batch-retry them in groups of 16 against Render cloud backend (never per 4-track chunk,
+  // avoiding HTTP 429 rate limits on large playlists).
+  if (isLocalDesktopServer() && !clientDisconnected) {
+    const missingIdxs = resolvedTracks
+      .map((r, idx) => (!r.thumbnail || String(r.id || "").startsWith("spotify-imp-") ? idx : -1))
+      .filter((idx) => idx >= 0);
+
+    const CLOUD_BATCH_SIZE = 16;
+    for (let b = 0; b < missingIdxs.length && !clientDisconnected; b += CLOUD_BATCH_SIZE) {
+      const batchIdxs = missingIdxs.slice(b, b + CLOUD_BATCH_SIZE);
       try {
-        const missingIdxs = chunkResults
-          .map((r, idx) => (!r.thumbnail || String(r.id || "").startsWith("spotify-imp-") ? idx : -1))
-          .filter((idx) => idx >= 0);
         const cloudRes = await fetch(`${CLOUD_FALLBACK_BASE}/api/import-tracks`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ playlistName, tracks: missingIdxs.map((idx) => chunk[idx]) }),
-          signal: AbortSignal.timeout(25000),
+          body: JSON.stringify({ playlistName, tracks: batchIdxs.map((idx) => inputTracks[idx]) }),
+          signal: AbortSignal.timeout(45000),
         });
         if (cloudRes.ok) {
           const cloudData: any = await cloudRes.json();
           if (cloudData?.success && Array.isArray(cloudData.tracks)) {
-            missingIdxs.forEach((origIdx, k) => {
+            batchIdxs.forEach((origIdx, k) => {
               const recovered = cloudData.tracks[k];
-              if (recovered && recovered.thumbnail) {
-                chunkResults[origIdx] = recovered;
-                if (!primaryPlaylistCover) primaryPlaylistCover = recovered.thumbnail;
+              if (recovered && (recovered.thumbnail || !String(recovered.id || "").startsWith("spotify-imp-"))) {
+                resolvedTracks[origIdx] = recovered;
+                if (!primaryPlaylistCover && recovered.thumbnail) primaryPlaylistCover = recovered.thumbnail;
               }
             });
           }
         }
       } catch {}
-    }
-    resolvedTracks.push(...chunkResults);
-    if (i + concurrencyLimit < inputTracks.length && !clientDisconnected) {
-      await new Promise((r) => setTimeout(r, 300));
     }
   }
 
