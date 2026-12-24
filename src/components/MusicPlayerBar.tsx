@@ -641,7 +641,7 @@ export default function MusicPlayerBar({
               max={100}
               value={volume}
               onChange={(e) => onVolumeChange(Number(e.target.value))}
-              className="w-20 h-1 bg-transparent cursor-pointer"
+              className="w-20 h-1 bg-transparent cursor-pointer accent-violet-500"
             />
           </div>
         </div>

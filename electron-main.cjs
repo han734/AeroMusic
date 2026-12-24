@@ -283,7 +283,7 @@ ipcMain.on('update-thumbar-state', (_event, state) => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     try {
       if (state && state.hasTrack && state.isPlaying && state.title) {
-        const windowTitle = state.artist ? `${state.artist} - ${state.title}` : state.title;
+        const windowTitle = state.artist ? `${state.title} - ${state.artist}` : state.title;
         mainWindow.setTitle(windowTitle);
       } else {
         mainWindow.setTitle('AeroMusic');

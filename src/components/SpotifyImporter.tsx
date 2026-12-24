@@ -404,11 +404,11 @@ export default function SpotifyImporter({
         setImportedPlaylist(newPlaylist);
         if (stoppedEarly) {
           setImportNote(
-            `Stopped early — ${matchedCount} direct matches & ${artCount} covers saved so far. Remaining tracks will resolve automatically when played.`
+            `Stopped early — ${artCount} cover arts loaded so far. Remaining tracks will load their audio automatically when played.`
           );
         } else if (fallbackCount > 0) {
           setImportNote(
-            `${matchedCount} of ${combinedTracks.length} tracks matched directly with YouTube Music (${artCount} with cover art). The remaining ${fallbackCount} track${fallbackCount === 1 ? "" : "s"} kept their official metadata and will resolve automatically when played.`
+            `Imported ${combinedTracks.length} tracks (${artCount} of ${combinedTracks.length} cover arts loaded${matchedCount > 0 ? `, ${matchedCount} pre-matched from shared cache` : ""}). Audio streams resolve automatically when played.`
           );
         }
       } catch (err: any) {

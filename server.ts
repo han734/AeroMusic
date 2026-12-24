@@ -3898,7 +3898,7 @@ try {
 } catch { importMatchCache = {}; }
 let importCacheLoadedFromSupabase = false;
 let importCacheSaveTimer: NodeJS.Timeout | null = null;
-const IMPORT_CACHE_KEY = "global:import_match_cache_v2";
+const IMPORT_CACHE_KEY = "global:import_match_cache_v3";
 const IMPORT_CACHE_MAX_ENTRIES = 5000;
 
 async function ensureImportCacheLoaded() {
@@ -3942,6 +3942,126 @@ function scheduleImportCacheSave() {
     // Persist globally to Supabase so every AeroMusic user shares resolved track matches
     saveToSupabase(IMPORT_CACHE_KEY, importMatchCache).catch(() => {});
   }, 5000);
+}
+async function resolveSaavnMetadata(
+  title: string,
+  artist: string,
+  album?: string,
+  duration?: string,
+  playlistName?: string
+): Promise<{ thumbnail?: string; album?: string; duration?: string; genre?: string; explicit?: boolean; score: number } | null> {
+  const norm = (s: string) => (s || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  const normTight = (s: string) => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const decodeHtml = (s: string) => (s || "").replace(/&quot;/g, '"').replace(/&#039;/g, "'").replace(/&amp;/g, "&");
+  const parseDur = (d?: string): number => {
+    if (!d) return 0;
+    const p = d.trim().split(":").map((x) => parseInt(x, 10));
+    if (p.some((n) => Number.isNaN(n))) return 0;
+    return p.length === 2 ? p[0] * 60 + p[1] : p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : 0;
+  };
+  const BAD_MOD_RX = /\b(karaoke|tribute|cover|instrumental|8d|slowed|reverb|sped up|nightcore|lofi|lo-fi|mashup|ringtone)\b/i;
+  const COMPILATION_RX = /\b(best of|greatest hits|top \d+|compilation|vol\.\s*\d+|collection|essential|super hits|non[- ]?stop|jukebox|anthology|all time best|this is )\b/i;
+
+  const fromMovieMatch = (title || "").match(/\(\s*from\s+["'“”]?([^"'“”)]+)["'“”]?\s*\)/i);
+  const extractedMovie = fromMovieMatch ? fromMovieMatch[1].trim() : "";
+  const effectiveAlbum = (!album || normTight(album) === normTight(title || "")) && extractedMovie ? extractedMovie : (album || "");
+  const cleanTitle = (title || "")
+    .replace(/\(\s*(feat\.?|ft\.?|with|from)\b[^)]*\)/gi, "")
+    .replace(/\[\s*(feat\.?|ft\.?|with|from)\b[^\]]*\]/gi, "")
+    .replace(/\s*-\s*[^\x00-\x7F]+.*$/, "")
+    .replace(/\s+/g, " ")
+    .trim() || title;
+  const primaryArtist = (artist || "").split(/[,;&]/)[0]?.trim() || artist;
+  const reqTitleNorm = norm(cleanTitle);
+  const reqTitleTight = normTight(cleanTitle);
+  const reqAlbumNorm = norm(effectiveAlbum);
+  const reqAlbumTight = normTight(effectiveAlbum);
+  const reqArtistTokens = norm(artist).split(/\s+/).filter((tok) => tok.length >= 3);
+  const reqDurSec = parseDur(duration);
+  const reqHasMod = BAD_MOD_RX.test(title || "");
+
+  const queries = [
+    reqAlbumNorm && reqAlbumTight !== reqTitleTight ? `${cleanTitle} ${effectiveAlbum}` : "",
+    `${cleanTitle} ${primaryArtist}`,
+  ].filter(Boolean);
+
+  let bestResult: any = null;
+  let bestScore = -99999;
+
+  for (const q of queries) {
+    try {
+      const url = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&n=10&q=${encodeURIComponent(q)}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+      if (!res.ok) continue;
+      const data: any = await res.json();
+      const results = Array.isArray(data?.results) ? data.results : [];
+      for (const r of results) {
+        if (!r || !r.image) continue;
+        const rTitle = decodeHtml(r.song || r.title || "");
+        const rArtist = decodeHtml(r.primary_artists || r.singers || "");
+        const rAlbum = decodeHtml(r.album || "");
+        const cTitleNorm = norm(rTitle);
+        const cTitleTight = normTight(rTitle);
+        const cArtistNorm = norm(rArtist);
+        const cAlbumNorm = norm(rAlbum);
+        const cAlbumTight = normTight(rAlbum);
+
+        let score = 0;
+        if (reqTitleTight && cTitleTight === reqTitleTight) score += 260;
+        else if (reqTitleNorm && (cTitleNorm.includes(reqTitleNorm) || reqTitleNorm.includes(cTitleNorm))) score += 170;
+        else {
+          const rt = reqTitleNorm.split(/\s+/).filter((t) => t.length >= 2);
+          const hits = rt.filter((t) => cTitleNorm.includes(t)).length;
+          if (rt.length > 0 && hits / rt.length >= 0.7) score += 120;
+          else score -= 220;
+        }
+
+        if (reqArtistTokens.length > 0) {
+          const hits = reqArtistTokens.filter((tok) => cArtistNorm.includes(tok) || cTitleNorm.includes(tok)).length;
+          score += Math.round((hits / reqArtistTokens.length) * 220);
+          if (hits === 0) score -= 200;
+        }
+
+        if (reqAlbumTight && reqAlbumTight.length >= 3 && cAlbumTight) {
+          if (cAlbumTight === reqAlbumTight) score += 320;
+          else if (cAlbumNorm.includes(reqAlbumNorm) || reqAlbumNorm.includes(cAlbumNorm)) score += 210;
+          else if (COMPILATION_RX.test(rAlbum)) score -= 240;
+        } else if (COMPILATION_RX.test(rAlbum)) {
+          score -= 140;
+        }
+
+        const cDurSec = Number(r.duration) || 0;
+        if (reqDurSec > 0 && cDurSec > 0) {
+          const diff = Math.abs(reqDurSec - cDurSec);
+          if (diff <= 3) score += 130;
+          else if (diff <= 8) score += 60;
+          else if (diff > 25) score -= 150;
+        }
+
+        if (!reqHasMod && BAD_MOD_RX.test(`${rTitle} ${rArtist}`)) {
+          score -= 300;
+        }
+
+        if (score > bestScore) {
+          bestScore = score;
+          bestResult = { ...r, _title: rTitle, _album: rAlbum };
+        }
+      }
+      if (bestScore >= 400) break;
+    } catch {}
+  }
+
+  if (!bestResult || bestScore < 135) return null;
+  const art = String(bestResult.image).replace(/\b\d+x\d+\b/, "500x500");
+  const secs = Number(bestResult.duration) || 0;
+  const dur = secs > 0 ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : undefined;
+  return {
+    thumbnail: art || undefined,
+    album: bestResult._album || undefined,
+    duration: dur,
+    explicit: bestResult.explicit_content === "1" || bestResult.explicit_content === 1 || bestResult.explicit_content === true ? true : undefined,
+    score: bestScore,
+  };
 }
 async function resolveItunesMetadata(
   title: string,
@@ -4290,7 +4410,18 @@ app.post("/api/import-tracks", async (req, res) => {
         } catch (_) {}
       }
 
-      // Fast, zero-rate-limit iTunes Search API fallback for 600x600 artwork + official metadata
+      // Fast, high-limit JioSaavn HD (500x500) primary cover matcher (zero key, Indian + International)
+      if (!finalThumbnail) {
+        const saavn = await resolveSaavnMetadata(title, artist, t.album, t.duration, playlistName);
+        if (saavn?.thumbnail) {
+          finalThumbnail = saavn.thumbnail;
+          if (!finalAlbum && saavn.album) finalAlbum = saavn.album;
+          if (!finalDuration && saavn.duration) finalDuration = saavn.duration;
+          if (finalExplicit === undefined && typeof saavn.explicit === "boolean") finalExplicit = saavn.explicit;
+        }
+      }
+
+      // Secondary iTunes Search API fallback (600x600) for tracks JioSaavn didn't match
       if (!finalThumbnail) {
         const itunes = await resolveItunesMetadata(title, artist, t.album, t.duration, playlistName);
         if (itunes) {
