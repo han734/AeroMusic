@@ -153,10 +153,10 @@ export default function Sidebar({
 
         <button
           onClick={() => {
-            setActiveTab("importer");
+            setActiveTab("spotify-import");
             onSelectPlaylist(null as any);
           }}
-          className={navBtnClass(activeTab === "importer")}
+          className={navBtnClass(activeTab === "spotify-import")}
           title="Spotify Importer"
         >
           <Link2 size={18} className="shrink-0" />
