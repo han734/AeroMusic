@@ -3896,15 +3896,52 @@ try {
     importMatchCache = JSON.parse(fs.readFileSync(importCacheFilePath, "utf8") || "{}");
   }
 } catch { importMatchCache = {}; }
+let importCacheLoadedFromSupabase = false;
 let importCacheSaveTimer: NodeJS.Timeout | null = null;
+const IMPORT_CACHE_KEY = "global:import_match_cache";
+const IMPORT_CACHE_MAX_ENTRIES = 5000;
+
+async function ensureImportCacheLoaded() {
+  if (importCacheLoadedFromSupabase) return;
+  importCacheLoadedFromSupabase = true;
+  try {
+    const remote = await fetchFromSupabase(IMPORT_CACHE_KEY);
+    if (remote && typeof remote === "object") {
+      // Merge remote entries without clobbering newer local entries
+      for (const [k, v] of Object.entries(remote as Record<string, any>)) {
+        if (!v || typeof v !== "object") continue;
+        const existing = importMatchCache[k];
+        if (!existing || (v.ts || 0) > (existing.ts || 0)) {
+          importMatchCache[k] = v;
+        }
+      }
+      console.log(`[ImportCache] Hydrated ${Object.keys(importMatchCache).length} shared entries from Supabase.`);
+    }
+  } catch {}
+}
+
+function trimImportCache() {
+  const keys = Object.keys(importMatchCache);
+  if (keys.length <= IMPORT_CACHE_MAX_ENTRIES) return;
+  keys.sort((a, b) => (importMatchCache[b]?.ts || 0) - (importMatchCache[a]?.ts || 0));
+  const next: typeof importMatchCache = {};
+  for (let i = 0; i < IMPORT_CACHE_MAX_ENTRIES; i++) {
+    next[keys[i]] = importMatchCache[keys[i]];
+  }
+  importMatchCache = next;
+}
+
 function scheduleImportCacheSave() {
   if (importCacheSaveTimer) return;
   importCacheSaveTimer = setTimeout(() => {
     importCacheSaveTimer = null;
+    trimImportCache();
     try {
       fs.writeFileSync(importCacheFilePath, JSON.stringify(importMatchCache), "utf8");
     } catch {}
-  }, 1500);
+    // Persist globally to Supabase so every AeroMusic user shares resolved track matches
+    saveToSupabase(IMPORT_CACHE_KEY, importMatchCache).catch(() => {});
+  }, 5000);
 }
 async function resolveItunesMetadata(
   title: string,
@@ -3940,12 +3977,13 @@ async function resolveItunesMetadata(
   }
 }
 app.post("/api/import-tracks", async (req, res) => {
-  const { playlistName, tracks: inputTracks } = req.body;
+  const { playlistName, tracks: inputTracks, metadataOnly } = req.body;
   if (!inputTracks || !Array.isArray(inputTracks)) {
     return res.status(400).json({ error: "Tracks array is required" });
   }
+  await ensureImportCacheLoaded();
 
-  console.log(`Importing custom track list for playlist: "${playlistName || "Custom Playlist"}" with ${inputTracks.length} tracks.`);
+  console.log(`Importing custom track list for playlist: "${playlistName || "Custom Playlist"}" with ${inputTracks.length} tracks (metadataOnly=${Boolean(metadataOnly)}).`);
 
   // Helper: fetch real YouTube Music artwork + metadata using language, album, singer, and duration scoring
   const IMPORT_LANG_PATTERNS: Array<[string, RegExp]> = [
@@ -4138,8 +4176,8 @@ app.post("/api/import-tracks", async (req, res) => {
         if (finalExplicit === undefined && typeof cached.explicit === "boolean") finalExplicit = cached.explicit;
       }
 
-      // Enrich missing YouTube ID / cover art (skip local YouTube if circuit-breaker is tripped)
-      const skipLocalLookup = isLocalDesktopServer() && Date.now() < localYtmBlockedUntil;
+      // Enrich missing YouTube ID / cover art (skip YouTube completely in metadataOnly mode or when circuit-breaker is tripped)
+      const skipLocalLookup = Boolean(metadataOnly) || (isLocalDesktopServer() && Date.now() < localYtmBlockedUntil);
       if (!skipLocalLookup && (!finalThumbnail || !finalId)) {
         try {
           const ytmMeta = await resolveTrackMetadata(title, artist, t.album, t.duration, t.genre, playlistName);
@@ -4194,7 +4232,7 @@ app.post("/api/import-tracks", async (req, res) => {
     });
 
     const chunkResults = await Promise.all(chunkPromises);
-    if (isLocalDesktopServer() && Date.now() >= localYtmBlockedUntil) {
+    if (!metadataOnly && isLocalDesktopServer() && Date.now() >= localYtmBlockedUntil) {
       const failedInChunk = chunkResults.filter((r) => !r.thumbnail || String(r.id || "").startsWith("spotify-imp-")).length;
       if (failedInChunk >= Math.max(2, Math.ceil(chunkResults.length / 2))) {
         localYtmBlockedUntil = Date.now() + 5 * 60_000;
@@ -4208,9 +4246,8 @@ app.post("/api/import-tracks", async (req, res) => {
   }
 
   // On local desktop servers, if any tracks failed to resolve (e.g. home IP 403),
-  // batch-retry them in groups of 16 against Render cloud backend (never per 4-track chunk,
-  // avoiding HTTP 429 rate limits on large playlists).
-  if (isLocalDesktopServer() && !clientDisconnected) {
+  // batch-retry them in groups of 16 against Render cloud backend (skip in metadataOnly mode).
+  if (!metadataOnly && isLocalDesktopServer() && !clientDisconnected) {
     const missingIdxs = resolvedTracks
       .map((r, idx) => (!r.thumbnail || String(r.id || "").startsWith("spotify-imp-") ? idx : -1))
       .filter((idx) => idx >= 0);
