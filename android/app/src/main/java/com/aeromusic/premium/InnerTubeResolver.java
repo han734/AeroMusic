@@ -29,6 +29,7 @@ public final class InnerTubeResolver {
     private static final String TAG = "AeroInnerTube";
     private static final long VISITOR_DATA_TTL_MS = 30L * 60L * 1000L; // 30 min cache
     private static final Pattern VISITOR_DATA_PATTERN = Pattern.compile("\"VISITOR_DATA\":\"([^\"]+)\"");
+    private static final Pattern VISITOR_DATA_FALLBACK_PATTERN = Pattern.compile("\"visitorData\":\"([^\"]+)\"");
     private static final String SAFARI_UA =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 
@@ -127,10 +128,14 @@ public final class InnerTubeResolver {
                     String line;
                     while ((line = br.readLine()) != null) {
                         sb.append(line);
-                        if (sb.length() > 350_000) break; // VISITOR_DATA is near the top of the page
+                        if (sb.length() > 800_000) break; // VISITOR_DATA can sit past 350KB on mobile/consent pages
                     }
                     br.close();
-                    Matcher m = VISITOR_DATA_PATTERN.matcher(sb.toString());
+                    String page = sb.toString();
+                    Matcher m = VISITOR_DATA_PATTERN.matcher(page);
+                    if (!m.find()) {
+                        m = VISITOR_DATA_FALLBACK_PATTERN.matcher(page);
+                    }
                     if (m.find()) {
                         String vd = m.group(1);
                         if (vd != null && !vd.isEmpty()) {
@@ -170,137 +175,161 @@ public final class InnerTubeResolver {
             if (skipSet.contains(client[0].toUpperCase())) {
                 continue;
             }
-            HttpURLConnection conn = null;
-            try {
-                URL url = new URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false");
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setConnectTimeout(6000);
-                conn.setReadTimeout(8000);
-                conn.setDoOutput(true);
-                conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("User-Agent", client[3]);
-                conn.setRequestProperty("X-YouTube-Client-Name", client[4]);
-                conn.setRequestProperty("X-YouTube-Client-Version", client[1]);
-                if (visitorData != null && !visitorData.isEmpty()) {
-                    conn.setRequestProperty("X-Goog-Visitor-Id", visitorData);
-                }
+            boolean retriedVisionOsWithFreshVd = false;
+            int maxAttempts = "VISIONOS".equals(client[0]) ? 2 : 1;
+            for (int attempt = 0; attempt < maxAttempts; attempt++) {
+                HttpURLConnection conn = null;
+                try {
+                    if ("VISIONOS".equals(client[0]) && (visitorData == null || visitorData.isEmpty())) {
+                        visitorData = getVisitorData(cleanId, true);
+                    }
+                    URL url = new URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false");
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setConnectTimeout(6000);
+                    conn.setReadTimeout(8000);
+                    conn.setDoOutput(true);
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    conn.setRequestProperty("User-Agent", client[3]);
+                    conn.setRequestProperty("X-YouTube-Client-Name", client[4]);
+                    conn.setRequestProperty("X-YouTube-Client-Version", client[1]);
+                    if (visitorData != null && !visitorData.isEmpty()) {
+                        conn.setRequestProperty("X-Goog-Visitor-Id", visitorData);
+                    }
 
-                JSONObject clientObj = new JSONObject();
-                clientObj.put("clientName", client[0]);
-                clientObj.put("clientVersion", client[1]);
-                if ("VISIONOS".equals(client[0])) {
-                    clientObj.put("deviceMake", "Apple");
-                    clientObj.put("deviceModel", "RealityDevice14,1");
-                    clientObj.put("osName", "visionOS");
-                    clientObj.put("osVersion", client[2]);
-                } else if ("IOS".equals(client[0])) {
-                    clientObj.put("deviceMake", "Apple");
-                    clientObj.put("deviceModel", "iPhone16,2");
-                    clientObj.put("osName", "iPhone");
-                    clientObj.put("osVersion", client[2]);
-                } else {
-                    clientObj.put("androidSdkVersion", Integer.parseInt(client[2]));
-                }
-                clientObj.put("hl", "en");
-                clientObj.put("gl", "US");
-                if (visitorData != null && !visitorData.isEmpty()) {
-                    clientObj.put("visitorData", visitorData);
-                }
-
-                JSONObject contextObj = new JSONObject();
-                contextObj.put("client", clientObj);
-
-                JSONObject payload = new JSONObject();
-                payload.put("videoId", cleanId);
-                payload.put("context", contextObj);
-                payload.put("contentCheckOk", true);
-                payload.put("racyCheckOk", true);
-
-                byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(body);
-                }
-
-                int code = conn.getResponseCode();
-                if (code < 200 || code >= 300) {
-                    lastError = client[0] + " returned HTTP " + code;
-                    continue;
-                }
-
-                BufferedReader br = new BufferedReader(
-                        new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = br.readLine()) != null) sb.append(line);
-                br.close();
-
-                JSONObject root = new JSONObject(sb.toString());
-                JSONObject playability = root.optJSONObject("playabilityStatus");
-                if (playability != null && !"OK".equals(playability.optString("status"))) {
-                    lastError = client[0] + " playability=" + playability.optString("status")
-                            + " (" + playability.optString("reason", "") + ")";
-                    // If VISIONOS was rejected because cached visitorData went stale, refresh once and retry
+                    JSONObject clientObj = new JSONObject();
+                    clientObj.put("clientName", client[0]);
+                    clientObj.put("clientVersion", client[1]);
                     if ("VISIONOS".equals(client[0])) {
-                        String refreshed = getVisitorData(cleanId, true);
-                        if (refreshed != null && !refreshed.equals(visitorData)) {
-                            visitorData = refreshed;
+                        clientObj.put("deviceMake", "Apple");
+                        clientObj.put("deviceModel", "RealityDevice14,1");
+                        clientObj.put("osName", "visionOS");
+                        clientObj.put("osVersion", client[2]);
+                    } else if ("IOS".equals(client[0])) {
+                        clientObj.put("deviceMake", "Apple");
+                        clientObj.put("deviceModel", "iPhone16,2");
+                        clientObj.put("osName", "iPhone");
+                        clientObj.put("osVersion", client[2]);
+                    } else {
+                        clientObj.put("androidSdkVersion", Integer.parseInt(client[2]));
+                    }
+                    clientObj.put("hl", "en");
+                    clientObj.put("gl", "US");
+                    if (visitorData != null && !visitorData.isEmpty()) {
+                        clientObj.put("visitorData", visitorData);
+                    }
+
+                    JSONObject contextObj = new JSONObject();
+                    contextObj.put("client", clientObj);
+
+                    JSONObject payload = new JSONObject();
+                    payload.put("videoId", cleanId);
+                    payload.put("context", contextObj);
+                    payload.put("contentCheckOk", true);
+                    payload.put("racyCheckOk", true);
+
+                    byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(body);
+                    }
+
+                    int code = conn.getResponseCode();
+                    if (code < 200 || code >= 300) {
+                        lastError = client[0] + " returned HTTP " + code;
+                        if ("VISIONOS".equals(client[0]) && !retriedVisionOsWithFreshVd && attempt + 1 < maxAttempts) {
+                            retriedVisionOsWithFreshVd = true;
+                            String refreshed = getVisitorData(cleanId, true);
+                            if (refreshed != null && !refreshed.isEmpty()) {
+                                visitorData = refreshed;
+                                Log.i(TAG, "Retrying VISIONOS with refreshed visitorData after HTTP " + code);
+                                continue;
+                            }
+                        }
+                        break;
+                    }
+
+                    BufferedReader br = new BufferedReader(
+                            new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                    br.close();
+
+                    JSONObject root = new JSONObject(sb.toString());
+                    JSONObject playability = root.optJSONObject("playabilityStatus");
+                    if (playability != null && !"OK".equals(playability.optString("status"))) {
+                        lastError = client[0] + " playability=" + playability.optString("status")
+                                + " (" + playability.optString("reason", "") + ")";
+                        // If VISIONOS was rejected because cached visitorData went stale, refresh and ACTUALLY retry
+                        if ("VISIONOS".equals(client[0]) && !retriedVisionOsWithFreshVd && attempt + 1 < maxAttempts) {
+                            retriedVisionOsWithFreshVd = true;
+                            String refreshed = getVisitorData(cleanId, true);
+                            if (refreshed != null && !refreshed.isEmpty()) {
+                                visitorData = refreshed;
+                                Log.i(TAG, "Retrying VISIONOS with refreshed visitorData after " + lastError);
+                                continue;
+                            }
+                        }
+                        break;
+                    }
+
+                    JSONObject streamingData = root.optJSONObject("streamingData");
+                    if (streamingData == null) {
+                        lastError = client[0] + " missing streamingData";
+                        break;
+                    }
+                    JSONArray formats = streamingData.optJSONArray("adaptiveFormats");
+                    if (formats == null) {
+                        lastError = client[0] + " missing adaptiveFormats";
+                        break;
+                    }
+
+                    JSONObject best = null;
+                    int bestScore = -1;
+                    for (int i = 0; i < formats.length(); i++) {
+                        JSONObject f = formats.optJSONObject(i);
+                        if (f == null) continue;
+                        String streamUrl = f.optString("url", "");
+                        String mime = f.optString("mimeType", "");
+                        if (streamUrl.isEmpty() || !mime.startsWith("audio/")) continue;
+
+                        int itag = f.optInt("itag", 0);
+                        int score;
+                        if (itag == 140) score = 100;       // AAC 128kbps MP4 (best Android compatibility)
+                        else if (mime.startsWith("audio/mp4")) score = 80;
+                        else if (itag == 139) score = 70;
+                        else if (itag == 251) score = 60;   // Opus WebM
+                        else score = 40;
+
+                        if (score > bestScore) {
+                            bestScore = score;
+                            best = f;
                         }
                     }
-                    continue;
-                }
 
-                JSONObject streamingData = root.optJSONObject("streamingData");
-                if (streamingData == null) {
-                    lastError = client[0] + " missing streamingData";
-                    continue;
-                }
-                JSONArray formats = streamingData.optJSONArray("adaptiveFormats");
-                if (formats == null) {
-                    lastError = client[0] + " missing adaptiveFormats";
-                    continue;
-                }
-
-                JSONObject best = null;
-                int bestScore = -1;
-                for (int i = 0; i < formats.length(); i++) {
-                    JSONObject f = formats.optJSONObject(i);
-                    if (f == null) continue;
-                    String streamUrl = f.optString("url", "");
-                    String mime = f.optString("mimeType", "");
-                    if (streamUrl.isEmpty() || !mime.startsWith("audio/")) continue;
-
-                    int itag = f.optInt("itag", 0);
-                    int score;
-                    if (itag == 140) score = 100;       // AAC 128kbps MP4 (best Android compatibility)
-                    else if (mime.startsWith("audio/mp4")) score = 80;
-                    else if (itag == 139) score = 70;
-                    else if (itag == 251) score = 60;   // Opus WebM
-                    else score = 40;
-
-                    if (score > bestScore) {
-                        bestScore = score;
-                        best = f;
+                    if (best != null) {
+                        Log.i(TAG, "Resolved " + cleanId + " via " + client[0] + " (itag " + best.optInt("itag", 0) + ")");
+                        return StreamResult.ok(
+                                best.optString("url"),
+                                best.optString("mimeType", "audio/mp4"),
+                                best.optInt("itag", 140),
+                                best.optInt("bitrate", 128000),
+                                client[0],
+                                client[3]
+                        );
+                    } else {
+                        lastError = client[0] + " had no direct audio URLs";
+                        break;
                     }
+                } catch (Exception e) {
+                    lastError = client[0] + " error: " + (e.getMessage() != null ? e.getMessage() : e.toString());
+                    break;
+                } finally {
+                    if (conn != null) conn.disconnect();
                 }
-
-                if (best != null) {
-                    Log.i(TAG, "Resolved " + cleanId + " via " + client[0] + " (itag " + best.optInt("itag", 0) + ")");
-                    return StreamResult.ok(
-                            best.optString("url"),
-                            best.optString("mimeType", "audio/mp4"),
-                            best.optInt("itag", 140),
-                            best.optInt("bitrate", 128000),
-                            client[0],
-                            client[3]
-                    );
-                } else {
-                    lastError = client[0] + " had no direct audio URLs";
-                }
-            } catch (Exception e) {
-                lastError = client[0] + " error: " + (e.getMessage() != null ? e.getMessage() : e.toString());
-            } finally {
-                if (conn != null) conn.disconnect();
+            }
+            if ("VISIONOS".equals(client[0])) {
+                Log.w(TAG, "VISIONOS failed for " + cleanId + " (" + lastError + "), falling back to legacy client");
             }
         }
 
