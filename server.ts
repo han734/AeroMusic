@@ -4041,7 +4041,7 @@ app.post("/api/import-tracks", async (req, res) => {
   let primaryPlaylistCover = "";
 
   // Resolve real YouTube Music artwork & metadata for all imported tracks
-  const concurrencyLimit = 12;
+  const concurrencyLimit = 4;
   let clientDisconnected = false;
   // Note: req.on("close") fires in Node 18+ as soon as the POST body finishes reading,
   // which aborted the loop right after the first chunk of 12 tracks!
@@ -4106,7 +4106,37 @@ app.post("/api/import-tracks", async (req, res) => {
     });
 
     const chunkResults = await Promise.all(chunkPromises);
+    // On local desktop servers, if most tracks in a chunk failed to resolve (likely home IP 403),
+    // automatically retry the unresolved subset via Render cloud backend.
+    if (isLocalDesktopServer() && chunkResults.filter((r) => !r.thumbnail || String(r.id || "").startsWith("spotify-imp-")).length >= Math.max(2, Math.ceil(chunkResults.length / 2))) {
+      try {
+        const missingIdxs = chunkResults
+          .map((r, idx) => (!r.thumbnail || String(r.id || "").startsWith("spotify-imp-") ? idx : -1))
+          .filter((idx) => idx >= 0);
+        const cloudRes = await fetch(`${CLOUD_FALLBACK_BASE}/api/import-tracks`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ playlistName, tracks: missingIdxs.map((idx) => chunk[idx]) }),
+          signal: AbortSignal.timeout(25000),
+        });
+        if (cloudRes.ok) {
+          const cloudData: any = await cloudRes.json();
+          if (cloudData?.success && Array.isArray(cloudData.tracks)) {
+            missingIdxs.forEach((origIdx, k) => {
+              const recovered = cloudData.tracks[k];
+              if (recovered && recovered.thumbnail) {
+                chunkResults[origIdx] = recovered;
+                if (!primaryPlaylistCover) primaryPlaylistCover = recovered.thumbnail;
+              }
+            });
+          }
+        }
+      } catch {}
+    }
     resolvedTracks.push(...chunkResults);
+    if (i + concurrencyLimit < inputTracks.length && !clientDisconnected) {
+      await new Promise((r) => setTimeout(r, 300));
+    }
   }
 
   console.log(`Import done: ${resolvedTracks.length} tracks resolved via YouTube Music.`);
@@ -5106,7 +5136,7 @@ app.post("/api/auth/update-profile", async (req, res) => {
     return res.status(401).json({ success: false, error: "Invalid or expired session token." });
   }
 
-  const { avatar, bio, playlistsPublic, likedSongsPublic, playlists, mergePlaylists, likedTracks, listeningStats } = req.body;
+  const { avatar, bio, playlistsPublic, likedSongsPublic, playlists, mergePlaylists, deletedPlaylistIds, likedTracks, mergeLikedTracks, removedLikedTrackId, listeningStats } = req.body;
 
   const users = await readUsers();
   const userIndex = users.findIndex((u) => u.username === session.username);
@@ -5122,17 +5152,36 @@ app.post("/api/auth/update-profile", async (req, res) => {
   if (bio !== undefined) users[userIndex].bio = bio;
   if (playlistsPublic !== undefined) users[userIndex].playlistsPublic = playlistsPublic;
   if (likedSongsPublic !== undefined) users[userIndex].likedSongsPublic = likedSongsPublic;
-  if (playlists !== undefined) {
+  if (playlists !== undefined || (Array.isArray(deletedPlaylistIds) && deletedPlaylistIds.length > 0)) {
+    const deletedSet = new Set(
+      (Array.isArray(deletedPlaylistIds) ? deletedPlaylistIds : []).map((id: any) => String(id || "")).filter(Boolean)
+    );
     if (mergePlaylists === true && Array.isArray(playlists)) {
       const existing = Array.isArray(users[userIndex].playlists) ? users[userIndex].playlists : [];
       const incomingIds = new Set(playlists.map((p: any) => String(p?.id || "")).filter(Boolean));
-      const preserved = existing.filter((p: any) => p?.id && !incomingIds.has(String(p.id)));
-      users[userIndex].playlists = [...playlists, ...preserved];
-    } else {
-      users[userIndex].playlists = playlists;
+      const preserved = existing.filter((p: any) => p?.id && !incomingIds.has(String(p.id)) && !deletedSet.has(String(p.id)));
+      const filteredIncoming = playlists.filter((p: any) => !p?.id || !deletedSet.has(String(p.id)));
+      users[userIndex].playlists = [...filteredIncoming, ...preserved];
+    } else if (Array.isArray(playlists)) {
+      users[userIndex].playlists = playlists.filter((p: any) => !p?.id || !deletedSet.has(String(p.id)));
     }
   }
-  if (likedTracks !== undefined) users[userIndex].likedTracks = likedTracks;
+  if (likedTracks !== undefined) {
+    if (mergeLikedTracks === true && Array.isArray(likedTracks)) {
+      const existingLikes = Array.isArray(users[userIndex].likedTracks) ? users[userIndex].likedTracks : [];
+      const removedId = removedLikedTrackId ? String(removedLikedTrackId) : "";
+      const byId = new Map<string, any>();
+      for (const t of existingLikes) {
+        if (t?.id && String(t.id) !== removedId) byId.set(String(t.id), t);
+      }
+      for (const t of likedTracks) {
+        if (t?.id && String(t.id) !== removedId) byId.set(String(t.id), t);
+      }
+      users[userIndex].likedTracks = Array.from(byId.values());
+    } else {
+      users[userIndex].likedTracks = likedTracks;
+    }
+  }
   if (listeningStats !== undefined) users[userIndex].listeningStats = listeningStats;
   await upsertUser(users[userIndex]);
 

@@ -1112,7 +1112,11 @@ export default function App() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({ likedTracks: updated })
+        body: JSON.stringify({
+          likedTracks: updated,
+          mergeLikedTracks: true,
+          ...(exists ? { removedLikedTrackId: track.id } : {}),
+        })
       }).catch(err => console.warn("Failed to sync liked songs to server:", err));
     }
 
@@ -2827,7 +2831,7 @@ export default function App() {
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`
           },
-          body: JSON.stringify({ playlists: next, mergePlaylists: false })
+          body: JSON.stringify({ playlists: next, mergePlaylists: true, deletedPlaylistIds: [playlistId] })
         }).catch(err => console.warn("Failed to sync playlists to server:", err));
       }
 
@@ -2918,7 +2922,7 @@ export default function App() {
         if (selectedPlaylist?.id === playlistId) setSelectedPlaylist(updated);
         return updated;
       });
-      persistPlaylists(next, false);
+      persistPlaylists(next, true);
       return next;
     });
     if (removedTrack) {
@@ -2962,7 +2966,7 @@ export default function App() {
         if (selectedPlaylist?.id === playlistId) setSelectedPlaylist(updated);
         return updated;
       });
-      persistPlaylists(next, false);
+      persistPlaylists(next, true);
       return next;
     });
   };
@@ -2979,7 +2983,7 @@ export default function App() {
         if (selectedPlaylist?.id === playlistId) setSelectedPlaylist(updated);
         return updated;
       });
-      persistPlaylists(next, false);
+      persistPlaylists(next, true);
       return next;
     });
   };
