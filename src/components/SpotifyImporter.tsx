@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import { Music, Loader2, Play, Plus, Heart, Check, Info, Download, Upload } from "lucide-react";
 import { Track, Playlist } from "../types";
 import { aeroFetch } from "../lib/api";
@@ -264,7 +264,8 @@ export default function SpotifyImporter({
 }: SpotifyImporterProps) {
   const [loading, setLoading] = useState(false);
   const [statusText, setStatusText] = useState("");
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number; matched: number } | null>(null);
+  const cancelRef = useRef(false);
   const [importedPlaylist, setImportedPlaylist] = useState<Playlist | null>(null);
   const [isSaved, setIsSaved] = useState(false);
   const [importNote, setImportNote] = useState("");
@@ -274,6 +275,7 @@ export default function SpotifyImporter({
   const processFile = (file: File) => {
     setFileError("");
     setLoading(true);
+    cancelRef.current = false;
     setProgress(null);
     setImportedPlaylist(null);
     setIsSaved(false);
@@ -312,10 +314,15 @@ export default function SpotifyImporter({
         const combinedTracks: Track[] = [];
         let fallbackCount = 0;
 
-        setProgress({ done: 0, total: parsedTracks.length });
+        setProgress({ done: 0, total: parsedTracks.length, matched: 0 });
         setStatusText(`Resolving 0 / ${parsedTracks.length} tracks using AeroAI...`);
 
+        let stoppedEarly = false;
         for (let i = 0; i < parsedTracks.length; i += CHUNK_SIZE) {
+          if (cancelRef.current) {
+            stoppedEarly = true;
+            break;
+          }
           const chunk = parsedTracks.slice(i, i + CHUNK_SIZE);
           const doneBefore = i;
           setStatusText(
@@ -327,7 +334,7 @@ export default function SpotifyImporter({
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ playlistName, tracks: chunk }),
-              timeout: 60000,
+              timeout: 25000,
             });
             const data = await response.json();
             if (response.ok && data?.success && Array.isArray(data.tracks) && data.tracks.length > 0) {
@@ -354,7 +361,25 @@ export default function SpotifyImporter({
             });
           }
 
-          setProgress({ done: Math.min(i + chunk.length, parsedTracks.length), total: parsedTracks.length });
+          const doneNow = Math.min(i + chunk.length, parsedTracks.length);
+          setProgress({ done: doneNow, total: parsedTracks.length, matched: combinedTracks.length - fallbackCount });
+        }
+
+        // If stopped early, keep remaining tracks as lazy-resolve placeholders so nothing is lost
+        if (stoppedEarly && combinedTracks.length < parsedTracks.length) {
+          for (let j = combinedTracks.length; j < parsedTracks.length; j++) {
+            const t = parsedTracks[j];
+            fallbackCount++;
+            combinedTracks.push({
+              id: `spotify-imp-${stamp}-${j}`,
+              title: t.title,
+              artist: t.artist,
+              album: t.album || t.title,
+              thumbnail: t.thumbnail || "",
+              duration: t.duration || "3:30",
+              genre: t.genre || "Music",
+            });
+          }
         }
 
         const coverUrl = combinedTracks.find((t) => t.thumbnail)?.thumbnail || "";
@@ -367,7 +392,11 @@ export default function SpotifyImporter({
           coverUrl,
         };
         setImportedPlaylist(newPlaylist);
-        if (fallbackCount > 0) {
+        if (stoppedEarly) {
+          setImportNote(
+            `Stopped early — ${matchedCount} tracks matched so far. The remaining ${fallbackCount} tracks were still added and will resolve automatically when played.`
+          );
+        } else if (fallbackCount > 0) {
           setImportNote(
             `${matchedCount} of ${combinedTracks.length} tracks matched with YouTube Music. The remaining ${fallbackCount} track${fallbackCount === 1 ? "" : "s"} will resolve automatically when played.`
           );
@@ -494,9 +523,24 @@ export default function SpotifyImporter({
                   <p className="text-xs text-zinc-400 truncate">{statusText}</p>
                 </div>
                 {progress && progress.total > 0 && (
-                  <span className="text-[11px] font-mono font-bold text-violet-300 shrink-0">
-                    {Math.round((progress.done / progress.total) * 100)}%
-                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[11px] font-mono text-zinc-400 hidden sm:inline">
+                      {progress.matched} matched
+                    </span>
+                    <span className="text-[11px] font-mono font-bold text-violet-300">
+                      {Math.round((progress.done / progress.total) * 100)}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        cancelRef.current = true;
+                        setStatusText("Stopping after current batch & keeping results...");
+                      }}
+                      className="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700 cursor-pointer transition"
+                    >
+                      Stop &amp; Keep
+                    </button>
+                  </div>
                 )}
               </div>
               {progress && progress.total > 0 && (

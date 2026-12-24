@@ -140,7 +140,7 @@ function createRateLimiter(windowMs: number, maxRequests: number, label: string)
 app.use("/api/auth/login", createRateLimiter(15 * 60_000, 20, "login"));
 app.use("/api/admin/login", createRateLimiter(15 * 60_000, 10, "admin login"));
 app.use("/api/radio/identify", createRateLimiter(60_000, 20, "radio song identifier"));
-app.use("/api/import-tracks", createRateLimiter(60_000, 40, "playlist importer"));
+app.use("/api/import-tracks", createRateLimiter(60_000, 120, "playlist importer"));
 
 function timingSafeEqualStr(a: string, b: string): boolean {
   const bufA = Buffer.from(a, "utf8");
@@ -3887,6 +3887,7 @@ app.post("/api/spotify-import", async (req, res) => {
 });
 
 // 5a2. Arbitrary Track List Importer (CSV/JSON upload resolver)
+let localYtmBlockedUntil = 0;
 app.post("/api/import-tracks", async (req, res) => {
   const { playlistName, tracks: inputTracks } = req.body;
   if (!inputTracks || !Array.isArray(inputTracks)) {
@@ -4075,7 +4076,8 @@ app.post("/api/import-tracks", async (req, res) => {
       let finalGenre = t.genre || "Music";
 
       // Enrich top tracks (or any track that already has full metadata) to establish high-res cover art
-      if (!finalThumbnail || !finalId) {
+      const skipLocalLookup = isLocalDesktopServer() && Date.now() < localYtmBlockedUntil;
+      if (!skipLocalLookup && (!finalThumbnail || !finalId)) {
         try {
           const ytmMeta = await resolveTrackMetadata(title, artist, t.album, t.duration, t.genre, playlistName);
           if (ytmMeta.id) finalId = ytmMeta.id;
@@ -4106,9 +4108,16 @@ app.post("/api/import-tracks", async (req, res) => {
     });
 
     const chunkResults = await Promise.all(chunkPromises);
+    if (isLocalDesktopServer() && Date.now() >= localYtmBlockedUntil) {
+      const failedInChunk = chunkResults.filter((r) => !r.thumbnail || String(r.id || "").startsWith("spotify-imp-")).length;
+      if (failedInChunk >= Math.max(2, Math.ceil(chunkResults.length / 2))) {
+        localYtmBlockedUntil = Date.now() + 5 * 60_000;
+        console.warn("[Import] Local YouTube lookup blocked/failing — switching to Render cloud for 5 min.");
+      }
+    }
     resolvedTracks.push(...chunkResults);
     if (i + concurrencyLimit < inputTracks.length && !clientDisconnected) {
-      await new Promise((r) => setTimeout(r, 250));
+      await new Promise((r) => setTimeout(r, isLocalDesktopServer() && Date.now() < localYtmBlockedUntil ? 0 : 250));
     }
   }
 
@@ -4128,7 +4137,7 @@ app.post("/api/import-tracks", async (req, res) => {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ playlistName, tracks: batchIdxs.map((idx) => inputTracks[idx]) }),
-          signal: AbortSignal.timeout(45000),
+          signal: AbortSignal.timeout(15000),
         });
         if (cloudRes.ok) {
           const cloudData: any = await cloudRes.json();
