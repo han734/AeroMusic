@@ -4,6 +4,7 @@ import { Play, Pause, SkipBack, SkipForward, Minimize2, Shuffle, Repeat, Heart, 
 import { Track } from "../types";
 import { aeroFetch, getHighResArtwork } from "../lib/api";
 import ExplicitBadge from "./ExplicitBadge";
+import ArtistLinks from "./ArtistLinks";
 
 interface ExtendedPlayerProps {
   currentTrack: Track | null;
@@ -562,14 +563,15 @@ export default function ExtendedPlayer({
                 <span className="truncate">{currentTrack.title}</span>
                 <ExplicitBadge track={currentTrack} />
               </h1>
-              <p
-                className="mt-1 text-sm sm:text-[15px] text-white/75 truncate hover:underline cursor-pointer"
-                onClick={() => {
-                  onArtistClick && onArtistClick(currentTrack.artist);
-                  onClose();
-                }}
-              >
-                <span>{currentTrack.artist}</span>
+              <p className="mt-1 text-sm sm:text-[15px] text-white/75 truncate">
+                <ArtistLinks
+                  artist={currentTrack.artist}
+                  onArtistClick={onArtistClick ? (name) => {
+                    onArtistClick(name);
+                    onClose();
+                  } : undefined}
+                  linkClassName="hover:underline hover:text-white cursor-pointer transition"
+                />
                 {currentTrack.album && (
                   <>
                     <span className="text-white/35 mx-1.5">—</span>

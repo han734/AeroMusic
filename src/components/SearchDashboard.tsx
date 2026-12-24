@@ -8,6 +8,7 @@ import { aeroFetch, getPlaceholderUrl } from "../lib/api";
 import { ytMusicSearch } from "../lib/ytMusicService";
 import { useAllowExplicit, filterExplicitTracks, isTrackExplicit } from "../lib/contentFilter";
 import ExplicitBadge from "./ExplicitBadge";
+import ArtistLinks from "./ArtistLinks";
 
 type SearchCategory = "all" | "tracks" | "albums" | "artists" | "profiles";
 
@@ -950,12 +951,7 @@ function TrackRow({
           <ExplicitBadge track={track} />
         </p>
         <p className="text-zinc-500 text-xs truncate mt-0.5">
-          <span 
-            onClick={() => onArtistClick && onArtistClick(track.artist)}
-            className="hover:underline cursor-pointer hover:text-zinc-300 transition"
-          >
-            {track.artist}
-          </span>
+          <ArtistLinks artist={track.artist} onArtistClick={onArtistClick} linkClassName="hover:underline cursor-pointer hover:text-zinc-300 transition" />
           {track.album && (
             <>
               {" "}•{" "}

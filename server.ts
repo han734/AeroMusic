@@ -23,6 +23,7 @@ import {
 } from "./src/lib/ytMusicService";
 
 import { fileURLToPath } from 'url';
+import { getPrimaryArtist } from "./src/lib/artistUtils";
 const __filenameLoc = typeof import.meta !== 'undefined' && import.meta.url ? fileURLToPath(import.meta.url) : '';
 const currentDirname = typeof __dirname !== 'undefined' ? __dirname : path.dirname(__filenameLoc);
 
@@ -5948,7 +5949,8 @@ app.post("/api/artist/profile", async (req, res) => {
     return res.status(400).json({ error: "Artist name is required" });
   }
 
-  const cleanArtist = artistName.trim();
+  const rawClean = artistName.trim();
+  const cleanArtist = getPrimaryArtist(rawClean) || rawClean;
   console.log(`[ArtistProfile] Resolving YouTube Music profile for: "${cleanArtist}"`);
 
   try {

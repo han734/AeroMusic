@@ -5,6 +5,7 @@ import { useAllowExplicit, filterExplicitTracks } from "../lib/contentFilter";
 import ExplicitBadge from "./ExplicitBadge";
 import { aeroFetch } from "../lib/api";
 import { ytMusicGetArtistProfile } from "../lib/ytMusicService";
+import { splitArtists } from "../lib/artistUtils";
 
 interface Album {
   title: string;
@@ -22,6 +23,7 @@ interface ArtistProfileProps {
   downloadedTracks: Track[];
   onDownloadTrack: (track: Track) => void;
   onAlbumClick: (albumName: string, artistName: string, thumbnail?: string) => void;
+  onArtistClick?: (artistName: string) => void;
 }
 
 export default function ArtistProfile({
@@ -31,10 +33,14 @@ export default function ArtistProfile({
   onToggleLike,
   downloadedTracks,
   onDownloadTrack,
-  onAlbumClick
+  onAlbumClick,
+  onArtistClick
 }: ArtistProfileProps) {
   const [loading, setLoading] = useState(true);
   const allowExplicit = useAllowExplicit();
+  const creditedArtists = splitArtists(artistName);
+  const primaryArtist = creditedArtists[0] || artistName;
+  const otherArtists = creditedArtists.slice(1);
   const [profile, setProfile] = useState<{
     artistName: string;
     artistImageUrl: string;
@@ -49,20 +55,20 @@ export default function ArtistProfile({
     aeroFetch("/api/artist/profile", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ artistName })
+      body: JSON.stringify({ artistName: primaryArtist })
     })
       .then(res => res.json())
       .then(async data => {
         if (active && data.success && data.popularTracks && data.popularTracks.length > 0) {
-          setProfile(data);
+          setProfile({ ...data, artistName: data.artistName || primaryArtist });
           setLoading(false);
           return;
         }
         // Direct client fallback
-        const direct = await ytMusicGetArtistProfile(artistName);
+        const direct = await ytMusicGetArtistProfile(primaryArtist);
         if (active) {
           setProfile({
-            artistName: direct.artistName,
+            artistName: direct.artistName || primaryArtist,
             artistImageUrl: (direct.albums[0]?.thumbnail || direct.topSongs[0]?.thumbnail || ""),
             popularTracks: direct.topSongs,
             albums: direct.albums.map(a => ({
@@ -79,7 +85,7 @@ export default function ArtistProfile({
       .catch(async err => {
         console.warn("Backend artist profile failed, using client fallback:", err);
         try {
-          const direct = await ytMusicGetArtistProfile(artistName);
+          const direct = await ytMusicGetArtistProfile(primaryArtist);
           if (active) {
             setProfile({
               artistName: direct.artistName,
@@ -101,7 +107,7 @@ export default function ArtistProfile({
     return () => {
       active = false;
     };
-  }, [artistName]);
+  }, [primaryArtist]);
 
   if (loading) {
     return (
@@ -120,10 +126,10 @@ export default function ArtistProfile({
     );
   }
 
-  // Deterministic monthly listeners/followers
+  // Deterministic monthly listeners/followers based on the primary artist
   let hash = 0;
-  for (let i = 0; i < artistName.length; i++) {
-    hash = (hash << 5) - hash + artistName.charCodeAt(i);
+  for (let i = 0; i < primaryArtist.length; i++) {
+    hash = (hash << 5) - hash + primaryArtist.charCodeAt(i);
     hash |= 0;
   }
   const monthlyListeners = (Math.abs(hash) % 18000000 + 400000).toLocaleString();
@@ -165,6 +171,21 @@ export default function ArtistProfile({
             <p className="text-xs font-medium text-zinc-400">
               <span className="text-zinc-200 font-bold">{monthlyListeners}</span> monthly listeners
             </p>
+            {otherArtists.length > 0 && onArtistClick && (
+              <div className="flex flex-wrap items-center justify-center md:justify-start gap-1.5 pt-1">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500 mr-1">Also credited:</span>
+                {otherArtists.map((coArtist) => (
+                  <button
+                    key={coArtist}
+                    type="button"
+                    onClick={() => onArtistClick(coArtist)}
+                    className="text-[11px] font-semibold text-violet-300 bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/25 px-2.5 py-0.5 rounded-full transition cursor-pointer"
+                  >
+                    {coArtist}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>

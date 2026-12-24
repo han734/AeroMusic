@@ -4,6 +4,7 @@ import { Track } from "../types";
 import { FmStation } from "./RadioHub";
 import { getPlaceholderUrl } from "../lib/api";
 import ExplicitBadge from "./ExplicitBadge";
+import ArtistLinks from "./ArtistLinks";
 
 interface MusicPlayerBarProps {
   currentTrack: Track | null;
@@ -395,11 +396,8 @@ export default function MusicPlayerBar({
                 />
               </div>
               <div className="min-w-0 flex-1">
-                <p
-                  className="text-[10px] uppercase tracking-[0.2em] text-white/65 truncate hover:text-white cursor-pointer font-medium"
-                  onClick={() => onArtistClick && onArtistClick(currentTrack.artist)}
-                >
-                  {currentTrack.artist}
+                <p className="text-[10px] uppercase tracking-[0.2em] text-white/65 truncate font-medium">
+                  <ArtistLinks artist={currentTrack.artist} onArtistClick={onArtistClick} linkClassName="hover:text-white hover:underline cursor-pointer transition" />
                 </p>
                 <p 
                   className="text-sm font-bold truncate leading-tight text-white hover:text-white/80 cursor-pointer flex items-center gap-1.5 mt-0.5" 
@@ -409,11 +407,8 @@ export default function MusicPlayerBar({
                   <span className="min-w-0">{currentTrack.title}</span>
                   <ExplicitBadge track={currentTrack} />
                 </p>
-                <p 
-                  className="text-zinc-400 text-xs truncate hover:text-zinc-200 cursor-pointer mt-0.5" 
-                  onClick={() => onArtistClick && onArtistClick(currentTrack.artist)}
-                >
-                  {currentTrack.artist}
+                <p className="text-zinc-400 text-xs truncate mt-0.5">
+                  <ArtistLinks artist={currentTrack.artist} onArtistClick={onArtistClick} linkClassName="hover:text-zinc-200 hover:underline cursor-pointer transition" />
                 </p>
               </div>
               <div className="flex items-center gap-0.5 shrink-0">

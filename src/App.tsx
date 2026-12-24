@@ -44,6 +44,7 @@ import ShareSongModal from "./components/ShareSongModal";
 import type { ConnectedDeviceInfo } from "./components/ConnectDevicesModal";
 import { Track, Playlist, UserProfile, ListeningStats, SupportTicket, SystemAnnouncement } from "./types";
 import { aeroFetch, getWebSocketUrl, getApiBaseUrl, probeEndpoint, saveApiBaseUrl, CLOUD_API_ENDPOINT } from "./lib/api";
+import { splitArtists as splitArtistCredits } from "./lib/artistUtils";
 import { preloadNextTrack } from "./lib/streamPreloader";
 import { isUnresolvedTrackId, resolveTrackVideoId } from "./lib/exportUtils";
 import { initOfflineStorage, saveTrackOffline, getLocalTrackUri } from "./lib/offlineStorage";
@@ -2157,7 +2158,7 @@ export default function App() {
 
         const rawArtist = (track.artist || "").trim();
         if (rawArtist && rawArtist !== "Unknown Artist") {
-          const splitArtists = rawArtist.split(/\s*(?:;|,|&|\bfeat\.?\b|\bft\.?\b)\s*/i).map((a) => a.trim()).filter(Boolean);
+          const splitArtists = splitArtistCredits(rawArtist);
           for (const a of (splitArtists.length > 0 ? splitArtists : [rawArtist])) {
             stats.artistPlays[a] = (stats.artistPlays[a] || 0) + 1;
           }
@@ -3554,6 +3555,7 @@ export default function App() {
               downloadedTracks={downloadedTracks}
               onDownloadTrack={handleDownloadTrack}
               onAlbumClick={handleAlbumClick}
+              onArtistClick={handleArtistClick}
             />
           )}
 

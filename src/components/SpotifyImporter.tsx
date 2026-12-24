@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Music, Loader2, Play, Plus, Heart, Check, Info, Download, Upload } from "lucide-react";
 import { Track, Playlist } from "../types";
 import { aeroFetch } from "../lib/api";
+import ArtistLinks from "./ArtistLinks";
 
 type ParsedTrack = {
   title: string;
@@ -597,12 +598,7 @@ export default function SpotifyImporter({
                                   {track.title}
                                 </p>
                                 <p className="text-xs text-zinc-500 truncate">
-                                  <span 
-                                    onClick={() => onArtistClick && onArtistClick(track.artist)}
-                                    className="hover:underline cursor-pointer hover:text-zinc-300 transition"
-                                  >
-                                    {track.artist}
-                                  </span>
+                                  <ArtistLinks artist={track.artist} onArtistClick={onArtistClick} linkClassName="hover:underline cursor-pointer hover:text-zinc-300 transition" />
                                 </p>
                               </div>
                             </div>

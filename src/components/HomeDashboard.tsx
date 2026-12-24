@@ -7,6 +7,7 @@ import { getUserListeningProfile, getDaylistMeta, getDailyMixMeta } from "../lib
 import { ytMusicGetCurated, ytMusicGetCharts, ytMusicSearchSongs, ytMusicGetTrackRadio } from "../lib/ytMusicService";
 import { useAllowExplicit, filterExplicitTracks } from "../lib/contentFilter";
 import ExplicitBadge from "./ExplicitBadge";
+import ArtistLinks from "./ArtistLinks";
 import AuthPanel from "./AuthPanel";
 
 interface EQSliders {
@@ -2669,12 +2670,7 @@ export default function HomeDashboard({
                             <ExplicitBadge track={track} />
                           </p>
                           <p className="text-zinc-500 text-xs truncate">
-                            <span 
-                              onClick={() => onArtistClick && onArtistClick(track.artist)}
-                              className="hover:underline cursor-pointer hover:text-zinc-300 transition"
-                            >
-                              {track.artist}
-                            </span>
+                            <ArtistLinks artist={track.artist} onArtistClick={onArtistClick} linkClassName="hover:underline cursor-pointer hover:text-zinc-300 transition" />
                           </p>
                         </div>
                         {isSelected && isPlaying && (

@@ -23,6 +23,7 @@ import { getPlaceholderUrl } from "../lib/api";
 import { exportPlaylistAsM3U, exportPlaylistAsZIP } from "../lib/exportUtils";
 import { useAllowExplicit, filterExplicitTracks } from "../lib/contentFilter";
 import ExplicitBadge from "./ExplicitBadge";
+import ArtistLinks from "./ArtistLinks";
 
 // Dummy MP3 builder for export convenience from within the library
 function generateDummyMp3Bytes(title: string, artist: string, album: string): Uint8Array {
@@ -605,12 +606,7 @@ export default function MyLibrary({
                             <ExplicitBadge track={track} />
                           </p>
                           <p className="text-[10px] text-zinc-500 truncate mt-0.5">
-                            <span 
-                              onClick={() => onArtistClick && onArtistClick(track.artist)}
-                              className="hover:underline cursor-pointer hover:text-zinc-300 transition"
-                            >
-                              {track.artist}
-                            </span> • <span className="font-mono">{track.duration}</span>
+                            <ArtistLinks artist={track.artist} onArtistClick={onArtistClick} linkClassName="hover:underline cursor-pointer hover:text-zinc-300 transition" /> • <span className="font-mono">{track.duration}</span>
                           </p>
                         </div>
                       </div>

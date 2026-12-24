@@ -3,6 +3,7 @@ import { Play, Loader2, Heart, Download, Check, ChevronLeft, Music, Clock } from
 import { Track } from "../types";
 import { useAllowExplicit, filterExplicitTracks } from "../lib/contentFilter";
 import ExplicitBadge from "./ExplicitBadge";
+import ArtistLinks from "./ArtistLinks";
 import { aeroFetch } from "../lib/api";
 import { ytMusicGetAlbumTracks } from "../lib/ytMusicService";
 
@@ -299,11 +300,8 @@ export default function AlbumView({
                             <span className="min-w-0">{track.title}</span>
                             <ExplicitBadge track={track} />
                           </p>
-                          <p 
-                            onClick={() => onArtistClick(track.artist)}
-                            className="text-xs text-zinc-500 truncate hover:underline cursor-pointer"
-                          >
-                            {track.artist}
+                          <p className="text-xs text-zinc-500 truncate">
+                            <ArtistLinks artist={track.artist} onArtistClick={onArtistClick} linkClassName="hover:underline cursor-pointer hover:text-zinc-300 transition" />
                           </p>
                         </div>
                       </td>
