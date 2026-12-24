@@ -156,7 +156,13 @@ function createWindow(port) {
     mainWindow.show();
     mainWindow.focus();
     updateTaskbarThumbnailButtons();
+    // Re-apply after Windows DWM finishes registering the taskbar thumbnail button
+    setTimeout(() => updateTaskbarThumbnailButtons(), 600);
   };
+
+  mainWindow.on('show', () => updateTaskbarThumbnailButtons());
+  mainWindow.on('restore', () => updateTaskbarThumbnailButtons());
+  mainWindow.on('focus', () => updateTaskbarThumbnailButtons());
 
   // Fallback to 127.0.0.1 if the mapped hostname fails to load
   let triedLocalFallback = false;
@@ -189,10 +195,23 @@ let currentThumbarState = {
   artist: ''
 };
 
+const thumbarIconCache = new Map();
 function getThumbarIcon(name) {
+  if (thumbarIconCache.has(name)) return thumbarIconCache.get(name);
   const filePath = path.join(__dirname, 'assets', 'thumbar', `${name}.png`);
-  if (require('fs').existsSync(filePath)) {
-    return nativeImage.createFromPath(filePath);
+  try {
+    const fs = require('fs');
+    if (fs.existsSync(filePath)) {
+      const buf = fs.readFileSync(filePath);
+      const img = nativeImage.createFromBuffer(buf);
+      if (img && !img.isEmpty()) {
+        const resized = img.resize({ width: 32, height: 32 });
+        thumbarIconCache.set(name, resized);
+        return resized;
+      }
+    }
+  } catch (err) {
+    console.warn(`Failed to load thumbar icon ${name}:`, err.message);
   }
   // Embedded fallback Base64 data URLs
   const base64Map = {
@@ -201,7 +220,9 @@ function getThumbarIcon(name) {
     pause: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAMklEQVR4nO3OIQ4AMAgEQf7/X4JsfRXB0cwk505sBEBDZp13k48AAQIECBAgYG8A8LUL6wlsHzD6SZwAAAAASUVORK5CYII=',
     next: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAY0lEQVR4nO2OQQoAIAgE+/9/o2OdvESlgmtQO+BtcKcUQggxUmvrHlcuNMD6EBpgeQoP0J6nBewGUgNWI+kB89i1ABn8N2DlpgScXHiA5kIDLC4kINJ1B3jc8ACPGx5ACHmWAVM7B19EEodAAAAAAElFTkSuQmCC'
   };
-  return nativeImage.createFromDataURL(base64Map[name]);
+  const fallback = nativeImage.createFromDataURL(base64Map[name]).resize({ width: 32, height: 32 });
+  thumbarIconCache.set(name, fallback);
+  return fallback;
 }
 
 function updateTaskbarThumbnailButtons(state) {
@@ -252,7 +273,10 @@ function updateTaskbarThumbnailButtons(state) {
   };
 
   try {
-    mainWindow.setThumbarButtons([prevButton, playPauseButton, nextButton]);
+    const ok = mainWindow.setThumbarButtons([prevButton, playPauseButton, nextButton]);
+    if (!ok) {
+      console.warn('[Thumbar] setThumbarButtons returned false (will retry on show/focus).');
+    }
   } catch (err) {
     console.warn('Failed to set taskbar thumbnail buttons:', err);
   }
