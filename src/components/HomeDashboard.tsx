@@ -181,11 +181,12 @@ export default function HomeDashboard({
       { id: "daylist", query: "Trending Mix 2026" },
       { id: "discover-weekly", query: "Indie Pop Discover" },
     ];
-    // Fetch in small progressive chunks so covers appear immediately and never time out
+    // Only fetch remote artwork for items without a branded curated SVG cover (e.g. artist portraits)
+    const remoteItems = items.filter((item) => !getBrandedCuratedCover(item.id));
     const CHUNK_SIZE = 12;
     let cancelled = false;
-    for (let i = 0; i < items.length; i += CHUNK_SIZE) {
-      const chunk = items.slice(i, i + CHUNK_SIZE);
+    for (let i = 0; i < remoteItems.length; i += CHUNK_SIZE) {
+      const chunk = remoteItems.slice(i, i + CHUNK_SIZE);
       aeroFetch("/api/playlist-covers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
