@@ -4,6 +4,7 @@ import { Track } from "../types";
 import { useAllowExplicit, filterExplicitTracks } from "../lib/contentFilter";
 import ExplicitBadge from "./ExplicitBadge";
 import ArtistLinks from "./ArtistLinks";
+import { splitArtists } from "../lib/artistUtils";
 import { aeroFetch } from "../lib/api";
 import { ytMusicGetAlbumTracks } from "../lib/ytMusicService";
 
@@ -116,11 +117,12 @@ export default function AlbumView({
         }
       });
 
+    const primaryArtist = splitArtists(artistName)[0] || artistName;
     // Fetch artist profile to display other albums
     aeroFetch("/api/artist/profile", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ artistName })
+      body: JSON.stringify({ artistName: primaryArtist })
     })
       .then(res => res.json())
       .then(data => {
@@ -184,10 +186,10 @@ export default function AlbumView({
       {/* Back navigation header */}
       <div className="p-4 flex items-center border-b border-zinc-900/60 bg-zinc-900/80 backdrop-blur sticky top-0 z-30">
         <button 
-          onClick={() => onArtistClick(artistName)}
+          onClick={() => onArtistClick(splitArtists(artistName)[0] || artistName)}
           className="flex items-center gap-1.5 text-zinc-400 hover:text-white transition text-xs font-bold cursor-pointer"
         >
-          <ChevronLeft size={16} /> {artistName}
+          <ChevronLeft size={16} /> {splitArtists(artistName)[0] || artistName}
         </button>
       </div>
 
@@ -221,12 +223,11 @@ export default function AlbumView({
           </h1>
           
           <div className="text-xs font-semibold text-zinc-400 flex flex-wrap items-center justify-center md:justify-start gap-1.5">
-            <span 
-              onClick={() => onArtistClick(artistName)}
-              className="text-white hover:underline cursor-pointer font-bold"
-            >
-              {albumData.artistName}
-            </span>
+            <ArtistLinks
+              artist={albumData.artistName}
+              onArtistClick={onArtistClick}
+              linkClassName="text-white hover:underline cursor-pointer font-bold"
+            />
             <span>•</span>
             <span>{albumYear}</span>
             <span>•</span>
@@ -343,7 +344,7 @@ export default function AlbumView({
         {otherAlbums.length > 0 && (
           <section className="space-y-4 pt-4 border-t border-zinc-900">
             <h2 className="text-lg font-bold text-white tracking-tight">
-              More by {artistName}
+              More by {splitArtists(artistName)[0] || artistName}
             </h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
               {otherAlbums.map((album, idx) => (
