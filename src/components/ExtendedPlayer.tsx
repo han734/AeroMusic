@@ -785,6 +785,7 @@ export default function ExtendedPlayer({
                   className="bg-transparent text-[10px] font-mono font-bold text-zinc-300 focus:outline-none cursor-pointer pr-1"
                 >
                   <option value="" className="bg-zinc-950 text-zinc-500">Translate...</option>
+                  <option value="Romanized" className="bg-zinc-950 text-violet-300">🎤 Romanized (Karaoke)</option>
                   <option value="English" className="bg-zinc-950 text-zinc-200">English (en)</option>
                   <option value="Hindi" className="bg-zinc-950 text-zinc-200">Hindi (hi)</option>
                   <option value="Tamil" className="bg-zinc-950 text-zinc-200">Tamil (ta)</option>

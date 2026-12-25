@@ -3416,7 +3416,8 @@ async function translateLyricsPreservingTimestamps(lyrics: string, translateTo: 
     italian: "it", korean: "ko", tamil: "ta", telugu: "te", malayalam: "ml",
     english: "en", vietnamese: "vi", portuguese: "pt", arabic: "ar"
   };
-  const langCode = langMap[translateTo.toLowerCase()] || translateTo;
+  const isRomanize = ["romanized", "romanize", "karaoke", "transliterate"].includes(translateTo.toLowerCase());
+  const langCode = isRomanize ? "en" : (langMap[translateTo.toLowerCase()] || translateTo);
 
   const rawLines = lyrics.split("\n");
   const parsed = rawLines.map((line) => {
@@ -3444,7 +3445,9 @@ async function translateLyricsPreservingTimestamps(lyrics: string, translateTo: 
     const batchIdx = translatableIndices.slice(i, i + chunkSize);
     const batchText = batchIdx.map((idx) => parsed[idx].text).join("\n");
     try {
-      const transUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(langCode)}&dt=t`;
+      const transUrl = isRomanize
+        ? `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=rm`
+        : `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(langCode)}&dt=t`;
       const transRes = await fetch(transUrl, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
@@ -3454,7 +3457,9 @@ async function translateLyricsPreservingTimestamps(lyrics: string, translateTo: 
       if (!transRes.ok) continue;
       const transData = await transRes.json() as any;
       if (Array.isArray(transData?.[0])) {
-        const joined = transData[0].map((x: any) => x?.[0] || "").join("");
+        const joined = transData[0]
+          .map((x: any) => (isRomanize ? (x?.[3] || x?.[2] || x?.[0] || "") : (x?.[0] || "")))
+          .join("");
         const splitOut = joined.split("\n");
         batchIdx.forEach((origIdx, offset) => {
           translatedLines.set(origIdx, (splitOut[offset] || parsed[origIdx].text).trim());
@@ -3471,7 +3476,7 @@ async function translateLyricsPreservingTimestamps(lyrics: string, translateTo: 
     return `${p.prefix}${tr}`;
   });
 
-  return `[Translated to ${translateTo}]\n\n` + rebuilt.join("\n");
+  return `${isRomanize ? "[Romanized (Karaoke)]" : `[Translated to ${translateTo}]`}\n\n` + rebuilt.join("\n");
 }
 
 app.post("/api/lyrics", async (req, res) => {
@@ -3644,7 +3649,8 @@ app.post("/api/_legacy_lyrics_unused", async (req, res) => {
         english: "en",
         vietnamese: "vi"
       };
-      const langCode = langMap[translateTo.toLowerCase()] || translateTo;
+      const isRomanize = ["romanized", "romanize", "karaoke", "transliterate"].includes(translateTo.toLowerCase());
+  const langCode = isRomanize ? "en" : (langMap[translateTo.toLowerCase()] || translateTo);
 
       const transUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${langCode}&dt=t&q=${encodeURIComponent(lyrics)}`;
       const transRes = await fetch(transUrl);

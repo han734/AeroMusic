@@ -421,6 +421,7 @@ export default function LyricsAnalyzer({
               className="bg-transparent text-xs font-semibold text-zinc-300 focus:outline-none border-0 pr-2 cursor-pointer"
             >
               <option value="" className="bg-zinc-950">Original Lyrics</option>
+              <option value="Romanized" className="bg-zinc-950">🎤 Romanized (Karaoke)</option>
               <option value="English" className="bg-zinc-950">English</option>
               <option value="Hindi" className="bg-zinc-950">हिन्दी (Hindi)</option>
               <option value="Tamil" className="bg-zinc-950">தமிழ் (Tamil)</option>
