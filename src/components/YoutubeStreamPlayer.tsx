@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Maximize2, Minimize2 } from "lucide-react";
 import { aeroFetch, getApiBaseUrl } from "../lib/api";
 import { getPreloadedStream } from "../lib/streamPreloader";
-import { registerPlugin, Capacitor } from "@capacitor/core";
+import { Capacitor } from "@capacitor/core";
+import { MediaNotification } from "../lib/mediaNotification";
 import { getLocalTrackUri } from "../lib/offlineStorage";
 
 interface YoutubeStreamPlayerProps {
@@ -29,7 +30,6 @@ declare global {
   }
 }
 
-const MediaNotification = registerPlugin<any>("MediaNotification");
 const isCapacitor = Capacitor.isNativePlatform();
 
 export default function YoutubeStreamPlayer({

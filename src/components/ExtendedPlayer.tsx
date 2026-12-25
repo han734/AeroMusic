@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { Play, Pause, SkipBack, SkipForward, Minimize2, Shuffle, Repeat, Heart, Check, Download, Volume2, VolumeX, Music, Languages, Loader2, ListMusic, ListPlus, ListChecks, Sparkles, Tv, ChevronDown, Share2 } from "lucide-react";
 import { Track } from "../types";
 import { aeroFetch, getHighResArtwork } from "../lib/api";
+import { translateLyricsClientFallback } from "../lib/lyricsTranslate";
 import ExplicitBadge from "./ExplicitBadge";
 import ArtistLinks from "./ArtistLinks";
 
@@ -152,7 +153,13 @@ export default function ExtendedPlayer({
 
       if (data.success) {
         if (targetLang) {
-          setTranslation(data.translation || "");
+          const sourceLyrics = data.lyrics || lyrics;
+          let finalTrans = data.translation || "";
+          if (!finalTrans && sourceLyrics) {
+            finalTrans = (await translateLyricsClientFallback(sourceLyrics, targetLang)) || "";
+          }
+          if (data.lyrics && !lyrics) setLyrics(data.lyrics);
+          setTranslation(finalTrans);
           setLang(targetLang);
           setLyricsTab("translation");
         } else {

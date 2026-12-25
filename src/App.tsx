@@ -118,26 +118,7 @@ function mergeListeningStats(base?: ListeningStats | null, incoming?: ListeningS
   return result;
 }
 
-// Native Android media notification plugin (no-op on web/desktop)
-const MediaNotification = registerPlugin<{
-  update(opts: {
-    title: string;
-    artist: string;
-    album: string;
-    artwork: string;
-    isPlaying: boolean;
-    duration?: number;
-    position?: number;
-    url?: string;
-    seekTo?: number;
-    volume?: number;
-  }): Promise<void>;
-  dismiss(): Promise<void>;
-  resolveAudioStream(opts: { videoId: string; skipClient?: string }): Promise<{ success: boolean; url?: string; userAgent?: string; client?: string; itag?: number; error?: string }>;
-  setQueue(opts: { queue: string; index: number }): Promise<void>;
-  minimizeApp(): Promise<void>;
-  addListener(event: "mediaAction", handler: (data: { action: string; position?: number; videoId?: string; index?: number }) => void): any;
-}>("MediaNotification");
+import { MediaNotification } from "./lib/mediaNotification";
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<string>("home");
@@ -1416,18 +1397,37 @@ export default function App() {
       }
 
       try {
-        const response = await aeroFetch("/api/download", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ track: { ...track, id: resolvedId } })
-        });
-        const data = await response.json().catch(() => ({ success: false }));
+        let data: any = { success: false };
         let nativeSaved = false;
 
         if (Capacitor.isNativePlatform()) {
-          let downloadTarget = data?.offlineFile
-            ? (data.offlineFile.startsWith("http") ? data.offlineFile : `${getApiBaseUrl() || ""}${data.offlineFile}`)
-            : null;
+          // Resolve direct audio URL on-device via InnerTubeResolver first (zero Render dependency)
+          let downloadTarget: string | null = null;
+          let downloadUa: string | undefined = undefined;
+          try {
+            const nativeRes = await MediaNotification.resolveAudioStream({ videoId: resolvedId });
+            if (nativeRes?.success && nativeRes?.url) {
+              downloadTarget = String(nativeRes.url);
+              downloadUa = nativeRes.userAgent || undefined;
+            }
+          } catch {}
+
+          if (!downloadTarget) {
+            try {
+              const response = await aeroFetch("/api/download", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ track: { ...track, id: resolvedId } })
+              });
+              data = await response.json().catch(() => ({ success: false }));
+              if (data?.offlineFile) {
+                downloadTarget = data.offlineFile.startsWith("http")
+                  ? data.offlineFile
+                  : `${getApiBaseUrl() || ""}${data.offlineFile}`;
+              }
+            } catch {}
+          }
+
           if (!downloadTarget) {
             try {
               const sRes = await aeroFetch(`/api/stream-url?id=${encodeURIComponent(resolvedId)}`);
@@ -1437,14 +1437,22 @@ export default function App() {
               }
             } catch {}
           }
+
           if (downloadTarget) {
             try {
-              await saveTrackOffline(resolvedId, downloadTarget);
+              await saveTrackOffline(resolvedId, downloadTarget, undefined, undefined, downloadUa);
               nativeSaved = true;
             } catch (syncErr) {
               console.warn(`[BulkDownload] Failed to sync ${resolvedId} to phone storage:`, syncErr);
             }
           }
+        } else {
+          const response = await aeroFetch("/api/download", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ track: { ...track, id: resolvedId } })
+          });
+          data = await response.json().catch(() => ({ success: false }));
         }
 
         const trackToDownload = {

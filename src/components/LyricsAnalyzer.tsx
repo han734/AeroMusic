@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Sparkles, Languages, Music, Loader2, Info, AlertCircle, Play } from "lucide-react";
 import { Track } from "../types";
 import { aeroFetch } from "../lib/api";
+import { translateLyricsClientFallback } from "../lib/lyricsTranslate";
 
 interface LyricsAnalyzerProps {
   currentTrack: Track | null;
@@ -347,9 +348,14 @@ export default function LyricsAnalyzer({
       });
       const data = await response.json();
       if (data.success) {
-        setLyrics(data.lyrics || "");
+        const loadedLyrics = data.lyrics || "";
+        setLyrics(loadedLyrics);
         setMeaning(data.meaning || "");
-        setTranslation(data.translation || "");
+        let finalTrans = data.translation || "";
+        if (!finalTrans && targetLang && loadedLyrics) {
+          finalTrans = (await translateLyricsClientFallback(loadedLyrics, targetLang)) || "";
+        }
+        setTranslation(finalTrans);
       } else {
         throw new Error(data.error || "Failed to load lyrics");
       }

@@ -1,9 +1,8 @@
 import { Filesystem, Directory } from '@capacitor/filesystem';
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor } from '@capacitor/core';
+import { MediaNotification } from './mediaNotification';
 
 const OFFLINE_DIR = 'offline_audio';
-
-const MediaNotification = registerPlugin<any>("MediaNotification");
 
 /**
  * Initializes the offline storage directory on the device.

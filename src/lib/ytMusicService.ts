@@ -1,9 +1,8 @@
 // YouTube Music Innertube API Engine for AeroMusic
 // Direct native integration without external heavy libraries or API quotas.
 
-import { Capacitor, registerPlugin } from "@capacitor/core";
-
-const MediaNotification = registerPlugin<any>("MediaNotification");
+import { Capacitor } from "@capacitor/core";
+import { MediaNotification } from "./mediaNotification";
 
 export interface YtMusicTrack {
   id: string; // Native YouTube videoId (e.g. "dQw4w9WgXcQ")

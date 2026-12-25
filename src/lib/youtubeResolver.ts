@@ -1,7 +1,6 @@
-import { Capacitor, registerPlugin } from "@capacitor/core";
+import { Capacitor } from "@capacitor/core";
 import { aeroFetch } from "./api";
-
-const MediaNotification = registerPlugin<any>("MediaNotification");
+import { MediaNotification } from "./mediaNotification";
 
 export interface YtCandidate {
   videoId: string;
