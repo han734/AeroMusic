@@ -133,6 +133,7 @@ const MediaNotification = registerPlugin<{
     volume?: number;
   }): Promise<void>;
   dismiss(): Promise<void>;
+  resolveAudioStream(opts: { videoId: string; skipClient?: string }): Promise<{ success: boolean; url?: string; userAgent?: string; client?: string; itag?: number; error?: string }>;
   setQueue(opts: { queue: string; index: number }): Promise<void>;
   minimizeApp(): Promise<void>;
   addListener(event: "mediaAction", handler: (data: { action: string; position?: number; videoId?: string; index?: number }) => void): any;
@@ -1190,55 +1191,74 @@ export default function App() {
 
       if (abortController.signal.aborted) return;
 
-      // 4. Server Caching & Conversion
-      setDownloadProgress(prev => prev ? { ...prev, percent: 25, statusText: "Extracting high-quality audio..." } : null);
-
-      // Smooth simulated ticker advancing 25% -> 48% while server processes
-      let curSim = 25;
-      const ticker = setInterval(() => {
-        if (curSim < 48) {
-          curSim += curSim < 38 ? 3 : 1;
-          setDownloadProgress(prev => prev && !prev.isComplete && !prev.isError ? {
-            ...prev,
-            percent: curSim,
-            statusText: curSim < 38 ? "Extracting audio stream..." : "Converting to MP3..."
-          } : null);
-        }
-      }, 350);
-      downloadTickerRef.current = ticker;
-
-      const response = await aeroFetch("/api/download", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ track: { ...track, id: resolvedId } }),
-        signal: abortController.signal
-      });
-
-      clearInterval(ticker);
-      downloadTickerRef.current = null;
-
-      if (abortController.signal.aborted) return;
-
-      const data = await response.json().catch(() => ({ success: false }));
+      // 4. On Android, resolve direct audio stream on-device via InnerTubeResolver first
+      // (zero Render dependency, zero datacenter IP blocks), falling back to /api/download only if needed.
+      let data: any = { success: false };
       let directDownloadUrl: string | null = null;
-      if (!data.success) {
-        if (Capacitor.isNativePlatform()) {
-          // Fallback on Android: resolve a direct mirror stream URL and save directly to phone storage
-          try {
-            const sRes = await aeroFetch(`/api/stream-url?id=${encodeURIComponent(resolvedId)}`, { signal: abortController.signal });
-            const sData = await sRes.json().catch(() => null);
-            if (sData?.success && (sData.directUrl || sData.url)) {
-              directDownloadUrl = sData.directUrl || `${getApiBaseUrl() || ""}${sData.url}`;
-            }
-          } catch {}
+      let directDownloadUserAgent: string | undefined = undefined;
+
+      if (Capacitor.isNativePlatform()) {
+        setDownloadProgress(prev => prev ? { ...prev, percent: 25, statusText: "Resolving direct audio stream..." } : null);
+        try {
+          const nativeRes = await MediaNotification.resolveAudioStream({ videoId: resolvedId });
+          if (nativeRes?.success && nativeRes?.url) {
+            directDownloadUrl = String(nativeRes.url);
+            directDownloadUserAgent = nativeRes.userAgent || undefined;
+          }
+        } catch (err) {
+          console.warn("[Download] Native InnerTube resolve failed, falling back to server:", err);
         }
-        if (!directDownloadUrl) {
-          throw new Error(data.error || "The offline cache could not be created for this track.");
+        if (abortController.signal.aborted) return;
+      }
+
+      if (!directDownloadUrl) {
+        setDownloadProgress(prev => prev ? { ...prev, percent: 25, statusText: "Extracting high-quality audio..." } : null);
+
+        // Smooth simulated ticker advancing 25% -> 48% while server processes
+        let curSim = 25;
+        const ticker = setInterval(() => {
+          if (curSim < 48) {
+            curSim += curSim < 38 ? 3 : 1;
+            setDownloadProgress(prev => prev && !prev.isComplete && !prev.isError ? {
+              ...prev,
+              percent: curSim,
+              statusText: curSim < 38 ? "Extracting audio stream..." : "Converting to MP3..."
+            } : null);
+          }
+        }, 350);
+        downloadTickerRef.current = ticker;
+
+        const response = await aeroFetch("/api/download", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ track: { ...track, id: resolvedId } }),
+          signal: abortController.signal
+        });
+
+        clearInterval(ticker);
+        downloadTickerRef.current = null;
+
+        if (abortController.signal.aborted) return;
+
+        data = await response.json().catch(() => ({ success: false }));
+        if (!data.success) {
+          if (Capacitor.isNativePlatform()) {
+            try {
+              const sRes = await aeroFetch(`/api/stream-url?id=${encodeURIComponent(resolvedId)}`, { signal: abortController.signal });
+              const sData = await sRes.json().catch(() => null);
+              if (sData?.success && (sData.directUrl || sData.url)) {
+                directDownloadUrl = sData.directUrl || `${getApiBaseUrl() || ""}${sData.url}`;
+              }
+            } catch {}
+          }
+          if (!directDownloadUrl) {
+            throw new Error(data.error || "The offline cache could not be created for this track.");
+          }
         }
       }
 
       // ─── Android/Native Local Storage Sync ───
-      // Stream bytes from server (or direct mirror) into device filesystem with byte-level progress
+      // Stream bytes from direct InnerTube (chunked 512KB) or server into device filesystem with byte-level progress
       if (Capacitor.isNativePlatform() && (data.offlineFile || directDownloadUrl)) {
         const serverUrl = directDownloadUrl || (
           data.offlineFile.startsWith("http")
@@ -1263,7 +1283,8 @@ export default function App() {
               statusText: `Saving to device: ${sizeStr} (${syncPercent}%)`
             } : null);
           },
-          abortController.signal
+          abortController.signal,
+          directDownloadUserAgent
         );
       }
 

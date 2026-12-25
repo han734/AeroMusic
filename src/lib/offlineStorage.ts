@@ -49,7 +49,8 @@ export async function saveTrackOffline(
   trackId: string,
   serverUrl: string,
   onProgress?: (fraction: number, receivedBytes: number, totalBytes: number) => void,
-  abortSignal?: AbortSignal
+  abortSignal?: AbortSignal,
+  userAgent?: string
 ): Promise<string | null> {
   if (!Capacitor.isNativePlatform()) return null;
 
@@ -89,6 +90,7 @@ export async function saveTrackOffline(
     const result = await MediaNotification.downloadTrack({
       trackId,
       url: serverUrl,
+      ...(userAgent ? { userAgent } : {}),
     });
 
     if (onProgress) {

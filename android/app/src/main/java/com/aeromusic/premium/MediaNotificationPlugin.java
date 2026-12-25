@@ -251,6 +251,10 @@ public class MediaNotificationPlugin extends Plugin {
     public void downloadTrack(PluginCall call) {
         String trackId = call.getString("trackId");
         String url = call.getString("url");
+        String userAgent = call.getString("userAgent");
+        final String effectiveUa = (userAgent != null && !userAgent.trim().isEmpty())
+                ? userAgent.trim()
+                : "AeroMusic-Android/1.0";
 
         if (trackId == null || trackId.isEmpty() || url == null || url.isEmpty()) {
             call.reject("trackId and url are required.");
@@ -279,67 +283,159 @@ public class MediaNotificationPlugin extends Plugin {
                     availableBytes = (long) stat.getAvailableBlocks() * (long) stat.getBlockSize();
                 }
 
-                URL downloadUrl = new URL(url);
-                connection = (HttpURLConnection) downloadUrl.openConnection();
-                connection.setConnectTimeout(15000);
-                connection.setReadTimeout(30000);
-                connection.setInstanceFollowRedirects(true);
-                connection.setRequestProperty("User-Agent", "AeroMusic-Android/1.0");
-                connection.connect();
-
-                int responseCode = connection.getResponseCode();
-                if (responseCode < 200 || responseCode >= 300) {
-                    call.reject("Server returned HTTP " + responseCode);
-                    return;
-                }
-
-                long contentLength = -1;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    contentLength = connection.getContentLengthLong();
-                } else {
-                    contentLength = connection.getContentLength();
-                }
-
-                if (contentLength > 0 && (contentLength * 1.2 > availableBytes)) {
-                    call.reject("STORAGE_FULL");
-                    return;
-                }
-
-                activeDownloads.put(trackId, connection);
-
                 File finalFile = new File(offlineDir, trackId + ".mp3");
                 tempFile = new File(offlineDir, trackId + ".tmp");
-
-                in = new BufferedInputStream(connection.getInputStream(), 32768);
                 out = new FileOutputStream(tempFile);
 
-                byte[] buffer = new byte[16384]; // 16KB streaming buffer
-                int bytesRead;
+                Uri parsedUri = Uri.parse(url);
+                String host = parsedUri.getHost() != null ? parsedUri.getHost().toLowerCase() : "";
+                boolean isGooglevideo = host.contains("googlevideo.com");
                 long totalBytesRead = 0;
-                long lastProgressTime = 0;
 
-                while ((bytesRead = in.read(buffer)) != -1) {
-                    out.write(buffer, 0, bytesRead);
-                    totalBytesRead += bytesRead;
+                if (isGooglevideo) {
+                    // Fetch YouTube googlevideo.com audio in bounded 512 KB byte-range chunks (HTTP 206)
+                    // using the matching InnerTube client User-Agent to avoid throttling and HTTP 403.
+                    long expectedTotal = -1L;
+                    try {
+                        String clenStr = parsedUri.getQueryParameter("clen");
+                        if (clenStr != null && !clenStr.isEmpty()) {
+                            expectedTotal = Long.parseLong(clenStr);
+                        }
+                    } catch (Exception ignored) {}
 
-                    long now = System.currentTimeMillis();
-                    if (now - lastProgressTime >= 100 || (contentLength > 0 && totalBytesRead == contentLength)) {
-                        lastProgressTime = now;
-                        JSObject progressData = new JSObject();
-                        progressData.put("trackId", trackId);
-                        progressData.put("receivedBytes", totalBytesRead);
-                        progressData.put("totalBytes", contentLength > 0 ? contentLength : totalBytesRead);
-                        double fraction = contentLength > 0 ? (double) totalBytesRead / (double) contentLength : 0.0;
-                        progressData.put("fraction", fraction);
-                        notifyListeners("downloadProgress", progressData);
+                    if (expectedTotal > 0 && (expectedTotal * 1.2 > availableBytes)) {
+                        throw new Exception("STORAGE_FULL");
                     }
+
+                    final long CHUNK_SIZE = 512L * 1024L;
+                    long pos = 0L;
+                    long lastProgressTime = 0;
+                    byte[] buffer = new byte[16384];
+
+                    while (expectedTotal <= 0 || pos < expectedTotal) {
+                        long end = (expectedTotal > 0)
+                                ? Math.min(expectedTotal - 1, pos + CHUNK_SIZE - 1)
+                                : (pos + CHUNK_SIZE - 1);
+
+                        URL chunkUrl = new URL(url);
+                        connection = (HttpURLConnection) chunkUrl.openConnection();
+                        connection.setConnectTimeout(12000);
+                        connection.setReadTimeout(20000);
+                        connection.setInstanceFollowRedirects(true);
+                        connection.setRequestProperty("User-Agent", effectiveUa);
+                        connection.setRequestProperty("Range", "bytes=" + pos + "-" + end);
+                        connection.connect();
+                        activeDownloads.put(trackId, connection);
+
+                        int code = connection.getResponseCode();
+                        if (code == 416) {
+                            connection.disconnect();
+                            connection = null;
+                            break;
+                        }
+                        if (code < 200 || code >= 300) {
+                            call.reject("Server returned HTTP " + code);
+                            return;
+                        }
+
+                        if (expectedTotal <= 0) {
+                            String cr = connection.getHeaderField("Content-Range");
+                            if (cr != null) {
+                                int slash = cr.lastIndexOf('/');
+                                if (slash >= 0 && slash + 1 < cr.length()) {
+                                    try {
+                                        expectedTotal = Long.parseLong(cr.substring(slash + 1).trim());
+                                    } catch (NumberFormatException ignored) {}
+                                }
+                            }
+                        }
+
+                        long chunkRead = 0;
+                        in = new BufferedInputStream(connection.getInputStream(), 32768);
+                        int bytesRead;
+                        while ((bytesRead = in.read(buffer)) != -1) {
+                            out.write(buffer, 0, bytesRead);
+                            totalBytesRead += bytesRead;
+                            chunkRead += bytesRead;
+
+                            long now = System.currentTimeMillis();
+                            if (now - lastProgressTime >= 100 || (expectedTotal > 0 && totalBytesRead >= expectedTotal)) {
+                                lastProgressTime = now;
+                                JSObject progressData = new JSObject();
+                                progressData.put("trackId", trackId);
+                                progressData.put("receivedBytes", totalBytesRead);
+                                progressData.put("totalBytes", expectedTotal > 0 ? expectedTotal : totalBytesRead);
+                                double fraction = expectedTotal > 0 ? (double) totalBytesRead / (double) expectedTotal : 0.0;
+                                progressData.put("fraction", fraction);
+                                notifyListeners("downloadProgress", progressData);
+                            }
+                        }
+                        in.close();
+                        in = null;
+                        connection.disconnect();
+                        connection = null;
+
+                        if (chunkRead <= 0) break;
+                        pos += chunkRead;
+                        if (code == 200 && expectedTotal <= 0) break;
+                    }
+                } else {
+                    URL downloadUrl = new URL(url);
+                    connection = (HttpURLConnection) downloadUrl.openConnection();
+                    connection.setConnectTimeout(15000);
+                    connection.setReadTimeout(30000);
+                    connection.setInstanceFollowRedirects(true);
+                    connection.setRequestProperty("User-Agent", effectiveUa);
+                    connection.connect();
+
+                    int responseCode = connection.getResponseCode();
+                    if (responseCode < 200 || responseCode >= 300) {
+                        call.reject("Server returned HTTP " + responseCode);
+                        return;
+                    }
+
+                    long contentLength = -1;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        contentLength = connection.getContentLengthLong();
+                    } else {
+                        contentLength = connection.getContentLength();
+                    }
+
+                    if (contentLength > 0 && (contentLength * 1.2 > availableBytes)) {
+                        call.reject("STORAGE_FULL");
+                        return;
+                    }
+
+                    activeDownloads.put(trackId, connection);
+
+                    in = new BufferedInputStream(connection.getInputStream(), 32768);
+                    byte[] buffer = new byte[16384]; // 16KB streaming buffer
+                    int bytesRead;
+                    long lastProgressTime = 0;
+
+                    while ((bytesRead = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, bytesRead);
+                        totalBytesRead += bytesRead;
+
+                        long now = System.currentTimeMillis();
+                        if (now - lastProgressTime >= 100 || (contentLength > 0 && totalBytesRead == contentLength)) {
+                            lastProgressTime = now;
+                            JSObject progressData = new JSObject();
+                            progressData.put("trackId", trackId);
+                            progressData.put("receivedBytes", totalBytesRead);
+                            progressData.put("totalBytes", contentLength > 0 ? contentLength : totalBytesRead);
+                            double fraction = contentLength > 0 ? (double) totalBytesRead / (double) contentLength : 0.0;
+                            progressData.put("fraction", fraction);
+                            notifyListeners("downloadProgress", progressData);
+                        }
+                    }
+                    in.close();
+                    in = null;
                 }
 
                 out.flush();
                 out.close();
                 out = null;
-                in.close();
-                in = null;
 
                 // Move tempFile to final destination
                 if (finalFile.exists()) {
