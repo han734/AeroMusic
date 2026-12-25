@@ -4385,9 +4385,16 @@ app.post("/api/import-tracks", async (req, res) => {
       let finalGenre = t.genre && t.genre !== "Music" ? t.genre : "";
       let finalExplicit: boolean | undefined = typeof t.isExplicit === "boolean" ? t.isExplicit : typeof t.explicit === "boolean" ? t.explicit : undefined;
 
-      const cacheKey = `${normAlphaNum(artist.split(/[,;&]/)[0] || artist)}::${normAlphaNum(title)}`;
-      const cached = importMatchCache[cacheKey];
-      if (cached && Date.now() - cached.ts < IMPORT_CACHE_TTL_MS) {
+      const cleanIsrc = typeof t.isrc === "string" ? t.isrc.trim().toUpperCase().replace(/[^A-Z0-9]/g, "") : "";
+      const cleanSpotifyId = typeof t.spotifyId === "string" ? t.spotifyId.trim().replace(/^spotify:track:/i, "") : "";
+      const titleArtistKey = `${normAlphaNum(artist.split(/[,;&]/)[0] || artist)}::${normAlphaNum(title)}`;
+      const lookupKeys = [
+        cleanIsrc.length >= 10 ? `isrc:${cleanIsrc}` : "",
+        /^[A-Za-z0-9]{22}$/.test(cleanSpotifyId) ? `sp:${cleanSpotifyId}` : "",
+        titleArtistKey,
+      ].filter(Boolean);
+      const cached = lookupKeys.map((k) => importMatchCache[k]).find((v) => v && Date.now() - v.ts < IMPORT_CACHE_TTL_MS);
+      if (cached) {
         if (!finalId && cached.id) finalId = cached.id;
         if (!finalThumbnail && cached.thumbnail) finalThumbnail = cached.thumbnail;
         if (!finalAlbum && cached.album) finalAlbum = cached.album;
@@ -4434,7 +4441,7 @@ app.post("/api/import-tracks", async (req, res) => {
       }
 
       if (finalId || finalThumbnail) {
-        importMatchCache[cacheKey] = {
+        const entry = {
           id: finalId && !String(finalId).startsWith("spotify-imp-") ? finalId : undefined,
           thumbnail: finalThumbnail || undefined,
           album: finalAlbum || undefined,
@@ -4443,6 +4450,9 @@ app.post("/api/import-tracks", async (req, res) => {
           explicit: finalExplicit,
           ts: Date.now(),
         };
+        for (const k of lookupKeys) {
+          importMatchCache[k] = entry;
+        }
         scheduleImportCacheSave();
       }
 

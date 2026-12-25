@@ -12,6 +12,8 @@ type ParsedTrack = {
   thumbnail?: string;
   isExplicit?: boolean;
   genre?: string;
+  spotifyId?: string;
+  isrc?: string;
 };
 
 function formatDurationValue(raw: unknown): string | undefined {
@@ -113,6 +115,8 @@ function parseCSV(text: string): ParsedTrack[] {
   const coverAliases = ["album image url", "track image url", "image url", "cover url", "image", "cover", "thumbnail", "art", "artwork", "imageurl", "coverurl"];
   const genreAliases = ["genres", "genre", "artist genres"];
   const explicitAliases = ["explicit", "is explicit", "explicit content"];
+  const uriAliases = ["track uri", "spotify uri", "uri", "track id", "spotify id"];
+  const isrcAliases = ["isrc", "isrc code"];
 
   const titleIdx = findHeaderIndex(headers, titleAliases);
   const artistIdx = findHeaderIndex(headers, artistAliases);
@@ -121,6 +125,8 @@ function parseCSV(text: string): ParsedTrack[] {
   const coverIdx = findHeaderIndex(headers, coverAliases);
   const genreIdx = findHeaderIndex(headers, genreAliases);
   const explicitIdx = findHeaderIndex(headers, explicitAliases);
+  const uriIdx = findHeaderIndex(headers, uriAliases);
+  const isrcIdx = findHeaderIndex(headers, isrcAliases);
 
   if (titleIdx === -1 || artistIdx === -1) {
     throw new Error("Could not find Title or Artist columns in CSV file.");
@@ -145,8 +151,13 @@ function parseCSV(text: string): ParsedTrack[] {
       const genre = rawGenre || undefined;
       const rawExplicit = explicitIdx !== -1 && cols[explicitIdx] ? cols[explicitIdx].trim().toLowerCase() : "";
       const isExplicit = rawExplicit === "true" || rawExplicit === "1" || rawExplicit === "yes" ? true : rawExplicit === "false" || rawExplicit === "0" || rawExplicit === "no" ? false : undefined;
+      const rawUri = uriIdx !== -1 && cols[uriIdx] ? cols[uriIdx].trim() : "";
+      const spotifyIdMatch = rawUri.match(/([A-Za-z0-9]{22})$/);
+      const spotifyId = spotifyIdMatch ? spotifyIdMatch[1] : undefined;
+      const rawIsrc = isrcIdx !== -1 && cols[isrcIdx] ? cols[isrcIdx].trim().toUpperCase().replace(/[^A-Z0-9]/g, "") : "";
+      const isrc = rawIsrc.length >= 10 ? rawIsrc : undefined;
 
-      tracks.push({ title, artist, album, duration, thumbnail, genre, isExplicit });
+      tracks.push({ title, artist, album, duration, thumbnail, genre, isExplicit, spotifyId, isrc });
     }
   }
   return tracks;
@@ -230,6 +241,12 @@ function parseJSON(text: string): ParsedTrack[] {
           ? String(trackObj.genres[0])
           : undefined;
 
+      const rawJsonUri = String(trackObj.uri || trackObj.trackUri || trackObj.spotifyId || trackObj.id || "").trim();
+      const spMatch = rawJsonUri.match(/([A-Za-z0-9]{22})$/);
+      const spotifyId = spMatch ? spMatch[1] : undefined;
+      const rawJsonIsrc = String(trackObj.isrc || trackObj.external_ids?.isrc || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const isrc = rawJsonIsrc.length >= 10 ? rawJsonIsrc : undefined;
+
       if (typeof title !== "string" || !title.trim()) return null;
 
       return {
@@ -239,6 +256,8 @@ function parseJSON(text: string): ParsedTrack[] {
         duration,
         thumbnail: typeof thumbnail === "string" && thumbnail.startsWith("http") ? thumbnail : undefined,
         genre,
+        spotifyId,
+        isrc,
       };
     })
     .filter((t): t is ParsedTrack => t !== null);
