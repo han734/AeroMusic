@@ -2134,13 +2134,19 @@ export default function App() {
   }, [isTrackMatch]);
 
   const trackSelectionSeqRef = useRef(0);
+  const currentUserRef = useRef<UserProfile | null>(null);
+  currentUserRef.current = currentUser;
+  const isOfflineModeRef = useRef<boolean>(false);
+  isOfflineModeRef.current = isOfflineMode;
 
   const handleTrackSelect = useCallback(async (track: Track, context: Track[]) => {
     const selectionSeq = ++trackSelectionSeqRef.current;
+    const activeUser = currentUserRef.current;
+    const offlineNow = isOfflineModeRef.current;
     // Record listening pattern history and play statistics (skipped during Private Session)
     if (track && !privateSessionRef.current) {
       try {
-        recordListeningHistory(track, currentUser?.username);
+        recordListeningHistory(track, activeUser?.username);
 
         // 1. Sliding window of last 20 played genres (for search personalization)
         if (track.genre) {
@@ -2154,8 +2160,8 @@ export default function App() {
         }
 
         // 2. Cumulative listening stats (for AeroWrapped)
-        const statsKey = currentUser?.username ? `aero-listening-stats_${currentUser.username}` : "aero-listening-stats_guest";
-        const statsJson = localStorage.getItem(statsKey) || (!currentUser ? localStorage.getItem("aero-listening-stats") : null);
+        const statsKey = activeUser?.username ? `aero-listening-stats_${activeUser.username}` : "aero-listening-stats_guest";
+        const statsJson = localStorage.getItem(statsKey) || (!activeUser ? localStorage.getItem("aero-listening-stats") : null);
         let stats: ListeningStats = statsJson ? JSON.parse(statsJson) : {
           totalDuration: 0,
           songPlays: {},
@@ -2196,8 +2202,12 @@ export default function App() {
 
         localStorage.setItem(statsKey, JSON.stringify(stats));
 
+        if (activeUser) {
+          setCurrentUser((prev) => (prev ? { ...prev, listeningStats: stats } : prev));
+        }
+
         // Sync to cloud account immediately upon starting a track
-        if (currentUser && !isOfflineMode) {
+        if (activeUser && !offlineNow) {
           const token = localStorage.getItem("aero-session-token");
           if (token) {
             aeroFetch("/api/auth/sync-listening-stats", {
