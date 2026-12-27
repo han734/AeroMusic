@@ -1,6 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { aeroFetch } from "./api";
 import { MediaNotification } from "./mediaNotification";
+import { ytMusicSearchSongs } from "./ytMusicService";
 
 export interface YtCandidate {
   videoId: string;
@@ -496,6 +497,90 @@ export async function resolveBestYouTubeTrack(
   // 2. Secondary query: Include movie/soundtrack context if present
   // 3. Fallback query: Clean title + artist
   const queriesToTry: string[] = [];
+
+  // 0. For audio playback, ALWAYS prefer YouTube Music's official Songs catalog (YT_FILTER_SONGS)
+  // over regular YouTube videos (avoids music-video intros, dialogues, lyric uploads & wrong versions).
+  if (!isMv) {
+    const ytmQueries = [
+      movieOrContext ? `${coreTitle} ${movieOrContext} ${primaryArtist}` : "",
+      `${coreTitle} ${primaryArtist}`,
+      featuredArtists.length > 0 ? `${coreTitle} ${primaryArtist} ${featuredArtists[0]}` : "",
+    ].filter(Boolean);
+
+    const norm = (s: string) => (s || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+    const normTight = (s: string) => (s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const reqTitleNorm = norm(coreTitle);
+    const reqTitleTight = normTight(coreTitle);
+    const reqArtistTokens = norm(allArtists.join(" ")).split(/\s+/).filter((t) => t.length >= 3);
+    const parseDurSec = (d: string): number => {
+      const p = (d || "").trim().split(":").map((x) => parseInt(x, 10));
+      if (p.some((n) => Number.isNaN(n))) return 0;
+      if (p.length === 2) return p[0] * 60 + p[1];
+      if (p.length === 3) return p[0] * 3600 + p[1] * 60 + p[2];
+      return 0;
+    };
+    const reqDurSec = parseDurSec(durationHint || "");
+    const badModRx = /\b(karaoke|tribute|cover|instrumental|8d|slowed|reverb|sped up|nightcore|lofi|lo-fi|mashup)\b/i;
+    const reqHasMod = badModRx.test(rawTitle);
+
+    let bestYtmId: string | null = null;
+    let bestYtmScore = -99999;
+    let bestYtmLabel = "";
+
+    for (const ytmQ of ytmQueries) {
+      try {
+        const ytmSongs = await ytMusicSearchSongs(ytmQ, 8);
+        for (const s of ytmSongs) {
+          if (!s?.id) continue;
+          const cTitleNorm = norm(s.title || "");
+          const cTitleTight = normTight(s.title || "");
+          const cArtistNorm = norm(s.artist || "");
+          let score = 0;
+
+          if (reqTitleTight && cTitleTight === reqTitleTight) score += 260;
+          else if (reqTitleNorm && (cTitleNorm.includes(reqTitleNorm) || reqTitleNorm.includes(cTitleNorm))) score += 170;
+          else {
+            const rt = reqTitleNorm.split(/\s+/).filter((t) => t.length >= 2);
+            const hits = rt.filter((t) => cTitleNorm.includes(t)).length;
+            if (rt.length > 0 && hits / rt.length >= 0.7) score += 120;
+            else score -= 220;
+          }
+
+          if (reqArtistTokens.length > 0) {
+            const hits = reqArtistTokens.filter((t) => cArtistNorm.includes(t) || cTitleNorm.includes(t)).length;
+            score += Math.round((hits / reqArtistTokens.length) * 220);
+            if (hits === 0) score -= 200;
+          }
+
+          const cDurSec = parseDurSec(s.duration || "");
+          if (reqDurSec > 0 && cDurSec > 0) {
+            const diff = Math.abs(reqDurSec - cDurSec);
+            if (diff <= 3) score += 140;
+            else if (diff <= 8) score += 70;
+            else if (diff > 25) score -= 180;
+          }
+
+          if (!reqHasMod && badModRx.test(s.title || "")) {
+            score -= 320;
+          }
+
+          if (score > bestYtmScore) {
+            bestYtmScore = score;
+            bestYtmId = s.id;
+            bestYtmLabel = `"${s.title}" by ${s.artist}`;
+          }
+        }
+        if (bestYtmScore >= 420) break;
+      } catch (err) {
+        console.warn("[youtubeResolver] YouTube Music lookup error:", err);
+      }
+    }
+
+    if (bestYtmId && bestYtmScore >= 180) {
+      console.log(`[youtubeResolver] Official YouTube Music match: ${bestYtmLabel} (ID: ${bestYtmId}, Score: ${bestYtmScore})`);
+      return bestYtmId;
+    }
+  }
 
   if (isMv) {
     queriesToTry.push(`${primaryArtist} ${coreTitle} official music video`);
