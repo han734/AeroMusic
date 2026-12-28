@@ -587,7 +587,7 @@ public class MediaNotificationService extends Service implements AudioManager.On
                     exoPlayer.clearMediaItems();
                 } catch (Exception ignored) {}
             }
-        } else if (url != null && !url.isEmpty() && !url.equals(currentUrl)) {
+        } else if (url != null && !url.isEmpty() && !isSameMediaUrl(url, currentUrl)) {
             currentUrl = url;
             isPrepared = false;
             isBuffering = true;
@@ -599,17 +599,7 @@ public class MediaNotificationService extends Service implements AudioManager.On
             }
 
             try {
-                Uri mediaUri;
-                int capIdx = url.indexOf("/_capacitor_file_/");
-                if (capIdx >= 0) {
-                    String decodedPath = Uri.decode(url.substring(capIdx + "/_capacitor_file_".length()));
-                    if (!decodedPath.startsWith("/")) decodedPath = "/" + decodedPath;
-                    mediaUri = Uri.fromFile(new File(decodedPath));
-                } else if (url.startsWith("/")) {
-                    mediaUri = Uri.fromFile(new File(url));
-                } else {
-                    mediaUri = Uri.parse(url);
-                }
+                Uri mediaUri = resolveMediaUri(url);
 
                 MediaItem mediaItem = MediaItem.fromUri(mediaUri);
                 exoPlayer.setMediaItem(mediaItem);
@@ -919,6 +909,14 @@ public class MediaNotificationService extends Service implements AudioManager.On
         adv.putExtra("index", nextIdx);
         sendBroadcast(adv);
 
+        // Prefer local downloaded audio file so offline playlists auto-advance seamlessly
+        File localFile = findLocalOfflineFile(nextItem.videoId);
+        if (localFile != null) {
+            Log.i(TAG, "Native queue advancing to offline file: " + localFile.getAbsolutePath());
+            startPreparedStream(Uri.fromFile(localFile).toString(), DEFAULT_UA);
+            return true;
+        }
+
         resolveExecutor.execute(() -> {
             InnerTubeResolver.StreamResult res = InnerTubeResolver.resolve(nextItem.videoId, "");
             progressHandler.post(() -> {
@@ -940,6 +938,40 @@ public class MediaNotificationService extends Service implements AudioManager.On
         return true;
     }
 
+    private File findLocalOfflineFile(String videoId) {
+        if (videoId == null || videoId.isEmpty()) return null;
+        File offlineDir = new File(getFilesDir(), "offline_audio");
+        File mp3 = new File(offlineDir, videoId + ".mp3");
+        if (mp3.exists() && mp3.length() > 0) {
+            return mp3;
+        }
+        return null;
+    }
+
+    private Uri resolveMediaUri(String url) {
+        if (url == null || url.isEmpty()) return Uri.EMPTY;
+        int capIdx = url.indexOf("/_capacitor_file_/");
+        if (capIdx >= 0) {
+            String decodedPath = Uri.decode(url.substring(capIdx + "/_capacitor_file_".length()));
+            if (!decodedPath.startsWith("/")) decodedPath = "/" + decodedPath;
+            return Uri.fromFile(new File(decodedPath));
+        } else if (url.startsWith("/")) {
+            return Uri.fromFile(new File(url));
+        } else {
+            return Uri.parse(url);
+        }
+    }
+
+    private boolean isSameMediaUrl(String a, String b) {
+        if (a == null || b == null || a.isEmpty() || b.isEmpty()) return false;
+        if (a.equals(b)) return true;
+        try {
+            return resolveMediaUri(a).toString().equals(resolveMediaUri(b).toString());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private void startPreparedStream(String url, String userAgent) {
         currentUrl = url;
         isPrepared = false;
@@ -950,7 +982,7 @@ public class MediaNotificationService extends Service implements AudioManager.On
             initExoPlayer(desiredUa);
         }
         try {
-            MediaItem mediaItem = MediaItem.fromUri(Uri.parse(url));
+            MediaItem mediaItem = MediaItem.fromUri(resolveMediaUri(url));
             exoPlayer.setMediaItem(mediaItem);
             exoPlayer.setVolume(lastVolume);
             exoPlayer.prepare();
