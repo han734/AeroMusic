@@ -666,6 +666,9 @@ public class MediaNotificationService extends Service implements AudioManager.On
                 }
                 exoPlayer.setVolume(lastVolume);
                 exoPlayer.prepare();
+                if ("file".equals(mediaUri.getScheme())) {
+                    tryPrequeueNextGaplessOffline(nativeQueueIndex);
+                }
                 if (lastIsPlaying) {
                     acquireWakeLock();
                     requestAudioFocus();

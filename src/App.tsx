@@ -3057,6 +3057,8 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    showShortcutsModal,
+    isCarModeOpen,
     isExtendedPlayer,
     isFmExtendedOpen,
     playlistModalTrack,

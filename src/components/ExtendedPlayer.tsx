@@ -127,16 +127,7 @@ export default function ExtendedPlayer({
     }
   }, [currentTrack]);
 
-  // Allow pressing Escape on desktop to minimize/exit ExtendedPlayer
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  // Escape key handling is centralized in App.tsx so topmost overlays close one at a time
 
   const handleOffsetChange = (newOffset: number) => {
     setSyncOffset(newOffset);
@@ -644,7 +635,11 @@ export default function ExtendedPlayer({
                 <button
                   type="button"
                   aria-label="Sleep timer"
-                  onClick={() => setShowSleepMenu((prev) => !prev)}
+                  onClick={() => {
+                    setShowSleepMenu((prev) => !prev);
+                    setShowVersionMenu(false);
+                    setShowAudioLab(false);
+                  }}
                   className={`h-9 px-2.5 rounded-full border backdrop-blur-xl transition flex items-center gap-1.5 cursor-pointer ${
                     sleepActive
                       ? "bg-violet-600/30 text-violet-200 border-violet-400/50"

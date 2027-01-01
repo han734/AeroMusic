@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, shell, dialog, ipcMain, session, nativeImage, Tray, Menu, globalShortcut } = require('electron');
+const { app, BrowserWindow, shell, dialog, ipcMain, session, nativeImage, Tray, Menu, globalShortcut, screen } = require('electron');
 const path = require('path');
 const http = require('http');
 const net = require('net');
@@ -28,6 +28,7 @@ try {
 let mainWindow = null;
 let serverPort = 3000;
 let tray = null;
+let rebuildTrayMenuFn = null;
 let isQuitting = false;
 let minimizeToTray = true;
 
@@ -35,16 +36,34 @@ function getWindowStatePath() {
   return path.join(app.getPath('userData'), 'window-state.json');
 }
 
+function isPointVisibleOnAnyDisplay(x, y, width, height) {
+  try {
+    const displays = screen.getAllDisplays();
+    return displays.some(({ workArea }) => (
+      x < workArea.x + workArea.width - 80 &&
+      x + width > workArea.x + 80 &&
+      y >= workArea.y - 20 &&
+      y < workArea.y + workArea.height - 80
+    ));
+  } catch {
+    return true;
+  }
+}
+
 function loadWindowState() {
   try {
     const file = getWindowStatePath();
     if (fsSync.existsSync(file)) {
       const parsed = JSON.parse(fsSync.readFileSync(file, 'utf8'));
+      const width = typeof parsed.width === 'number' && parsed.width >= 900 ? parsed.width : 1280;
+      const height = typeof parsed.height === 'number' && parsed.height >= 600 ? parsed.height : 800;
+      const hasCoords = typeof parsed.x === 'number' && typeof parsed.y === 'number';
+      const coordsValid = hasCoords && isPointVisibleOnAnyDisplay(parsed.x, parsed.y, width, height);
       return {
-        width: typeof parsed.width === 'number' && parsed.width >= 900 ? parsed.width : 1280,
-        height: typeof parsed.height === 'number' && parsed.height >= 600 ? parsed.height : 800,
-        x: typeof parsed.x === 'number' ? parsed.x : undefined,
-        y: typeof parsed.y === 'number' ? parsed.y : undefined,
+        width,
+        height,
+        x: coordsValid ? parsed.x : undefined,
+        y: coordsValid ? parsed.y : undefined,
         isMaximized: Boolean(parsed.isMaximized),
         minimizeToTray: parsed.minimizeToTray !== false,
       };
@@ -145,6 +164,7 @@ function setupSystemTray() {
       tray.setContextMenu(contextMenu);
     };
 
+    rebuildTrayMenuFn = rebuildTrayMenu;
     rebuildTrayMenu();
     tray.on('click', () => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -411,6 +431,9 @@ function updateTaskbarThumbnailButtons(state) {
 
   if (state) {
     currentThumbarState = { ...currentThumbarState, ...state };
+    if (rebuildTrayMenuFn) {
+      try { rebuildTrayMenuFn(); } catch (_) {}
+    }
   }
 
   const { isPlaying, hasTrack } = currentThumbarState;
@@ -543,6 +566,9 @@ ipcMain.handle('get-minimize-to-tray', () => minimizeToTray);
 
 ipcMain.handle('set-minimize-to-tray', (_event, enabled) => {
   minimizeToTray = Boolean(enabled);
+  if (rebuildTrayMenuFn) {
+    try { rebuildTrayMenuFn(); } catch (_) {}
+  }
   scheduleSaveWindowState();
   return minimizeToTray;
 });
