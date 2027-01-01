@@ -8,6 +8,7 @@ import { aeroFetch, getPlaceholderUrl } from "../lib/api";
 import { ytMusicSearch } from "../lib/ytMusicService";
 import { useAllowExplicit, filterExplicitTracks, isTrackExplicit } from "../lib/contentFilter";
 import ExplicitBadge from "./ExplicitBadge";
+import { CardGridSkeleton, TrackRowSkeleton } from "./Skeleton";
 import ArtistLinks from "./ArtistLinks";
 
 type SearchCategory = "all" | "tracks" | "albums" | "artists" | "profiles";
@@ -372,17 +373,20 @@ export default function SearchDashboard({
   return (
     <div id="search-dashboard" className="flex-1 overflow-y-auto p-6 text-white bg-black select-none relative custom-scrollbar">
       
-      {/* Dynamic Ambient Backdrop Glow */}
+      {/* Dynamic Ambient Backdrop Glow (fast radial gradient on mobile, full blur on desktop) */}
       {currentTrack && (
-        <div className="absolute top-0 left-0 right-0 h-[450px] overflow-hidden pointer-events-none opacity-[0.18] filter blur-[110px] transition-all duration-1000 z-0">
-          <img 
-            src={currentTrack.thumbnail} 
-            className="w-full h-full object-cover scale-150" 
-            alt="" 
-            referrerPolicy="no-referrer"
-          />
-          <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#121212]/50 to-[#121212]" />
-        </div>
+        <>
+          <div className="md:hidden absolute top-0 left-0 right-0 h-[320px] pointer-events-none z-0 bg-[radial-gradient(ellipse_at_top,rgba(139,92,246,0.18),transparent_70%)]" />
+          <div className="hidden md:block absolute top-0 left-0 right-0 h-[450px] overflow-hidden pointer-events-none opacity-[0.18] filter blur-[110px] transition-all duration-1000 z-0">
+            <img 
+              src={currentTrack.thumbnail} 
+              className="w-full h-full object-cover scale-150" 
+              alt="" 
+              referrerPolicy="no-referrer"
+            />
+            <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#121212]/50 to-[#121212]" />
+          </div>
+        </>
       )}
 
       {/* Header Search Info */}
@@ -500,12 +504,11 @@ export default function SearchDashboard({
         </div>
       )}
 
-      {/* Loading state */}
+      {/* Loading state — shimmer skeletons matching final layout */}
       {loading && (
-        <div className="flex flex-col items-center justify-center py-20 text-zinc-400 relative z-10">
-          <Loader2 className="animate-spin text-violet-400 mb-4" size={32} />
-          <p className="text-sm font-semibold">Searching music & albums...</p>
-          <p className="text-xs text-zinc-500 mt-1">Classifying songs, albums, and artist discographies.</p>
+        <div className="space-y-8 relative z-10 py-2">
+          <CardGridSkeleton count={6} />
+          <TrackRowSkeleton count={6} />
         </div>
       )}
 

@@ -53,6 +53,7 @@ import { getAllowExplicitContent } from "./lib/contentFilter";
 import { recordListeningHistory } from "./lib/recommendationEngine";
 import { ytMusicGetCharts, ytMusicGetNewReleases, ytMusicGetTrackRadio } from "./lib/ytMusicService";
 import CarModeModal from "./components/CarModeModal";
+import KeyboardShortcutsModal from "./components/KeyboardShortcutsModal";
 import { Check, X, Loader2, MessageSquare, RefreshCw, Radio, Square, Volume2, VolumeX, WifiOff, Moon } from "lucide-react";
 import { appToast, appConfirm } from "./components/ToastProvider";
 import { triggerHaptic } from "./lib/haptics";
@@ -195,6 +196,7 @@ export default function App() {
     try { return localStorage.getItem("aero_loudness_norm") === "true"; } catch { return false; }
   });
   const [isCarModeOpen, setIsCarModeOpen] = useState<boolean>(false);
+  const [showShortcutsModal, setShowShortcutsModal] = useState<boolean>(false);
   const autoplayFetchingRef = useRef<boolean>(false);
 
   useEffect(() => {
@@ -2683,6 +2685,10 @@ export default function App() {
       if (data.action === "pause") { setIsPlaying(false); if (activeRoomId && isHost) handleBroadcastPlayback(currentTrack, false, progressRef.current); }
       if (data.action === "next")  handleNext();
       if (data.action === "prev")  handlePrevious();
+      if (data.action === "like" && currentTrack) {
+        handleToggleLike(currentTrack);
+        triggerHaptic(18);
+      }
       if (data.action === "seek" && data.position !== undefined) handleSeek(data.position);
     };
   }, [handlePrevious, handleNext, currentTrack, tracksContext, activeRoomId, isHost, handleBroadcastPlayback, handleSeek, isFmPlaying, isFmBuffering, isPlaying, activeFm, playFmStation, stopFmPlayback]);
@@ -2959,7 +2965,8 @@ export default function App() {
       }
 
       if (e.key === "Escape") {
-        if (isCarModeOpen) setIsCarModeOpen(false);
+        if (showShortcutsModal) setShowShortcutsModal(false);
+        else if (isCarModeOpen) setIsCarModeOpen(false);
         else if (isExtendedPlayer) setIsExtendedPlayer(false);
         else if (isFmExtendedOpen) setIsFmExtendedOpen(false);
         else if (playlistModalTrack) setPlaylistModalTrack(null);
@@ -2968,6 +2975,12 @@ export default function App() {
       }
 
       if (isEditable) return;
+
+      if (e.key === "?") {
+        e.preventDefault();
+        setShowShortcutsModal((p) => !p);
+        return;
+      }
 
       if (e.key === "/") {
         e.preventDefault();
@@ -4271,6 +4284,10 @@ export default function App() {
           onToggleLike={handleToggleLike}
           onClose={() => setIsCarModeOpen(false)}
         />
+      )}
+
+      {showShortcutsModal && (
+        <KeyboardShortcutsModal onClose={() => setShowShortcutsModal(false)} />
       )}
 
       {/* Share Track Modal (Instagram Story Card, WhatsApp, Link) */}

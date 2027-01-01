@@ -1,6 +1,6 @@
-import React from "react";
+import React, { useState } from "react";
 import { motion } from "motion/react";
-import { Play, Pause, SkipBack, SkipForward, Maximize2, Shuffle, Repeat, Heart, Check, Download, Volume2, VolumeX, Loader2 } from "lucide-react";
+import { Play, Pause, SkipBack, SkipForward, Maximize2, Shuffle, Repeat, Heart, Check, Download, Volume2, VolumeX, Loader2, Pin } from "lucide-react";
 import { Track } from "../types";
 
 interface MiniPlayerProps {
@@ -61,6 +61,15 @@ export default function MiniPlayer({
   const isLiked = currentTrack ? likedTracks.some((t) => t.id === currentTrack.id) : false;
   const isDownloaded = currentTrack ? downloadedTracks.some((t) => t.id === currentTrack.id) : false;
 
+  const [isPinned, setIsPinned] = useState(false);
+  const canPin = typeof window !== "undefined" && Boolean((window as any).electronAPI?.setAlwaysOnTop);
+  const handleTogglePin = async () => {
+    try {
+      const next = await (window as any).electronAPI.setAlwaysOnTop(!isPinned);
+      setIsPinned(Boolean(next));
+    } catch {}
+  };
+
   if (!currentTrack) return null;
 
   return (
@@ -79,13 +88,26 @@ export default function MiniPlayer({
           <span className="w-2 h-2 rounded-full bg-violet-500 animate-pulse" />
           <span className="text-[10px] font-mono tracking-widest text-zinc-500 uppercase font-bold">Mini Player</span>
         </div>
-        <button
-          onClick={onRestore}
-          className="text-zinc-400 hover:text-white transition duration-200 cursor-pointer p-1 rounded-md hover:bg-zinc-900"
-          title="Restore main interface"
-        >
-          <Maximize2 size={14} />
-        </button>
+        <div className="flex items-center gap-1">
+          {canPin && (
+            <button
+              type="button"
+              onClick={handleTogglePin}
+              className={`transition duration-200 cursor-pointer p-1 rounded-md hover:bg-zinc-900 ${isPinned ? "text-violet-400" : "text-zinc-400 hover:text-white"}`}
+              title={isPinned ? "Unpin window" : "Keep always on top"}
+              aria-label={isPinned ? "Unpin window" : "Keep always on top"}
+            >
+              <Pin size={13} />
+            </button>
+          )}
+          <button
+            onClick={onRestore}
+            className="text-zinc-400 hover:text-white transition duration-200 cursor-pointer p-1 rounded-md hover:bg-zinc-900"
+            title="Restore main interface"
+          >
+            <Maximize2 size={14} />
+          </button>
+        </div>
       </div>
 
       {/* Track info & Artwork */}

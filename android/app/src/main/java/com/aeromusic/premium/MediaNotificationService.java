@@ -74,6 +74,7 @@ public class MediaNotificationService extends Service implements AudioManager.On
     public static final String ACTION_PAUSE     = "com.aeromusic.premium.ACTION_PAUSE";
     public static final String ACTION_NEXT      = "com.aeromusic.premium.ACTION_NEXT";
     public static final String ACTION_PREV      = "com.aeromusic.premium.ACTION_PREV";
+    public static final String ACTION_LIKE      = "com.aeromusic.premium.ACTION_LIKE";
     public static final String ACTION_UPDATE    = "com.aeromusic.premium.ACTION_UPDATE";
     public static final String ACTION_SET_QUEUE = "com.aeromusic.premium.ACTION_SET_QUEUE";
     public static final String ACTION_SET_EQ    = "com.aeromusic.premium.ACTION_SET_EQ";
@@ -550,6 +551,9 @@ public class MediaNotificationService extends Service implements AudioManager.On
                     broadcastAction("prev");
                 }
                 return START_STICKY;
+            case ACTION_LIKE:
+                broadcastAction("like");
+                return START_STICKY;
             case ACTION_SET_QUEUE:
                 updateNativeQueue(intent.getStringExtra("queueJson"), intent.getIntExtra("queueIndex", -1));
                 return START_STICKY;
@@ -772,6 +776,10 @@ public class MediaNotificationService extends Service implements AudioManager.On
                 android.R.drawable.ic_media_next, "Next",
                 makeServicePendingIntent(ACTION_NEXT, 2));
 
+        NotificationCompat.Action likeAction = new NotificationCompat.Action(
+                android.R.drawable.btn_star_big_off, "Like",
+                makeServicePendingIntent(ACTION_LIKE, 3));
+
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle(lastTitle)
                 .setContentText(lastArtist)
@@ -785,6 +793,7 @@ public class MediaNotificationService extends Service implements AudioManager.On
                 .addAction(prevAction)
                 .addAction(playPauseAction)
                 .addAction(nextAction)
+                .addAction(likeAction)
                 .setStyle(new MediaStyle()
                         .setMediaSession(mediaSession.getSessionToken())
                         .setShowActionsInCompactView(0, 1, 2));

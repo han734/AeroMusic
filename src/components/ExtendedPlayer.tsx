@@ -5,6 +5,7 @@ import { Track } from "../types";
 import { aeroFetch, getHighResArtwork } from "../lib/api";
 import { translateLyricsClientFallback } from "../lib/lyricsTranslate";
 import { getCachedLyrics, setCachedLyrics } from "../lib/lyricsCache";
+import { extractDominantColor } from "../lib/dominantColor";
 import ExplicitBadge from "./ExplicitBadge";
 import ArtistLinks from "./ArtistLinks";
 
@@ -85,6 +86,7 @@ export default function ExtendedPlayer({
 }: ExtendedPlayerProps) {
   const [mobileView, setMobileView] = useState<"artwork" | "lyrics">("artwork");
   const [artworkSrc, setArtworkSrc] = useState<string>("");
+  const [ambientRgb, setAmbientRgb] = useState<string | null>(null);
   const [loadingMv, setLoadingMv] = useState(false);
   const [showSleepMenu, setShowSleepMenu] = useState(false);
   const [showAudioLab, setShowAudioLab] = useState(false);
@@ -93,7 +95,13 @@ export default function ExtendedPlayer({
   const sleepLabel = sleepAtEndOfTrack ? "End" : sleepRemainingSec > 0 ? `${Math.ceil(sleepRemainingSec / 60)}m` : "";
 
   useEffect(() => {
-    setArtworkSrc(getHighResArtwork(currentTrack?.thumbnail));
+    const hiRes = getHighResArtwork(currentTrack?.thumbnail);
+    setArtworkSrc(hiRes);
+    let alive = true;
+    extractDominantColor(hiRes || currentTrack?.thumbnail).then((rgb) => {
+      if (alive) setAmbientRgb(rgb);
+    });
+    return () => { alive = false; };
   }, [currentTrack?.thumbnail]);
   const [lyrics, setLyrics] = useState("");
   const [translation, setTranslation] = useState("");
@@ -490,7 +498,14 @@ export default function ExtendedPlayer({
           style={{ filter: "blur(64px) saturate(2.2) brightness(0.68)" }}
           referrerPolicy="no-referrer"
         />
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(255,255,255,0.08),transparent_55%),linear-gradient(to_bottom,rgba(9,9,11,0.18)_0%,rgba(9,9,11,0.55)_65%,rgba(9,9,11,0.92)_100%)]" />
+        <div
+          className="absolute inset-0 transition-all duration-700"
+          style={{
+            background: ambientRgb
+              ? `radial-gradient(ellipse at top, rgba(${ambientRgb}, 0.35), transparent 60%), linear-gradient(to bottom, rgba(${ambientRgb}, 0.14) 0%, rgba(9,9,11,0.58) 65%, rgba(9,9,11,0.94) 100%)`
+              : `radial-gradient(ellipse at top, rgba(255,255,255,0.08), transparent 55%), linear-gradient(to bottom, rgba(9,9,11,0.18) 0%, rgba(9,9,11,0.55) 65%, rgba(9,9,11,0.92) 100%)`,
+          }}
+        />
       </div>
 
       {/* Floating Corner Chrome (Back button top-left, Volume pill top-right; md:pr-44 clears Electron window controls) */}
