@@ -10,6 +10,7 @@ import { useAllowExplicit, filterExplicitTracks } from "../lib/contentFilter";
 import ExplicitBadge from "./ExplicitBadge";
 import ArtistLinks from "./ArtistLinks";
 import { getBrandedCuratedCover } from "../lib/curatedCovers";
+import { getActiveOccasion, generateOccasionCoverSvg, type OccasionPlaylist } from "../lib/seasonalEvents";
 import AuthPanel from "./AuthPanel";
 
 interface EQSliders {
@@ -624,6 +625,41 @@ export default function HomeDashboard({
     if (hour < 12) return "Good Morning";
     if (hour < 18) return "Good Afternoon";
     return "Good Evening";
+  };
+
+  const activeOccasion = useMemo(() => getActiveOccasion(), []);
+  const [loadingOccasionId, setLoadingOccasionId] = useState<string | null>(null);
+  const handleOpenOccasionPlaylist = async (pl: OccasionPlaylist) => {
+    if (loadingOccasionId) return;
+    setLoadingOccasionId(pl.id);
+    try {
+      const tracks = await ytMusicSearchSongs(pl.query);
+      if (tracks && tracks.length > 0) {
+        const mapped: Track[] = tracks.slice(0, 25).map((t) => ({
+          id: t.id,
+          title: t.title,
+          artist: t.artist,
+          album: t.album || pl.title,
+          thumbnail: t.thumbnail || generateOccasionCoverSvg(pl),
+          duration: t.duration || "3:30",
+          genre: t.genre || "Music",
+          isExplicit: t.isExplicit,
+        }));
+        onSelectPlaylist({
+          id: pl.id,
+          name: pl.title,
+          description: `${activeOccasion.emoji} ${pl.subtitle}`,
+          tracks: mapped,
+          coverUrl: generateOccasionCoverSvg(pl),
+        });
+      } else {
+        appToast(`Could not load tracks for "${pl.title}" right now.`, "warning");
+      }
+    } catch {
+      appToast(`Failed to load "${pl.title}".`, "error");
+    } finally {
+      setLoadingOccasionId(null);
+    }
   };
 
   const handleSelectCurated = async (id: string) => {
@@ -1244,6 +1280,62 @@ export default function HomeDashboard({
       </div>
 
 
+
+      {/* Seasonal, Festival & Everyday Moments Shelf (Automatic 365-day Calendar) */}
+      {!selectedPlaylist && !showAllCategory && (
+        <section className="mb-6 md:mb-8 relative z-10">
+          <div className="flex items-end justify-between gap-3 mb-3">
+            <div>
+              <span
+                className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full mb-1.5 border border-white/15"
+                style={{
+                  background: `linear-gradient(90deg, ${activeOccasion.accentFrom}33, ${activeOccasion.accentTo}33)`,
+                }}
+              >
+                <span>{activeOccasion.emoji}</span>
+                <span className="text-zinc-100">{activeOccasion.badge}</span>
+              </span>
+              <h3 className="text-xl md:text-2xl font-extrabold tracking-tight text-white">
+                {activeOccasion.title}
+              </h3>
+              <p className="text-xs text-zinc-400 mt-0.5">{activeOccasion.subtitle}</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            {activeOccasion.playlists.map((pl) => {
+              const cover = generateOccasionCoverSvg(pl);
+              const isBusy = loadingOccasionId === pl.id;
+              return (
+                <button
+                  key={pl.id}
+                  type="button"
+                  onClick={() => handleOpenOccasionPlaylist(pl)}
+                  disabled={Boolean(loadingOccasionId)}
+                  className="group text-left rounded-2xl bg-zinc-900/60 hover:bg-zinc-800/80 border border-white/[0.07] hover:border-white/20 p-3 transition-all cursor-pointer disabled:opacity-70"
+                >
+                  <div className="relative aspect-square w-full rounded-xl overflow-hidden mb-2.5 shadow-lg">
+                    <img
+                      src={cover}
+                      alt={pl.title}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                    <div className={`absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-emerald-500 text-black flex items-center justify-center shadow-xl transition-all duration-200 ${isBusy ? "opacity-100" : "opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0"}`}>
+                      {isBusy ? (
+                        <RefreshCw size={15} className="animate-spin" />
+                      ) : (
+                        <Play size={15} fill="black" className="ml-0.5" />
+                      )}
+                    </div>
+                  </div>
+                  <div className="text-sm font-bold text-white truncate">{pl.title}</div>
+                  <div className="text-xs text-zinc-400 truncate mt-0.5">{pl.subtitle}</div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Premium Hero Banner (only if no specific playlist is loaded) */}
       {!selectedPlaylist && (() => {
