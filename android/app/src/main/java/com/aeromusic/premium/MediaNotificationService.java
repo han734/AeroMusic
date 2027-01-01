@@ -36,6 +36,7 @@ import androidx.media.session.MediaButtonReceiver;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.database.StandaloneDatabaseProvider;
 import androidx.media3.datasource.DataSource;
@@ -163,6 +164,8 @@ public class MediaNotificationService extends Service implements AudioManager.On
     private String  lastArtwork    = "";
     private boolean lastIsPlaying  = false;
     private float   lastVolume     = 1.0f;
+    private float   lastPlaybackRate = 1.0f;
+    private int     gaplessQueuedNextIndex = -1;
     private long    lastDurationMs = 0;
     private long    lastPositionMs = 0;
     private Bitmap  lastBitmap     = null;
@@ -281,8 +284,48 @@ public class MediaNotificationService extends Service implements AudioManager.On
                 .build();
 
         exoPlayer.setVolume(lastVolume);
+        exoPlayer.setPlaybackParameters(new PlaybackParameters(lastPlaybackRate));
         attachHardwareEqualizer();
         exoPlayer.addListener(new Player.Listener() {
+            @Override
+            public void onMediaItemTransition(MediaItem mediaItem, int reason) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && gaplessQueuedNextIndex >= 0) {
+                    final QueueItem transitionedItem;
+                    final int newIdx = gaplessQueuedNextIndex;
+                    gaplessQueuedNextIndex = -1;
+                    synchronized (nativeQueue) {
+                        if (newIdx < nativeQueue.size()) {
+                            nativeQueueIndex = newIdx;
+                            transitionedItem = nativeQueue.get(newIdx);
+                        } else {
+                            transitionedItem = null;
+                        }
+                    }
+                    if (transitionedItem != null) {
+                        Log.i(TAG, "Gapless auto-transitioned to: " + transitionedItem.title);
+                        lastTitle = transitionedItem.title;
+                        lastArtist = transitionedItem.artist;
+                        lastArtwork = transitionedItem.artwork;
+                        lastPositionMs = 0;
+                        lastIsPlaying = true;
+                        File local = findLocalOfflineFile(transitionedItem.videoId);
+                        if (local != null) currentUrl = Uri.fromFile(local).toString();
+                        Intent adv = new Intent(BROADCAST_ACTION);
+                        adv.setPackage(getPackageName());
+                        adv.putExtra("action", "queueAdvance");
+                        adv.putExtra("videoId", transitionedItem.videoId);
+                        adv.putExtra("index", newIdx);
+                        sendBroadcast(adv);
+                        updateMediaSession();
+                        showNotification(lastBitmap);
+                        if (lastArtwork != null && !lastArtwork.isEmpty()) {
+                            new ArtworkLoader().execute(lastArtwork);
+                        }
+                        tryPrequeueNextGaplessOffline(newIdx);
+                    }
+                }
+            }
+
             @Override
             public void onPlaybackStateChanged(int playbackState) {
                 if (playbackState == Player.STATE_BUFFERING) {
@@ -575,6 +618,14 @@ public class MediaNotificationService extends Service implements AudioManager.On
             }
         }
 
+        float playbackRate = intent.getFloatExtra("playbackRate", -1f);
+        if (playbackRate >= 0.5f && playbackRate <= 2.0f) {
+            lastPlaybackRate = playbackRate;
+            if (exoPlayer != null) {
+                exoPlayer.setPlaybackParameters(new PlaybackParameters(lastPlaybackRate));
+            }
+        }
+
         String userAgent = intent.getStringExtra("userAgent");
         int seekToMs = intent.getIntExtra("seekTo", -1);
 
@@ -603,6 +654,7 @@ public class MediaNotificationService extends Service implements AudioManager.On
             try {
                 Uri mediaUri = resolveMediaUri(url);
 
+                gaplessQueuedNextIndex = -1;
                 MediaItem mediaItem = MediaItem.fromUri(mediaUri);
                 exoPlayer.setMediaItem(mediaItem);
                 if (seekToMs > 0) {
@@ -916,6 +968,7 @@ public class MediaNotificationService extends Service implements AudioManager.On
         if (localFile != null) {
             Log.i(TAG, "Native queue advancing to offline file: " + localFile.getAbsolutePath());
             startPreparedStream(Uri.fromFile(localFile).toString(), DEFAULT_UA);
+            tryPrequeueNextGaplessOffline(nextIdx);
             return true;
         }
 
@@ -974,6 +1027,32 @@ public class MediaNotificationService extends Service implements AudioManager.On
         }
     }
 
+    private void tryPrequeueNextGaplessOffline(int currentIdx) {
+        if (exoPlayer == null) return;
+        final int candidateIdx;
+        final QueueItem candidateItem;
+        synchronized (nativeQueue) {
+            if (nativeQueue.size() <= 1 || currentIdx < 0) return;
+            candidateIdx = (currentIdx + 1) % nativeQueue.size();
+            if (candidateIdx == currentIdx) return;
+            candidateItem = nativeQueue.get(candidateIdx);
+        }
+        if (candidateItem == null) return;
+        File nextOffline = findLocalOfflineFile(candidateItem.videoId);
+        if (nextOffline != null) {
+            try {
+                exoPlayer.addMediaItem(MediaItem.fromUri(Uri.fromFile(nextOffline)));
+                gaplessQueuedNextIndex = candidateIdx;
+                Log.i(TAG, "Pre-queued gapless offline track: " + candidateItem.title);
+            } catch (Exception e) {
+                gaplessQueuedNextIndex = -1;
+                Log.w(TAG, "Gapless pre-queue skipped: " + e.getMessage());
+            }
+        } else {
+            gaplessQueuedNextIndex = -1;
+        }
+    }
+
     private void startPreparedStream(String url, String userAgent) {
         currentUrl = url;
         isPrepared = false;
@@ -984,6 +1063,7 @@ public class MediaNotificationService extends Service implements AudioManager.On
             initExoPlayer(desiredUa);
         }
         try {
+            gaplessQueuedNextIndex = -1;
             MediaItem mediaItem = MediaItem.fromUri(resolveMediaUri(url));
             exoPlayer.setMediaItem(mediaItem);
             exoPlayer.setVolume(lastVolume);

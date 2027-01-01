@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { Play, Pause, SkipBack, SkipForward, Minimize2, Shuffle, Repeat, Heart, Check, Download, Volume2, VolumeX, Music, Languages, Loader2, ListMusic, ListPlus, ListChecks, Sparkles, Tv, ChevronDown, Share2, Moon } from "lucide-react";
+import { Play, Pause, SkipBack, SkipForward, Minimize2, Shuffle, Repeat, Heart, Check, Download, Volume2, VolumeX, Music, Languages, Loader2, ListMusic, ListPlus, ListChecks, Sparkles, Tv, ChevronDown, Share2, Moon, Gauge, Car, Disc3 } from "lucide-react";
 import { Track } from "../types";
 import { aeroFetch, getHighResArtwork } from "../lib/api";
 import { translateLyricsClientFallback } from "../lib/lyricsTranslate";
+import { getCachedLyrics, setCachedLyrics } from "../lib/lyricsCache";
 import ExplicitBadge from "./ExplicitBadge";
 import ArtistLinks from "./ArtistLinks";
 
@@ -39,6 +40,10 @@ interface ExtendedPlayerProps {
   sleepRemainingSec?: number;
   sleepAtEndOfTrack?: boolean;
   onSetSleepTimer?: (mode: "off" | "end" | number) => void;
+  playbackRate?: number;
+  onPlaybackRateChange?: (rate: number) => void;
+  onOpenCarMode?: () => void;
+  onSwitchVersion?: (variant: string) => void;
 }
 
 export default function ExtendedPlayer({
@@ -73,11 +78,17 @@ export default function ExtendedPlayer({
   sleepRemainingSec = 0,
   sleepAtEndOfTrack = false,
   onSetSleepTimer,
+  playbackRate = 1.0,
+  onPlaybackRateChange,
+  onOpenCarMode,
+  onSwitchVersion,
 }: ExtendedPlayerProps) {
   const [mobileView, setMobileView] = useState<"artwork" | "lyrics">("artwork");
   const [artworkSrc, setArtworkSrc] = useState<string>("");
   const [loadingMv, setLoadingMv] = useState(false);
   const [showSleepMenu, setShowSleepMenu] = useState(false);
+  const [showAudioLab, setShowAudioLab] = useState(false);
+  const [showVersionMenu, setShowVersionMenu] = useState(false);
   const sleepActive = sleepAtEndOfTrack || sleepRemainingSec > 0;
   const sleepLabel = sleepAtEndOfTrack ? "End" : sleepRemainingSec > 0 ? `${Math.ceil(sleepRemainingSec / 60)}m` : "";
 
@@ -171,18 +182,34 @@ export default function ExtendedPlayer({
           setTranslation(finalTrans);
           setLang(targetLang);
           setLyricsTab("translation");
+          if (finalTrans) setCachedLyrics(currentTrack.id, targetLang, sourceLyrics, finalTrans);
         } else {
           setLyrics(data.lyrics || "");
           setTranslation("");
           setLang("");
           setLyricsTab("original");
+          if (data.lyrics) setCachedLyrics(currentTrack.id, "", data.lyrics);
         }
       } else {
         throw new Error(data.error || "Failed to load lyrics");
       }
     } catch (err: any) {
       console.warn("Error fetching lyrics:", err);
-      if (!targetLang) {
+      const cached = getCachedLyrics(currentTrack.id, targetLang);
+      if (cached) {
+        if (targetLang) {
+          if (cached.lyrics && !lyrics) setLyrics(cached.lyrics);
+          setTranslation(cached.translation || cached.lyrics);
+          setLang(targetLang);
+          setLyricsTab("translation");
+        } else {
+          setLyrics(cached.lyrics);
+          setTranslation("");
+          setLang("");
+          setLyricsTab("original");
+        }
+        setErrorMsg("Showing saved offline lyrics.");
+      } else if (!targetLang) {
         setLyrics(`[Instrumental / Neural Static]\n\nHumming the melody of "${currentTrack.title}"...\nClose your eyes and vibe with the soundwaves!`);
       } else {
         setErrorMsg("Failed to generate translation. Try another language!");
@@ -480,8 +507,123 @@ export default function ExtendedPlayer({
             <ChevronDown size={20} />
           </button>
 
-          {/* Right corner controls: Sleep Timer / Mobile Lyrics toggle / Desktop Volume pill */}
-          <div className="flex items-center gap-2.5">
+          {/* Right corner controls: Audio Lab / Version / Car Mode / Sleep Timer / Mobile Lyrics toggle / Desktop Volume pill */}
+          <div className="flex items-center gap-2">
+            {onSwitchVersion && (
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-label="Switch version"
+                  onClick={() => {
+                    setShowVersionMenu((p) => !p);
+                    setShowAudioLab(false);
+                    setShowSleepMenu(false);
+                  }}
+                  className="h-9 w-9 rounded-full border border-white/15 bg-black/30 hover:bg-white/15 backdrop-blur-xl text-white/80 hover:text-white transition flex items-center justify-center cursor-pointer"
+                  title="Switch Version (Studio / Live / Acoustic / Slowed / Karaoke)"
+                >
+                  <Disc3 size={15} />
+                </button>
+                {showVersionMenu && (
+                  <div className="absolute right-0 top-full mt-2 w-44 rounded-2xl border border-white/15 bg-zinc-900/95 backdrop-blur-2xl shadow-2xl p-1.5 z-50">
+                    <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">Switch Version</div>
+                    {[
+                      { label: "Studio Audio", value: "studio" },
+                      { label: "Music Video", value: "mv" },
+                      { label: "Live Performance", value: "live" },
+                      { label: "Acoustic", value: "acoustic" },
+                      { label: "Slowed + Reverb", value: "slowed" },
+                      { label: "Karaoke / Instrumental", value: "instrumental" },
+                    ].map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => {
+                          onSwitchVersion(opt.value);
+                          setShowVersionMenu(false);
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded-xl text-xs text-zinc-200 hover:bg-white/10 hover:text-white transition cursor-pointer"
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {onPlaybackRateChange && (
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-label="Audio Lab speed"
+                  onClick={() => {
+                    setShowAudioLab((p) => !p);
+                    setShowVersionMenu(false);
+                    setShowSleepMenu(false);
+                  }}
+                  className={`h-9 px-2.5 rounded-full border backdrop-blur-xl transition flex items-center gap-1 cursor-pointer ${
+                    playbackRate !== 1
+                      ? "bg-violet-600/30 text-violet-200 border-violet-400/50"
+                      : "bg-black/30 text-white/80 border-white/15 hover:bg-white/15 hover:text-white"
+                  }`}
+                  title="Audio Lab (Playback Speed)"
+                >
+                  <Gauge size={14} />
+                  {playbackRate !== 1 && <span className="text-[10px] font-bold">{playbackRate}x</span>}
+                </button>
+                {showAudioLab && (
+                  <div className="absolute right-0 top-full mt-2 w-48 rounded-2xl border border-white/15 bg-zinc-900/95 backdrop-blur-2xl shadow-2xl p-2 z-50">
+                    <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">Audio Lab • Speed</div>
+                    <div className="grid grid-cols-3 gap-1 mt-1">
+                      {[0.75, 0.85, 1.0, 1.15, 1.25, 1.5].map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => {
+                            onPlaybackRateChange(r);
+                            setShowAudioLab(false);
+                          }}
+                          className={`py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                            playbackRate === r
+                              ? "bg-violet-600 text-white"
+                              : "bg-white/5 text-zinc-300 hover:bg-white/15"
+                          }`}
+                        >
+                          {r === 1 ? "1x" : `${r}x`}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex gap-1 mt-2 pt-2 border-t border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => { onPlaybackRateChange(0.85); setShowAudioLab(false); }}
+                        className="flex-1 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-[10px] font-semibold text-zinc-200 cursor-pointer"
+                      >
+                        Slowed
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { onPlaybackRateChange(1.25); setShowAudioLab(false); }}
+                        className="flex-1 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-[10px] font-semibold text-zinc-200 cursor-pointer"
+                      >
+                        Nightcore
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            {onOpenCarMode && (
+              <button
+                type="button"
+                aria-label="Open Car Mode"
+                onClick={onOpenCarMode}
+                className="h-9 w-9 rounded-full border border-white/15 bg-black/30 hover:bg-white/15 backdrop-blur-xl text-white/80 hover:text-white transition flex items-center justify-center cursor-pointer"
+                title="Car Mode"
+              >
+                <Car size={15} />
+              </button>
+            )}
             {onSetSleepTimer && (
               <div className="relative">
                 <button

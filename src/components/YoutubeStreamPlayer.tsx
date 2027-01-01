@@ -21,6 +21,8 @@ interface YoutubeStreamPlayerProps {
   trackTitle?: string;
   trackArtist?: string;
   trackArtwork?: string;
+  playbackRate?: number;
+  normalizeAudio?: boolean;
 }
 
 declare global {
@@ -47,6 +49,8 @@ export default function YoutubeStreamPlayer({
   trackTitle,
   trackArtist,
   trackArtwork,
+  playbackRate = 1.0,
+  normalizeAudio = false,
 }: YoutubeStreamPlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<any>(null);
@@ -81,6 +85,11 @@ export default function YoutubeStreamPlayer({
 
   const audioContextRef = useRef<AudioContext | null>(null);
   const filtersRef = useRef<BiquadFilterNode[]>([]);
+  const compressorRef = useRef<DynamicsCompressorNode | null>(null);
+  const playbackRateRef = useRef<number>(playbackRate);
+  playbackRateRef.current = playbackRate;
+  const normalizeAudioRef = useRef<boolean>(normalizeAudio);
+  normalizeAudioRef.current = normalizeAudio;
 
   // Update EQ Node values from localStorage
   const updateEQFilters = () => {
@@ -696,6 +705,21 @@ export default function YoutubeStreamPlayer({
 
           lastNode.connect(ctx.destination);
           filtersRef.current = filters;
+          try {
+            const comp = ctx.createDynamicsCompressor();
+            comp.threshold.value = -18;
+            comp.knee.value = 18;
+            comp.ratio.value = 6;
+            comp.attack.value = 0.005;
+            comp.release.value = 0.25;
+            compressorRef.current = comp;
+            if (normalizeAudioRef.current && filters.length > 0) {
+              const tail = filters[filters.length - 1];
+              tail.disconnect();
+              tail.connect(comp);
+              comp.connect(ctx.destination);
+            }
+          } catch (_) {}
           updateEQFilters();
         }
       } catch (err) {
@@ -787,6 +811,53 @@ export default function YoutubeStreamPlayer({
       audio.removeEventListener("error", onError);
     };
   }, [resolvedAudioUrl]);
+
+  // Sync playback rate across WebAudio/HTML5 <audio>, YouTube IFrame, and Android ExoPlayer
+  useEffect(() => {
+    const clampedRate = Math.max(0.5, Math.min(2.0, Number(playbackRate) || 1.0));
+    if (audioRef.current) {
+      try {
+        audioRef.current.playbackRate = clampedRate;
+        // Preserve pitch cleanly when speed != 1 on supported engines
+        if ("preservesPitch" in audioRef.current) {
+          (audioRef.current as any).preservesPitch = true;
+        }
+      } catch (_) {}
+    }
+    if (playerRef.current && typeof playerRef.current.setPlaybackRate === "function") {
+      try {
+        playerRef.current.setPlaybackRate(clampedRate);
+      } catch (_) {}
+    }
+    if (isCapacitor && nativeActiveRef.current) {
+      MediaNotification.update({
+        title: trackTitleRef.current || "AeroMusic",
+        artist: trackArtistRef.current || "",
+        artwork: trackArtworkRef.current || "",
+        isPlaying: isPlayingRef.current,
+        playbackRate: clampedRate,
+      }).catch(() => {});
+    }
+  }, [playbackRate, resolvedAudioUrl]);
+
+  // Dynamically toggle Loudness Normalization compressor in WebAudio graph
+  useEffect(() => {
+    const ctx = audioContextRef.current;
+    const filters = filtersRef.current;
+    const comp = compressorRef.current;
+    if (!ctx || !filters.length || !comp) return;
+    const tail = filters[filters.length - 1];
+    try {
+      tail.disconnect();
+      comp.disconnect();
+      if (normalizeAudio) {
+        tail.connect(comp);
+        comp.connect(ctx.destination);
+      } else {
+        tail.connect(ctx.destination);
+      }
+    } catch (_) {}
+  }, [normalizeAudio]);
 
   // Play / pause / volume control for native audio (and Android Foreground Service)
   useEffect(() => {

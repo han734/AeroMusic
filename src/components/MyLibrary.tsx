@@ -13,6 +13,7 @@ import {
   Download, 
   FolderHeart,
   ExternalLink,
+  Share2,
   ChevronRight,
   FileDown,
   FolderArchive
@@ -479,6 +480,29 @@ export default function MyLibrary({
                           </>
                         )}
 
+                        {/* Share Playlist summary */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const tracks = pl.tracks || [];
+                            const header = `🎵 ${pl.name} (${tracks.length} tracks) — AeroMusic`;
+                            const body = tracks.slice(0, 25).map((t, i) => `${i + 1}. ${t.title} — ${t.artist}`).join("\n");
+                            const more = tracks.length > 25 ? `\n...and ${tracks.length - 25} more` : "";
+                            const text = `${header}\n${body}${more}`;
+                            if (navigator.clipboard?.writeText) {
+                              navigator.clipboard.writeText(text)
+                                .then(() => appToast(`Copied "${pl.name}" tracklist to share!`, "success"))
+                                .catch(() => appToast("Could not copy playlist.", "error"));
+                            } else {
+                              appToast("Clipboard not available.", "warning");
+                            }
+                          }}
+                          className="p-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-400 hover:text-violet-400 rounded transition cursor-pointer"
+                          title="Copy shareable playlist"
+                        >
+                          <Share2 size={13} />
+                        </button>
+
                         {/* Open Details */}
                         <button
                           onClick={() => {
@@ -742,6 +766,29 @@ export default function MyLibrary({
                             </button>
                           </>
                         )}
+
+                        {/* Share Playlist summary */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const tracks = pl.tracks || [];
+                            const header = `🎵 ${pl.name} (${tracks.length} tracks) — AeroMusic`;
+                            const body = tracks.slice(0, 25).map((t, i) => `${i + 1}. ${t.title} — ${t.artist}`).join("\n");
+                            const more = tracks.length > 25 ? `\n...and ${tracks.length - 25} more` : "";
+                            const text = `${header}\n${body}${more}`;
+                            if (navigator.clipboard?.writeText) {
+                              navigator.clipboard.writeText(text)
+                                .then(() => appToast(`Copied "${pl.name}" tracklist to share!`, "success"))
+                                .catch(() => appToast("Could not copy playlist.", "error"));
+                            } else {
+                              appToast("Clipboard not available.", "warning");
+                            }
+                          }}
+                          className="p-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-400 hover:text-violet-400 rounded transition cursor-pointer"
+                          title="Copy shareable playlist"
+                        >
+                          <Share2 size={13} />
+                        </button>
 
                         {/* Open Details */}
                         <button

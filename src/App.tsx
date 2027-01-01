@@ -51,7 +51,8 @@ import { initOfflineStorage, saveTrackOffline, getLocalTrackUri } from "./lib/of
 import { resolveBestYouTubeTrack } from "./lib/youtubeResolver";
 import { getAllowExplicitContent } from "./lib/contentFilter";
 import { recordListeningHistory } from "./lib/recommendationEngine";
-import { ytMusicGetCharts, ytMusicGetNewReleases } from "./lib/ytMusicService";
+import { ytMusicGetCharts, ytMusicGetNewReleases, ytMusicGetTrackRadio } from "./lib/ytMusicService";
+import CarModeModal from "./components/CarModeModal";
 import { Check, X, Loader2, MessageSquare, RefreshCw, Radio, Square, Volume2, VolumeX, WifiOff, Moon } from "lucide-react";
 import { appToast, appConfirm } from "./components/ToastProvider";
 import { triggerHaptic } from "./lib/haptics";
@@ -189,6 +190,20 @@ export default function App() {
   const [sleepAtEndOfTrack, setSleepAtEndOfTrack] = useState<boolean>(false);
   const [sleepRemainingSec, setSleepRemainingSec] = useState<number>(0);
   const lastNonZeroVolumeRef = useRef<number>(75);
+  const [playbackRate, setPlaybackRate] = useState<number>(1.0);
+  const [normalizeAudio, setNormalizeAudio] = useState<boolean>(() => {
+    try { return localStorage.getItem("aero_loudness_norm") === "true"; } catch { return false; }
+  });
+  const [isCarModeOpen, setIsCarModeOpen] = useState<boolean>(false);
+  const autoplayFetchingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const syncNorm = () => {
+      try { setNormalizeAudio(localStorage.getItem("aero_loudness_norm") === "true"); } catch {}
+    };
+    window.addEventListener("aero-settings-updated", syncNorm);
+    return () => window.removeEventListener("aero-settings-updated", syncNorm);
+  }, []);
   const [explicitLogout, setExplicitLogout] = useState<boolean>(false);
   const [showLandingPage, setShowLandingPage] = useState<boolean>(false);
 
@@ -2382,6 +2397,28 @@ export default function App() {
       const currentIdx = getTrackIndex(tracksContext, currentTrack);
       if (currentIdx !== -1 && currentIdx < tracksContext.length - 1) {
         nextIdx = currentIdx + 1;
+      } else {
+        // Infinite Autoplay Radio: when reaching the end of the queue, fetch similar tracks seamlessly
+        const autoplayOn = (() => {
+          try { return localStorage.getItem("aero_autoplay_enabled") !== "false"; } catch { return true; }
+        })();
+        if (autoplayOn && currentTrack && !autoplayFetchingRef.current) {
+          autoplayFetchingRef.current = true;
+          ytMusicGetTrackRadio(currentTrack.id)
+            .then((radioTracks) => {
+              if (!Array.isArray(radioTracks) || radioTracks.length === 0) return;
+              const existingIds = new Set(tracksContext.map((t) => t.id));
+              const fresh = radioTracks.filter((t) => t?.id && !existingIds.has(t.id)).slice(0, 12);
+              if (fresh.length > 0) {
+                const extended = [...tracksContext, ...fresh];
+                appToast(`Autoplay queued ${fresh.length} similar songs`, "info", 2500);
+                handleTrackSelect(fresh[0], extended);
+              }
+            })
+            .catch(() => {})
+            .finally(() => { autoplayFetchingRef.current = false; });
+          return;
+        }
       }
     }
 
@@ -2389,7 +2426,7 @@ export default function App() {
     if (nextTrack) {
       handleTrackSelect(nextTrack, tracksContext);
     }
-  }, [tracksContext, currentTrack, shuffle, repeat, handleTrackSelect, getTrackIndex, activeRoomId, isHost]);
+  }, [tracksContext, currentTrack, shuffle, repeat, sleepAtEndOfTrack, handleTrackSelect, getTrackIndex, activeRoomId, isHost]);
 
   const handlePrevious = useCallback(() => {
     if (tracksContext.length === 0) return;
@@ -2922,7 +2959,8 @@ export default function App() {
       }
 
       if (e.key === "Escape") {
-        if (isExtendedPlayer) setIsExtendedPlayer(false);
+        if (isCarModeOpen) setIsCarModeOpen(false);
+        else if (isExtendedPlayer) setIsExtendedPlayer(false);
         else if (isFmExtendedOpen) setIsFmExtendedOpen(false);
         else if (playlistModalTrack) setPlaylistModalTrack(null);
         else if (shareTrack) setShareTrack(null);
@@ -3939,6 +3977,8 @@ export default function App() {
               trackTitle={currentTrack.title}
               trackArtist={currentTrack.artist}
               trackArtwork={currentTrack.thumbnail || ""}
+              playbackRate={playbackRate}
+              normalizeAudio={normalizeAudio}
             />
           )}
         </main>
@@ -4144,6 +4184,58 @@ export default function App() {
           sleepRemainingSec={sleepRemainingSec}
           sleepAtEndOfTrack={sleepAtEndOfTrack}
           onSetSleepTimer={handleSetSleepTimer}
+          playbackRate={playbackRate}
+          onPlaybackRateChange={(rate) => {
+            setPlaybackRate(rate);
+            appToast(rate === 1 ? "Playback speed reset to 1x." : `Playback speed set to ${rate}x.`, "info", 2000);
+          }}
+          onOpenCarMode={() => setIsCarModeOpen(true)}
+          onSwitchVersion={async (variant) => {
+            if (!currentTrack) return;
+            if (variant === "studio") {
+              setActiveVideoIdOverride(null);
+              setShowVideo(false);
+              setPlaybackRate(1.0);
+              appToast("Switched to Studio Audio.", "info");
+              return;
+            }
+            if (variant === "mv") {
+              try {
+                const vid = await resolveBestYouTubeTrack(currentTrack.title, currentTrack.artist, currentTrack.duration, true);
+                if (vid) {
+                  setActiveVideoIdOverride(vid);
+                  setShowVideo(true);
+                  appToast("Switched to Music Video.", "info");
+                }
+              } catch {
+                appToast("Could not find Music Video version.", "warning");
+              }
+              return;
+            }
+            if (variant === "slowed") {
+              setPlaybackRate(0.85);
+              appToast("Audio Lab: Slowed 0.85x enabled.", "info");
+              return;
+            }
+            const suffixMap: Record<string, string> = {
+              live: "live performance",
+              acoustic: "acoustic version",
+              instrumental: "karaoke instrumental",
+            };
+            const suffix = suffixMap[variant] || variant;
+            try {
+              const vid = await resolveBestYouTubeTrack(`${currentTrack.title} ${suffix}`, currentTrack.artist, undefined, false);
+              if (vid) {
+                setActiveVideoIdOverride(vid);
+                setShowVideo(false);
+                appToast(`Switched to ${variant} version.`, "success");
+              } else {
+                appToast(`No ${variant} version found.`, "warning");
+              }
+            } catch {
+              appToast(`Failed to load ${variant} version.`, "error");
+            }
+          }}
           onToggleMv={async (enabled) => {
             if (enabled) {
               if (currentTrack) {
@@ -4162,6 +4254,22 @@ export default function App() {
               setShowVideo(false);
             }
           }}
+        />
+      )}
+
+      {/* Distraction-Free Car Mode Overlay */}
+      {isCarModeOpen && currentTrack && (
+        <CarModeModal
+          track={currentTrack}
+          isPlaying={isPlaying}
+          isLiked={likedTracks.some((t) => t.id === currentTrack.id)}
+          progress={progress}
+          duration={duration}
+          onPlayPauseToggle={handlePlayPauseToggle}
+          onNext={handleNext}
+          onPrevious={handlePrevious}
+          onToggleLike={handleToggleLike}
+          onClose={() => setIsCarModeOpen(false)}
         />
       )}
 

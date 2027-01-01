@@ -3,6 +3,7 @@ import { Sparkles, Languages, Music, Loader2, Info, AlertCircle, Play } from "lu
 import { Track } from "../types";
 import { aeroFetch } from "../lib/api";
 import { translateLyricsClientFallback } from "../lib/lyricsTranslate";
+import { getCachedLyrics, setCachedLyrics } from "../lib/lyricsCache";
 
 interface LyricsAnalyzerProps {
   currentTrack: Track | null;
@@ -356,14 +357,22 @@ export default function LyricsAnalyzer({
           finalTrans = (await translateLyricsClientFallback(loadedLyrics, targetLang)) || "";
         }
         setTranslation(finalTrans);
+        if (loadedLyrics) setCachedLyrics(currentTrack.id, targetLang, loadedLyrics, finalTrans);
       } else {
         throw new Error(data.error || "Failed to load lyrics");
       }
     } catch (e: any) {
       console.error(e);
-      setErrorMsg("Failed to stream neural lyrics indices. Loaded offline hums.");
-      setLyrics(`[Instrumental / Neural Static]\n\nHumming the melody of "${currentTrack.title}"...\nClose your eyes and vibe with the soundwaves!`);
-      setMeaning("The song is an emotional expression beyond words.");
+      const cached = getCachedLyrics(currentTrack.id, targetLang);
+      if (cached) {
+        setLyrics(cached.lyrics);
+        if (targetLang && cached.translation) setTranslation(cached.translation);
+        setErrorMsg("Showing saved offline lyrics.");
+      } else {
+        setErrorMsg("Failed to stream neural lyrics indices. Loaded offline hums.");
+        setLyrics(`[Instrumental / Neural Static]\n\nHumming the melody of "${currentTrack.title}"...\nClose your eyes and vibe with the soundwaves!`);
+        setMeaning("The song is an emotional expression beyond words.");
+      }
     } finally {
       setLoading(false);
     }

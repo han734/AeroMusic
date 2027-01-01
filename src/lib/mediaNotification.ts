@@ -13,6 +13,7 @@ export interface MediaNotificationPluginInterface {
     userAgent?: string;
     seekTo?: number;
     volume?: number;
+    playbackRate?: number;
   }): Promise<void>;
   dismiss(): Promise<void>;
   resolveAudioStream(opts: { videoId: string; skipClient?: string }): Promise<{

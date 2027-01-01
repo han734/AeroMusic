@@ -7,6 +7,7 @@ import { MediaNotification } from "../lib/mediaNotification";
 import { SupportTicket } from "../types";
 import AuthPanel from "./AuthPanel";
 import { appToast } from "./ToastProvider";
+import { checkForAppUpdates, CURRENT_APP_VERSION, UpdateCheckResult } from "../lib/updateChecker";
 
 interface SettingsPanelProps {
   currentUser: { username: string; avatar: string } | null;
@@ -321,6 +322,15 @@ export default function SettingsPanel({
     try { return localStorage.getItem("aero_battery_tip_dismissed") === "true"; } catch { return false; }
   });
   const [batteryOptIgnored, setBatteryOptIgnored] = useState<boolean>(true);
+  const [autoplayEnabled, setAutoplayEnabled] = useState<boolean>(() => {
+    try { return localStorage.getItem("aero_autoplay_enabled") !== "false"; } catch { return true; }
+  });
+  const [normalizeAudio, setNormalizeAudio] = useState<boolean>(() => {
+    try { return localStorage.getItem("aero_loudness_norm") === "true"; } catch { return false; }
+  });
+  const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [minimizeToTray, setMinimizeToTray] = useState<boolean>(true);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
@@ -328,6 +338,30 @@ export default function SettingsPanel({
       .then((res) => setBatteryOptIgnored(Boolean(res?.isIgnoring)))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    const api = (window as any).electronAPI;
+    if (api?.getMinimizeToTray) {
+      api.getMinimizeToTray().then((v: boolean) => setMinimizeToTray(Boolean(v))).catch(() => {});
+    }
+  }, []);
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdate(true);
+    try {
+      const res = await checkForAppUpdates();
+      setUpdateResult(res);
+      if (res.hasUpdate) {
+        appToast(`Update available: v${res.latestVersion}`, "success", 5000);
+      } else {
+        appToast(`You're on the latest version (v${res.currentVersion}).`, "info");
+      }
+    } catch {
+      appToast("Could not check for updates right now.", "warning");
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   return (
     <div id="settings-view" className="flex-1 overflow-y-auto px-4 md:px-8 py-6 bg-zinc-950 font-sans custom-scrollbar select-none pb-24">
@@ -352,6 +386,104 @@ export default function SettingsPanel({
 
       <div className="mb-8">
         <AuthPanel currentUser={currentUser} onLoginSuccess={onLoginSuccess} onLogout={onLogout} />
+      </div>
+
+      {/* Smart Playback, Audio Normalization & App Updates */}
+      <div className="mb-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-2xl p-4 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-bold text-white">Infinite Autoplay Radio</div>
+            <div className="text-[11px] text-zinc-400 mt-0.5">Queue similar songs when a playlist ends.</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !autoplayEnabled;
+              setAutoplayEnabled(next);
+              try { localStorage.setItem("aero_autoplay_enabled", String(next)); } catch {}
+              window.dispatchEvent(new Event("aero-settings-updated"));
+              appToast(next ? "Infinite Autoplay enabled." : "Infinite Autoplay disabled.", "info");
+            }}
+            className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition cursor-pointer shrink-0 ${
+              autoplayEnabled ? "bg-violet-600 text-white" : "bg-zinc-800 text-zinc-400"
+            }`}
+          >
+            {autoplayEnabled ? "ON" : "OFF"}
+          </button>
+        </div>
+
+        <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-2xl p-4 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-bold text-white">Loudness Normalization</div>
+            <div className="text-[11px] text-zinc-400 mt-0.5">Smooth out volume jumps across tracks.</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !normalizeAudio;
+              setNormalizeAudio(next);
+              try { localStorage.setItem("aero_loudness_norm", String(next)); } catch {}
+              window.dispatchEvent(new Event("aero-settings-updated"));
+              appToast(next ? "Loudness Normalization enabled." : "Loudness Normalization disabled.", "info");
+            }}
+            className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition cursor-pointer shrink-0 ${
+              normalizeAudio ? "bg-violet-600 text-white" : "bg-zinc-800 text-zinc-400"
+            }`}
+          >
+            {normalizeAudio ? "ON" : "OFF"}
+          </button>
+        </div>
+
+        <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-2xl p-4 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-white">App Version v{CURRENT_APP_VERSION}</div>
+            <div className="text-[11px] text-zinc-400 mt-0.5 truncate">
+              {updateResult?.hasUpdate ? `v${updateResult.latestVersion} available!` : "Check GitHub for new releases."}
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {updateResult?.hasUpdate && (
+              <a
+                href={updateResult.releaseUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="px-2.5 py-1.5 rounded-full text-[11px] font-bold bg-emerald-500 text-black hover:bg-emerald-400 transition"
+              >
+                Download
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={handleCheckUpdates}
+              disabled={checkingUpdate}
+              className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition cursor-pointer"
+            >
+              {checkingUpdate ? "Checking..." : "Check"}
+            </button>
+          </div>
+        </div>
+
+        {Boolean((window as any).electronAPI?.setMinimizeToTray) && (
+          <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-2xl p-4 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-bold text-white">Minimize to Tray on Close</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">Keep music playing in background when closing.</div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const next = !minimizeToTray;
+                setMinimizeToTray(next);
+                try { await (window as any).electronAPI.setMinimizeToTray(next); } catch {}
+              }}
+              className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition cursor-pointer shrink-0 ${
+                minimizeToTray ? "bg-violet-600 text-white" : "bg-zinc-800 text-zinc-400"
+              }`}
+            >
+              {minimizeToTray ? "ON" : "OFF"}
+            </button>
+          </div>
+        )}
       </div>
 
       {Capacitor.isNativePlatform() && !batteryOptIgnored && !batteryOptDismissed && (

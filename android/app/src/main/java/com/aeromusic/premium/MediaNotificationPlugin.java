@@ -99,6 +99,7 @@ public class MediaNotificationPlugin extends Plugin {
         String url       = call.getString("url");
         String userAgent = call.getString("userAgent");
         Double volumeDouble = call.getDouble("volume");
+        Double playbackRateDouble = call.getDouble("playbackRate");
 
         Double seekToDouble = call.getDouble("seekTo");
         int seekTo = seekToDouble != null ? seekToDouble.intValue() : -1;
@@ -124,6 +125,9 @@ public class MediaNotificationPlugin extends Plugin {
         }
         if (volumeDouble != null) {
             serviceIntent.putExtra("volume", volumeDouble.floatValue());
+        }
+        if (playbackRateDouble != null) {
+            serviceIntent.putExtra("playbackRate", playbackRateDouble.floatValue());
         }
         serviceIntent.putExtra("seekTo",     seekTo);
         serviceIntent.putExtra("durationMs", durationMs);
