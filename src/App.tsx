@@ -3169,6 +3169,7 @@ export default function App() {
         }).catch(err => console.warn("Failed to sync playlists to server:", err));
       }
 
+      setCurrentUser((u) => (u ? { ...u, playlists: next } : u));
       return next;
     });
     if (selectedPlaylist && selectedPlaylist.id === playlistId) {
@@ -3881,6 +3882,8 @@ export default function App() {
             <UserProfileView
               username={selectedProfileUsername}
               currentUser={currentUser}
+              livePlaylists={playlists}
+              liveLikedTracks={likedTracks}
               onLoginSuccess={handleLoginSuccess}
               onTrackSelect={handleTrackSelect}
               onSelectPlaylist={handleSelectPlaylist}

@@ -13,6 +13,8 @@ const getNormalizedTierName = (tier: string | undefined): string => {
 interface UserProfileViewProps {
   username: string; // The username of the profile to view
   currentUser: UserProfile | null; // Logged in user
+  livePlaylists?: Playlist[];
+  liveLikedTracks?: Track[];
   onLoginSuccess: (user: UserProfile) => void;
   onTrackSelect: (track: Track, context: Track[]) => void;
   onSelectPlaylist: (playlist: Playlist) => void;
@@ -51,6 +53,8 @@ function compressAvatar(file: File): Promise<string> {
 export default function UserProfileView({
   username,
   currentUser,
+  livePlaylists,
+  liveLikedTracks,
   onLoginSuccess,
   onTrackSelect,
   onSelectPlaylist,
@@ -65,11 +69,11 @@ export default function UserProfileView({
   const [isSaving, setIsSaving] = useState(false);
 
   const isOwnProfile = currentUser && currentUser.username.toLowerCase() === username.toLowerCase();
-  const displayPlaylists = isOwnProfile && Array.isArray(currentUser?.playlists)
-    ? currentUser.playlists
+  const displayPlaylists = isOwnProfile
+    ? (Array.isArray(livePlaylists) ? livePlaylists : (currentUser?.playlists || []))
     : (profile?.playlists || []);
-  const displayLikedTracks = isOwnProfile && Array.isArray(currentUser?.likedTracks)
-    ? currentUser.likedTracks
+  const displayLikedTracks = isOwnProfile
+    ? (Array.isArray(liveLikedTracks) ? liveLikedTracks : (currentUser?.likedTracks || []))
     : (profile?.likedTracks || []);
 
   const fetchProfile = async () => {
