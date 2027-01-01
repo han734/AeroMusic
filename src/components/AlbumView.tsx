@@ -83,7 +83,16 @@ export default function AlbumView({
       .then(res => res.json())
       .then(async data => {
         if (active && data.success && data.tracks && data.tracks.length > 0) {
-          setAlbumData(data);
+          const resolvedAlbumThumb = data.thumbnail || thumbnail || "";
+          const patchedTracks = data.tracks.map((t: Track) => ({
+            ...t,
+            thumbnail: t.thumbnail || resolvedAlbumThumb || (t.id ? `https://i.ytimg.com/vi/${t.id}/hqdefault.jpg` : ""),
+          }));
+          setAlbumData({
+            ...data,
+            thumbnail: resolvedAlbumThumb || patchedTracks[0]?.thumbnail || "",
+            tracks: patchedTracks,
+          });
           setLoading(false);
           return;
         }

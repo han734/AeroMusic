@@ -507,9 +507,19 @@ export async function ytMusicGetAlbumTracks(
         }
       }
 
-      const header = res.header?.musicDetailHeaderRenderer || res.header?.musicResponsiveHeaderRenderer;
+      const tabHeader =
+        res.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents?.[0]?.musicResponsiveHeaderRenderer;
+      const header =
+        res.header?.musicDetailHeaderRenderer ||
+        res.header?.musicResponsiveHeaderRenderer ||
+        tabHeader;
+      const headerThumbs =
+        header?.thumbnail?.croppedSquareThumbnailRenderer?.thumbnail?.thumbnails ||
+        header?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ||
+        res.background?.musicThumbnailRenderer?.thumbnail?.thumbnails ||
+        [];
       const albumThumb =
-        header?.thumbnail?.croppedSquareThumbnailRenderer?.thumbnail?.thumbnails?.slice(-1)[0]?.url ||
+        (Array.isArray(headerThumbs) && headerThumbs.length > 0 ? headerThumbs[headerThumbs.length - 1]?.url : "") ||
         DEFAULT_THUMBNAIL;
 
       for (let i = 0; i < rawTracks.length; i++) {
@@ -537,12 +547,17 @@ export async function ytMusicGetAlbumTracks(
         const duration =
           r.fixedColumns?.[0]?.musicResponsiveListItemFixedColumnRenderer?.text?.runs?.[0]?.text || "3:30";
 
+        const trackThumb =
+          albumThumb ||
+          (r.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails?.slice(-1)[0]?.url) ||
+          (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : DEFAULT_THUMBNAIL);
+
         tracks.push({
           id: videoId,
           title,
           artist: trackArtist.trim(),
           album: albumName,
-          thumbnail: albumThumb,
+          thumbnail: trackThumb,
           duration: duration.trim(),
           genre: "Music",
           trackNumber: i + 1,

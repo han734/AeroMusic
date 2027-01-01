@@ -433,10 +433,15 @@ export default function MusicPlayerBar({
                 title="Expand to Fullscreen View"
               >
                 <img
-                  src={currentTrack.thumbnail}
+                  src={currentTrack.thumbnail || getPlaceholderUrl(currentTrack.title)}
                   alt={currentTrack.title}
                   className="w-full h-full object-cover"
                   referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    const img = e.currentTarget as HTMLImageElement;
+                    const fallback = getPlaceholderUrl(currentTrack.title);
+                    if (img.src !== fallback) img.src = fallback;
+                  }}
                 />
               </div>
               <div className="min-w-0 flex-1">
@@ -757,10 +762,15 @@ export default function MusicPlayerBar({
             <div className="flex items-center gap-2.5 min-w-0 flex-1 overflow-hidden pr-1.5">
               <div className="w-11 h-11 rounded-xl overflow-hidden shrink-0 border border-white/10 bg-zinc-800 shadow-md">
                 <img
-                  src={currentTrack.thumbnail}
+                  src={currentTrack.thumbnail || getPlaceholderUrl(currentTrack.title)}
                   alt={currentTrack.title}
                   className="w-full h-full object-cover"
                   referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    const img = e.currentTarget as HTMLImageElement;
+                    const fallback = getPlaceholderUrl(currentTrack.title);
+                    if (img.src !== fallback) img.src = fallback;
+                  }}
                 />
               </div>
               <div className="min-w-0 flex-1 flex flex-col justify-center overflow-hidden">
