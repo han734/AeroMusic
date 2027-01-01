@@ -6,6 +6,7 @@ import { getAllowExplicitContent, setAllowExplicitContent } from "../lib/content
 import { MediaNotification } from "../lib/mediaNotification";
 import { SupportTicket } from "../types";
 import AuthPanel from "./AuthPanel";
+import { appToast } from "./ToastProvider";
 
 interface SettingsPanelProps {
   currentUser: { username: string; avatar: string } | null;
@@ -191,9 +192,10 @@ export default function SettingsPanel({
   const copyLogs = () => {
     const text = localLogs.join("\n");
     navigator.clipboard.writeText(text).then(() => {
-      alert("Logs copied to clipboard!");
+      appToast("Logs copied to clipboard!", "success");
     }).catch(err => {
       console.error("Failed to copy logs:", err);
+      appToast("Failed to copy logs.", "error");
     });
   };
 
@@ -315,6 +317,18 @@ export default function SettingsPanel({
     saveSetting("setting-download-quality", "ultra");
   };
 
+  const [batteryOptDismissed, setBatteryOptDismissed] = useState<boolean>(() => {
+    try { return localStorage.getItem("aero_battery_tip_dismissed") === "true"; } catch { return false; }
+  });
+  const [batteryOptIgnored, setBatteryOptIgnored] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    MediaNotification.isIgnoringBatteryOptimizations()
+      .then((res) => setBatteryOptIgnored(Boolean(res?.isIgnoring)))
+      .catch(() => {});
+  }, []);
+
   return (
     <div id="settings-view" className="flex-1 overflow-y-auto px-4 md:px-8 py-6 bg-zinc-950 font-sans custom-scrollbar select-none pb-24">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
@@ -339,6 +353,38 @@ export default function SettingsPanel({
       <div className="mb-8">
         <AuthPanel currentUser={currentUser} onLoginSuccess={onLoginSuccess} onLogout={onLogout} />
       </div>
+
+      {Capacitor.isNativePlatform() && !batteryOptIgnored && !batteryOptDismissed && (
+        <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">
+          <div>
+            <h3 className="text-sm font-bold text-amber-200">Keep Background Music Playing</h3>
+            <p className="text-xs text-amber-100/80 mt-0.5">
+              Set AeroMusic battery usage to <strong>Unrestricted / No restrictions</strong> so Android does not pause playback when the screen locks.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                MediaNotification.requestIgnoreBatteryOptimizations().catch(() => {});
+              }}
+              className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black text-xs font-bold transition cursor-pointer"
+            >
+              Allow Unrestricted
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBatteryOptDismissed(true);
+                try { localStorage.setItem("aero_battery_tip_dismissed", "true"); } catch {}
+              }}
+              className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-zinc-200 text-xs font-medium transition cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-8 bg-zinc-900/40 border border-zinc-800/80 rounded-2xl p-5 backdrop-blur-sm shadow-xl">

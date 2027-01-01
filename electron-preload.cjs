@@ -12,6 +12,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   rendererReady: () => ipcRenderer.send('renderer-ready'),
   // Toggles the Developer Tools visibility
   toggleDevTools: (open) => ipcRenderer.invoke('toggle-devtools', open),
+  // Window & tray preferences
+  setAlwaysOnTop: (flag) => ipcRenderer.invoke('set-always-on-top', flag),
+  getMinimizeToTray: () => ipcRenderer.invoke('get-minimize-to-tray'),
+  setMinimizeToTray: (enabled) => ipcRenderer.invoke('set-minimize-to-tray', enabled),
   // Direct zero-CORS URL fetcher for high-precision YouTube matching
   fetchUrl: (url) => ipcRenderer.invoke('fetch-url', url),
   isElectron: true,

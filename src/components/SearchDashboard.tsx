@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { 
   Search, Music, Disc, User, Sparkles, AlertCircle, 
-  Play, Pause, Heart, Loader2, Download, Check, ChevronRight, Layers 
+  Play, Pause, Heart, Loader2, Download, Check, ChevronRight, Layers, X 
 } from "lucide-react";
 import { Track, AlbumSearchResult, ArtistSearchResult, TopSearchResult } from "../types";
 import { aeroFetch, getPlaceholderUrl } from "../lib/api";
@@ -310,10 +310,43 @@ export default function SearchDashboard({
 
     const delayDebounceFn = setTimeout(() => {
       handleSearch(globalSearchQuery);
+      saveRecentSearch(globalSearchQuery);
     }, 260);
 
     return () => clearTimeout(delayDebounceFn);
   }, [globalSearchQuery]);
+
+  const [recentSearches, setRecentSearches] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem("aero_recent_searches") || "[]");
+      return Array.isArray(raw) ? raw.filter((s: unknown) => typeof s === "string").slice(0, 8) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const saveRecentSearch = (term: string) => {
+    const cleaned = term.trim();
+    if (cleaned.length < 2) return;
+    setRecentSearches((prev) => {
+      const next = [cleaned, ...prev.filter((x) => x.toLowerCase() !== cleaned.toLowerCase())].slice(0, 8);
+      try { localStorage.setItem("aero_recent_searches", JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+
+  const removeRecentSearch = (term: string) => {
+    setRecentSearches((prev) => {
+      const next = prev.filter((x) => x !== term);
+      try { localStorage.setItem("aero_recent_searches", JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+
+  const clearRecentSearches = () => {
+    setRecentSearches([]);
+    try { localStorage.removeItem("aero_recent_searches"); } catch {}
+  };
 
   const isTrackLiked = (track: Track) => {
     return likedTracks.some((t) => t.id === track.id);
@@ -359,6 +392,47 @@ export default function SearchDashboard({
           <p className="text-xs text-zinc-400 mt-1.5 leading-normal">
             Search for albums, songs, and artists in real time. (e.g. "Suraa", "After Hours", "Mani Sharma")
           </p>
+        )}
+        {!searchQuery && recentSearches.length > 0 && (
+          <div className="mt-4">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">Recent searches</span>
+              <button
+                type="button"
+                onClick={clearRecentSearches}
+                className="text-[11px] text-zinc-500 hover:text-zinc-200 transition cursor-pointer"
+              >
+                Clear all
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {recentSearches.map((term) => (
+                <div
+                  key={term}
+                  className="flex items-center gap-1 rounded-full bg-zinc-900 border border-zinc-800 hover:border-violet-500/50 pl-3 pr-1.5 py-1 text-xs text-zinc-200 transition"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery(term);
+                      if (setGlobalSearchQuery) setGlobalSearchQuery(term);
+                    }}
+                    className="hover:text-white cursor-pointer"
+                  >
+                    {term}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${term} from recent searches`}
+                    onClick={() => removeRecentSearch(term)}
+                    className="p-0.5 rounded-full text-zinc-500 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
         )}
       </div>
 

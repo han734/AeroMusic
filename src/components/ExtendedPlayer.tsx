@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { Play, Pause, SkipBack, SkipForward, Minimize2, Shuffle, Repeat, Heart, Check, Download, Volume2, VolumeX, Music, Languages, Loader2, ListMusic, ListPlus, ListChecks, Sparkles, Tv, ChevronDown, Share2 } from "lucide-react";
+import { Play, Pause, SkipBack, SkipForward, Minimize2, Shuffle, Repeat, Heart, Check, Download, Volume2, VolumeX, Music, Languages, Loader2, ListMusic, ListPlus, ListChecks, Sparkles, Tv, ChevronDown, Share2, Moon } from "lucide-react";
 import { Track } from "../types";
 import { aeroFetch, getHighResArtwork } from "../lib/api";
 import { translateLyricsClientFallback } from "../lib/lyricsTranslate";
@@ -36,6 +36,9 @@ interface ExtendedPlayerProps {
   onShareTrack?: (track: Track) => void;
   onAddToPlaylist?: (track: Track) => void;
   isInAnyPlaylist?: boolean;
+  sleepRemainingSec?: number;
+  sleepAtEndOfTrack?: boolean;
+  onSetSleepTimer?: (mode: "off" | "end" | number) => void;
 }
 
 export default function ExtendedPlayer({
@@ -67,10 +70,16 @@ export default function ExtendedPlayer({
   onShareTrack,
   onAddToPlaylist,
   isInAnyPlaylist = false,
+  sleepRemainingSec = 0,
+  sleepAtEndOfTrack = false,
+  onSetSleepTimer,
 }: ExtendedPlayerProps) {
   const [mobileView, setMobileView] = useState<"artwork" | "lyrics">("artwork");
   const [artworkSrc, setArtworkSrc] = useState<string>("");
   const [loadingMv, setLoadingMv] = useState(false);
+  const [showSleepMenu, setShowSleepMenu] = useState(false);
+  const sleepActive = sleepAtEndOfTrack || sleepRemainingSec > 0;
+  const sleepLabel = sleepAtEndOfTrack ? "End" : sleepRemainingSec > 0 ? `${Math.ceil(sleepRemainingSec / 60)}m` : "";
 
   useEffect(() => {
     setArtworkSrc(getHighResArtwork(currentTrack?.thumbnail));
@@ -471,8 +480,51 @@ export default function ExtendedPlayer({
             <ChevronDown size={20} />
           </button>
 
-          {/* Right corner controls: Mobile Lyrics toggle / Desktop Volume pill */}
+          {/* Right corner controls: Sleep Timer / Mobile Lyrics toggle / Desktop Volume pill */}
           <div className="flex items-center gap-2.5">
+            {onSetSleepTimer && (
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-label="Sleep timer"
+                  onClick={() => setShowSleepMenu((prev) => !prev)}
+                  className={`h-9 px-2.5 rounded-full border backdrop-blur-xl transition flex items-center gap-1.5 cursor-pointer ${
+                    sleepActive
+                      ? "bg-violet-600/30 text-violet-200 border-violet-400/50"
+                      : "bg-black/30 text-white/80 border-white/15 hover:bg-white/15 hover:text-white"
+                  }`}
+                  title={sleepActive ? `Sleep timer: ${sleepLabel}` : "Sleep timer"}
+                >
+                  <Moon size={14} />
+                  {sleepActive && <span className="text-[11px] font-bold">{sleepLabel}</span>}
+                </button>
+                {showSleepMenu && (
+                  <div className="absolute right-0 top-full mt-2 w-40 rounded-2xl border border-white/15 bg-zinc-900/95 backdrop-blur-2xl shadow-2xl p-1.5 z-50">
+                    <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">Sleep Timer</div>
+                    {[
+                      { label: "15 minutes", value: 15 as const },
+                      { label: "30 minutes", value: 30 as const },
+                      { label: "45 minutes", value: 45 as const },
+                      { label: "60 minutes", value: 60 as const },
+                      { label: "End of track", value: "end" as const },
+                      { label: "Off", value: "off" as const },
+                    ].map((opt) => (
+                      <button
+                        key={String(opt.value)}
+                        type="button"
+                        onClick={() => {
+                          onSetSleepTimer(opt.value);
+                          setShowSleepMenu(false);
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded-xl text-xs text-zinc-200 hover:bg-white/10 hover:text-white transition cursor-pointer"
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             <button
               onClick={() => setMobileView(prev => prev === "artwork" ? "lyrics" : "artwork")}
               className={`md:hidden text-xs font-semibold px-3.5 py-2 rounded-full border backdrop-blur-xl transition cursor-pointer flex items-center gap-1.5 active:scale-95 ${

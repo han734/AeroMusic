@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { appToast } from "./ToastProvider";
 import { Play, Pause, Heart, Clock, Music, Sparkles, Download, Check, Trash2, TrendingUp, Globe, MapPin, Compass, Flame, FolderArchive, FileDown, CheckCircle, Radio, Camera, Sliders, Volume2, Zap, Layers, RefreshCw, ExternalLink, Lock, Unlock, ListPlus, ListChecks, Pencil, Copy, ArrowUp, ArrowDown, Search, X } from "lucide-react";
 import { exportPlaylistAsM3U, exportPlaylistAsZIP } from "../lib/exportUtils";
 import { Track, Playlist } from "../types";
@@ -585,21 +586,21 @@ export default function HomeDashboard({
 
   const handleExportM3U = async (playlistName: string, tracks: Track[]) => {
     if (tracks.length === 0) {
-      alert("This playlist has no tracks to export.");
+      appToast("This playlist has no tracks to export.", "warning");
       return;
     }
     try {
       const savedPath = await exportPlaylistAsM3U(playlistName, tracks);
-      if (savedPath) alert(`Saved M3U playlist to ${savedPath}`);
+      if (savedPath) appToast(`Saved M3U playlist to ${savedPath}`, "success");
     } catch (err) {
       console.error("M3U export failed:", err);
-      alert("Failed to export M3U playlist.");
+      appToast("Failed to export M3U playlist.", "error");
     }
   };
 
   const handleExportZIP = async (playlistName: string, tracks: Track[]) => {
     if (tracks.length === 0) {
-      alert("This playlist has no tracks to export.");
+      appToast("This playlist has no tracks to export.", "warning");
       return;
     }
 
@@ -607,11 +608,11 @@ export default function HomeDashboard({
     try {
       const { savedPath, includedAudioCount } = await exportPlaylistAsZIP(playlistName, tracks, downloadedTracks);
       if (savedPath) {
-        alert(`Saved ZIP (${includedAudioCount}/${tracks.length} audio tracks) to ${savedPath}`);
+        appToast(`Saved ZIP (${includedAudioCount}/${tracks.length} audio tracks) to ${savedPath}`, "success", 4500);
       }
     } catch (err) {
       console.error("Zipping failed:", err);
-      alert("Failed to compile ZIP archive.");
+      appToast("Failed to compile ZIP archive.", "error");
     } finally {
       setIsExportingZip(null);
     }

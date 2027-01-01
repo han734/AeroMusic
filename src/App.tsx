@@ -52,7 +52,9 @@ import { resolveBestYouTubeTrack } from "./lib/youtubeResolver";
 import { getAllowExplicitContent } from "./lib/contentFilter";
 import { recordListeningHistory } from "./lib/recommendationEngine";
 import { ytMusicGetCharts, ytMusicGetNewReleases } from "./lib/ytMusicService";
-import { Check, X, Loader2, MessageSquare, RefreshCw, Radio, Square, Volume2, VolumeX } from "lucide-react";
+import { Check, X, Loader2, MessageSquare, RefreshCw, Radio, Square, Volume2, VolumeX, WifiOff, Moon } from "lucide-react";
+import { appToast, appConfirm } from "./components/ToastProvider";
+import { triggerHaptic } from "./lib/haptics";
 
 // Helper function to merge cumulative listening stats across devices and sessions
 // Respects statsResetAt timestamps so cleared stats are never resurrected by stale local caches
@@ -183,6 +185,10 @@ export default function App() {
   const [showAuthInsteadOfGuest, setShowAuthInsteadOfGuest] = useState<boolean>(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [isOfflineMode, setIsOfflineMode] = useState<boolean>(false);
+  const [sleepTimerEndAt, setSleepTimerEndAt] = useState<number | null>(null);
+  const [sleepAtEndOfTrack, setSleepAtEndOfTrack] = useState<boolean>(false);
+  const [sleepRemainingSec, setSleepRemainingSec] = useState<number>(0);
+  const lastNonZeroVolumeRef = useRef<number>(75);
   const [explicitLogout, setExplicitLogout] = useState<boolean>(false);
   const [showLandingPage, setShowLandingPage] = useState<boolean>(false);
 
@@ -1127,13 +1133,13 @@ export default function App() {
       if (downloadProgress.trackId === track.id) {
         return; // Already downloading this track
       }
-      alert(`"${downloadProgress.title}" is currently downloading (${downloadProgress.percent}%). Please wait for it to complete.`);
+      appToast(`"${downloadProgress.title}" is currently downloading (${downloadProgress.percent}%). Please wait for it to complete.`, "info");
       return;
     }
 
     // 2. Check if already in offline library
     if (downloadedTracks.some((t) => t.id === track.id)) {
-      alert(`"${track.title}" is already stored in your offline downloads list!`);
+      appToast(`"${track.title}" is already stored in your offline downloads.`, "info");
       return;
     }
 
@@ -1328,9 +1334,13 @@ export default function App() {
   };
 
   const handleDeleteDownloadedTrack = async (track: Track) => {
-    const choice = confirm(
-      `Do you want to delete the file for "${track.title}" from your local system (Downloads folder), or only from the list?\n\nClick "OK" to delete from BOTH the local system & list.\nClick "Cancel" to remove from the list ONLY.`
-    );
+    const choice = await appConfirm({
+      title: "Delete Downloaded Track",
+      message: `Remove "${track.title}" from your local Downloads folder as well?\n\nChoose "Delete File" to delete from BOTH disk & list, or "List Only" to keep the file.`,
+      confirmLabel: "Delete File",
+      cancelLabel: "List Only",
+      destructive: true,
+    });
     
     // We will delete from list in both cases.
     // If choice is true, we send deleteFile=true to the server.
@@ -1351,8 +1361,9 @@ export default function App() {
         if (selectedPlaylist && selectedPlaylist.id === "downloaded-songs") {
           setTracksContext(updated);
         }
+        appToast(`Removed "${track.title}" from offline downloads.`, "info");
       } else {
-        alert("Failed to delete track from server database.");
+        appToast("Failed to delete track from server database.", "error");
       }
     } catch (err) {
       console.error("Error deleting downloaded track:", err);
@@ -1369,7 +1380,7 @@ export default function App() {
   // Download tracks as a playlist (separate from individual downloaded tracks)
   const handleDownloadTracksBulk = async (tracksToDl: Track[], sourceName: string) => {
     if (tracksToDl.length === 0) {
-      alert("No tracks to download!");
+      appToast("No tracks to download.", "warning");
       return;
     }
 
@@ -1492,17 +1503,21 @@ export default function App() {
     setBulkDownloadProgress(null);
     setBlobPos(null);
     if (!cancelDownloadRef.current) {
-      alert(`Saved ${savedCount} tracks from "${sourceName}" to your offline library!`);
+      triggerHaptic([20, 40, 20]);
+      appToast(`Saved ${savedCount} tracks from "${sourceName}" to your offline library!`, "success", 4500);
     }
   };
 
   const handleDeleteDownloadedTracksBulk = async (tracksToDelete: Track[]) => {
     if (tracksToDelete.length === 0) return;
     
-    const confirmMessage = 
-      `Do you want to delete the local files for the ${tracksToDelete.length} selected songs from your Downloads folder, or only from the list?\n\nClick "OK" to delete from BOTH the local folder & list.\nClick "Cancel" to remove from the list ONLY.`;
-      
-    const deleteFile = confirm(confirmMessage);
+    const deleteFile = await appConfirm({
+      title: `Delete ${tracksToDelete.length} Offline Tracks`,
+      message: `Also delete the local files from your Downloads folder?\n\nChoose "Delete Files" to remove from BOTH disk & list, or "List Only" to keep the files.`,
+      confirmLabel: "Delete Files",
+      cancelLabel: "List Only",
+      destructive: true,
+    });
     const ids = tracksToDelete.map(t => t.id);
     
     try {
@@ -1521,7 +1536,7 @@ export default function App() {
         if (selectedPlaylist && selectedPlaylist.id === "downloaded-songs") {
           setTracksContext(updated);
         }
-        alert(`Successfully deleted ${tracksToDelete.length} offline tracks!`);
+        appToast(`Successfully deleted ${tracksToDelete.length} offline tracks.`, "success");
       } else {
         console.error("Bulk delete failed on server:", data.error);
         const updated = downloadedTracks.filter((t) => !ids.includes(t.id));
@@ -2286,7 +2301,7 @@ export default function App() {
     if (isStillUnresolved) {
       console.warn(`[App] Could not resolve playable stream for: "${track.title}" by "${track.artist}"`);
       setIsPlaying(false);
-      alert(`Unable to stream "${track.title}" right now. Please try another track.`);
+      appToast(`Unable to stream "${track.title}" right now. Please try another track.`, "error");
       return;
     }
 
@@ -2334,6 +2349,15 @@ export default function App() {
 
     if (activeRoomId && !isHost) {
       // Listeners do not advance on end-of-track events; they wait for host's transition
+      return;
+    }
+
+    if (sleepAtEndOfTrack) {
+      setSleepAtEndOfTrack(false);
+      setSleepTimerEndAt(null);
+      setSleepRemainingSec(0);
+      setIsPlaying(false);
+      appToast("Sleep timer paused playback.", "info");
       return;
     }
 
@@ -2520,18 +2544,25 @@ export default function App() {
         position: progressRef.current || 0,
       }).catch((e: any) => console.warn("Native MediaNotification update failed:", e));
 
-      // Sync active queue to native MediaNotificationService for zero-WebView background transitions
+      // Sync active queue to native MediaNotificationService using a sliding 100-track window
+      // centered around the current track so long playlists (>100 tracks) keep auto-advancing.
       if (tracksContext.length > 0) {
-        const idx = tracksContext.findIndex((t) => t.id === currentTrack.id);
-        const queuePayload = tracksContext.slice(0, 100).map((t) => ({
+        const fullIdx = tracksContext.findIndex((t) => t.id === currentTrack.id);
+        const WINDOW_SIZE = 100;
+        const start = fullIdx >= 0
+          ? Math.max(0, Math.min(fullIdx - Math.floor(WINDOW_SIZE / 2), Math.max(0, tracksContext.length - WINDOW_SIZE)))
+          : 0;
+        const end = Math.min(tracksContext.length, start + WINDOW_SIZE);
+        const queuePayload = tracksContext.slice(start, end).map((t) => ({
           id: t.id,
           title: t.title || "AeroMusic",
           artist: t.artist || "",
           thumbnail: t.thumbnail || "",
         }));
+        const localIdx = fullIdx >= start && fullIdx < end ? fullIdx - start : -1;
         MediaNotification.setQueue({
           queue: JSON.stringify(queuePayload),
-          index: idx >= 0 && idx < 100 ? idx : -1,
+          index: localIdx,
         }).catch(() => {});
       }
     }
@@ -2815,7 +2846,203 @@ export default function App() {
     } else {
       setTracksContext([]);
     }
+    appToast("Cleared upcoming queue.", "info");
   }, [currentTrack]);
+
+  const handleRemoveFromQueue = useCallback((trackId: string) => {
+    setTracksContext((prev) => prev.filter((t) => t.id !== trackId));
+  }, []);
+
+  const handleMoveQueueItem = useCallback((fromIdx: number, toIdx: number) => {
+    setTracksContext((prev) => {
+      if (fromIdx < 0 || toIdx < 0 || fromIdx >= prev.length || toIdx >= prev.length || fromIdx === toIdx) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      return next;
+    });
+  }, []);
+
+  const handleSetSleepTimer = useCallback((mode: "off" | "end" | number) => {
+    if (mode === "off") {
+      setSleepTimerEndAt(null);
+      setSleepAtEndOfTrack(false);
+      setSleepRemainingSec(0);
+      appToast("Sleep timer turned off.", "info");
+    } else if (mode === "end") {
+      setSleepTimerEndAt(null);
+      setSleepAtEndOfTrack(true);
+      setSleepRemainingSec(0);
+      appToast("Sleep timer: pausing after this track.", "info");
+    } else {
+      const endAt = Date.now() + mode * 60 * 1000;
+      setSleepAtEndOfTrack(false);
+      setSleepTimerEndAt(endAt);
+      setSleepRemainingSec(mode * 60);
+      appToast(`Sleep timer set for ${mode} min.`, "info");
+    }
+  }, []);
+
+  // Sleep timer countdown ticker
+  useEffect(() => {
+    if (!sleepTimerEndAt) return;
+    const tick = () => {
+      const rem = Math.max(0, Math.ceil((sleepTimerEndAt - Date.now()) / 1000));
+      setSleepRemainingSec(rem);
+      if (rem <= 0) {
+        setSleepTimerEndAt(null);
+        setIsPlaying(false);
+        appToast("Sleep timer finished — playback paused.", "info");
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [sleepTimerEndAt]);
+
+  // Global Desktop Keyboard Shortcuts (ignored when typing in inputs/textareas/selects)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      const isEditable =
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        Boolean(target?.isContentEditable);
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setActiveTab("search");
+        setTimeout(() => {
+          const searchInput = document.querySelector<HTMLInputElement>('input[placeholder*="What do you want to play"], input[type="search"]');
+          searchInput?.focus();
+        }, 60);
+        return;
+      }
+
+      if (e.key === "Escape") {
+        if (isExtendedPlayer) setIsExtendedPlayer(false);
+        else if (isFmExtendedOpen) setIsFmExtendedOpen(false);
+        else if (playlistModalTrack) setPlaylistModalTrack(null);
+        else if (shareTrack) setShareTrack(null);
+        return;
+      }
+
+      if (isEditable) return;
+
+      if (e.key === "/") {
+        e.preventDefault();
+        setActiveTab("search");
+        setTimeout(() => {
+          const searchInput = document.querySelector<HTMLInputElement>('input[placeholder*="What do you want to play"], input[type="search"]');
+          searchInput?.focus();
+        }, 60);
+        return;
+      }
+
+      if (e.code === "Space") {
+        e.preventDefault();
+        handlePlayPauseToggle();
+        return;
+      }
+
+      if (e.shiftKey && e.key === "ArrowRight") {
+        e.preventDefault();
+        handleNext();
+        return;
+      }
+      if (e.shiftKey && e.key === "ArrowLeft") {
+        e.preventDefault();
+        handlePrevious();
+        return;
+      }
+
+      if (e.key === "ArrowRight" && currentTrack) {
+        e.preventDefault();
+        handleSeek(Math.min(duration || progressRef.current + 5, progressRef.current + 5));
+        return;
+      }
+      if (e.key === "ArrowLeft" && currentTrack) {
+        e.preventDefault();
+        handleSeek(Math.max(0, progressRef.current - 5));
+        return;
+      }
+
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setVolume((v) => {
+          const next = Math.min(100, v + 5);
+          if (next > 0) lastNonZeroVolumeRef.current = next;
+          return next;
+        });
+        return;
+      }
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setVolume((v) => Math.max(0, v - 5));
+        return;
+      }
+
+      if (e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        setVolume((v) => {
+          if (v > 0) {
+            lastNonZeroVolumeRef.current = v;
+            return 0;
+          }
+          return lastNonZeroVolumeRef.current || 75;
+        });
+        return;
+      }
+
+      if (e.key.toLowerCase() === "l" && currentTrack) {
+        e.preventDefault();
+        handleToggleLike(currentTrack);
+        triggerHaptic(15);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    isExtendedPlayer,
+    isFmExtendedOpen,
+    playlistModalTrack,
+    shareTrack,
+    currentTrack,
+    duration,
+    handlePlayPauseToggle,
+    handleNext,
+    handlePrevious,
+    handleSeek,
+    handleToggleLike,
+  ]);
+
+  // Drag-and-drop Spotify CSV/JSON file anywhere on desktop window to open Spotify Importer
+  useEffect(() => {
+    const onDragOver = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes("Files")) {
+        e.preventDefault();
+      }
+    };
+    const onDrop = (e: DragEvent) => {
+      const files = e.dataTransfer?.files;
+      if (!files || files.length === 0) return;
+      const first = files[0];
+      if (first.name.endsWith(".csv") || first.name.endsWith(".json")) {
+        e.preventDefault();
+        setActiveTab("spotify-import");
+        appToast(`Opened Spotify Importer — drop "${first.name}" to import.`, "info");
+      }
+    };
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, []);
 
   const getFadedVolume = useCallback(() => {
     if (activeRoomId) return volume;
@@ -3323,6 +3550,37 @@ export default function App() {
 
 
 
+          {/* Non-blocking Offline Mode Status Banner */}
+          {isOfflineMode && (
+            <div className="mb-3 mx-3 md:mx-0 flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-100 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <WifiOff size={15} className="text-amber-400 shrink-0" />
+                <span className="truncate font-medium">
+                  Offline mode — showing your downloaded music.
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("library")}
+                  className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 font-semibold transition cursor-pointer"
+                >
+                  Library
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOfflineMode(false);
+                    appToast("Checking connection...", "info", 2000);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold transition cursor-pointer"
+                >
+                  Retry
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Tabs switchboard */}
           {activeTab === "home" && (
             <HomeDashboard
@@ -3740,6 +3998,11 @@ export default function App() {
           hasMultipleFmStations={fmStationsList.length > 1}
           onArtistClick={handleArtistClick}
           onClearQueue={handleClearQueue}
+          onRemoveFromQueue={handleRemoveFromQueue}
+          onMoveQueueItem={handleMoveQueueItem}
+          sleepRemainingSec={sleepRemainingSec}
+          sleepAtEndOfTrack={sleepAtEndOfTrack}
+          onSetSleepTimer={handleSetSleepTimer}
           activeVideoIdOverride={activeVideoIdOverride}
           onShareTrack={(t) => setShareTrack(t)}
           onAddToPlaylist={(t) => setPlaylistModalTrack(t)}
@@ -3878,6 +4141,9 @@ export default function App() {
           onShareTrack={(t) => setShareTrack(t)}
           onAddToPlaylist={(t) => setPlaylistModalTrack(t)}
           isInAnyPlaylist={currentTrack ? playlistTrackIds.has(currentTrack.id) : false}
+          sleepRemainingSec={sleepRemainingSec}
+          sleepAtEndOfTrack={sleepAtEndOfTrack}
+          onSetSleepTimer={handleSetSleepTimer}
           onToggleMv={async (enabled) => {
             if (enabled) {
               if (currentTrack) {

@@ -1,9 +1,10 @@
 'use strict';
 
-const { app, BrowserWindow, shell, dialog, ipcMain, session, nativeImage } = require('electron');
+const { app, BrowserWindow, shell, dialog, ipcMain, session, nativeImage, Tray, Menu, globalShortcut } = require('electron');
 const path = require('path');
 const http = require('http');
 const net = require('net');
+const fsSync = require('fs');
 const { getDiscordRPC } = require('./electron-discord-rpc.cjs');
 
 // Load environment variables from .env if present
@@ -26,6 +27,162 @@ try {
 
 let mainWindow = null;
 let serverPort = 3000;
+let tray = null;
+let isQuitting = false;
+let minimizeToTray = true;
+
+function getWindowStatePath() {
+  return path.join(app.getPath('userData'), 'window-state.json');
+}
+
+function loadWindowState() {
+  try {
+    const file = getWindowStatePath();
+    if (fsSync.existsSync(file)) {
+      const parsed = JSON.parse(fsSync.readFileSync(file, 'utf8'));
+      return {
+        width: typeof parsed.width === 'number' && parsed.width >= 900 ? parsed.width : 1280,
+        height: typeof parsed.height === 'number' && parsed.height >= 600 ? parsed.height : 800,
+        x: typeof parsed.x === 'number' ? parsed.x : undefined,
+        y: typeof parsed.y === 'number' ? parsed.y : undefined,
+        isMaximized: Boolean(parsed.isMaximized),
+        minimizeToTray: parsed.minimizeToTray !== false,
+      };
+    }
+  } catch (err) {
+    console.warn('[WindowState] Failed to load state:', err.message);
+  }
+  return { width: 1280, height: 800, isMaximized: false, minimizeToTray: true };
+}
+
+let saveStateTimer = null;
+function scheduleSaveWindowState() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (saveStateTimer) clearTimeout(saveStateTimer);
+  saveStateTimer = setTimeout(() => {
+    try {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      const isMaximized = mainWindow.isMaximized();
+      const bounds = isMaximized ? mainWindow.getNormalBounds() : mainWindow.getBounds();
+      fsSync.writeFileSync(getWindowStatePath(), JSON.stringify({
+        width: bounds.width,
+        height: bounds.height,
+        x: bounds.x,
+        y: bounds.y,
+        isMaximized,
+        minimizeToTray,
+      }));
+    } catch (err) {
+      console.warn('[WindowState] Failed to save state:', err.message);
+    }
+  }, 400);
+}
+
+function setupSystemTray() {
+  if (tray) return;
+  try {
+    const iconPath = path.join(__dirname, 'icon.png');
+    const icon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
+    tray = new Tray(icon);
+    tray.setToolTip('AeroMusic');
+
+    const rebuildTrayMenu = () => {
+      const contextMenu = Menu.buildFromTemplate([
+        {
+          label: 'Show AeroMusic',
+          click: () => {
+            if (mainWindow) {
+              if (mainWindow.isMinimized()) mainWindow.restore();
+              mainWindow.show();
+              mainWindow.focus();
+            }
+          }
+        },
+        { type: 'separator' },
+        {
+          label: currentThumbarState.isPlaying ? 'Pause' : 'Play',
+          click: () => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('thumbar-action', currentThumbarState.isPlaying ? 'pause' : 'play');
+            }
+          }
+        },
+        {
+          label: 'Next Track',
+          click: () => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('thumbar-action', 'next');
+            }
+          }
+        },
+        {
+          label: 'Previous Track',
+          click: () => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('thumbar-action', 'prev');
+            }
+          }
+        },
+        { type: 'separator' },
+        {
+          label: 'Minimize to Tray on Close',
+          type: 'checkbox',
+          checked: minimizeToTray,
+          click: (item) => {
+            minimizeToTray = Boolean(item.checked);
+            scheduleSaveWindowState();
+          }
+        },
+        { type: 'separator' },
+        {
+          label: 'Quit AeroMusic',
+          click: () => {
+            isQuitting = true;
+            app.quit();
+          }
+        }
+      ]);
+      tray.setContextMenu(contextMenu);
+    };
+
+    rebuildTrayMenu();
+    tray.on('click', () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (mainWindow.isVisible()) {
+        mainWindow.hide();
+      } else {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.show();
+        mainWindow.focus();
+      }
+    });
+    tray.on('right-click', rebuildTrayMenu);
+  } catch (err) {
+    console.warn('[Tray] Could not initialize system tray:', err.message);
+  }
+}
+
+function registerGlobalMediaKeys() {
+  try {
+    globalShortcut.register('MediaPlayPause', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('thumbar-action', currentThumbarState.isPlaying ? 'pause' : 'play');
+      }
+    });
+    globalShortcut.register('MediaNextTrack', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('thumbar-action', 'next');
+      }
+    });
+    globalShortcut.register('MediaPreviousTrack', () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('thumbar-action', 'prev');
+      }
+    });
+  } catch (err) {
+    console.warn('[MediaKeys] Failed to register global media keys:', err.message);
+  }
+}
 
 // Resolve aero-music.app to 127.0.0.1 inside Electron's network stack (bypasses YouTube domain blocks offline)
 app.commandLine.appendSwitch('host-resolver-rules', 'MAP aero-music.app 127.0.0.1');
@@ -110,9 +267,15 @@ async function startBackend(port) {
 // Create the Electron window
 // ─────────────────────────────────────────────
 function createWindow(port) {
+  const savedState = loadWindowState();
+  minimizeToTray = savedState.minimizeToTray;
+
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 800,
+    width: savedState.width,
+    height: savedState.height,
+    ...(typeof savedState.x === 'number' && typeof savedState.y === 'number'
+      ? { x: savedState.x, y: savedState.y }
+      : {}),
     minWidth: 900,
     minHeight: 600,
     title: 'AeroMusic Premium Streamer',
@@ -163,6 +326,22 @@ function createWindow(port) {
   mainWindow.on('show', () => updateTaskbarThumbnailButtons());
   mainWindow.on('restore', () => updateTaskbarThumbnailButtons());
   mainWindow.on('focus', () => updateTaskbarThumbnailButtons());
+  mainWindow.on('resize', scheduleSaveWindowState);
+  mainWindow.on('move', scheduleSaveWindowState);
+  mainWindow.on('maximize', scheduleSaveWindowState);
+  mainWindow.on('unmaximize', scheduleSaveWindowState);
+
+  mainWindow.on('close', (event) => {
+    scheduleSaveWindowState();
+    if (!isQuitting && minimizeToTray && tray) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
+  });
+
+  if (savedState.isMaximized) {
+    mainWindow.maximize();
+  }
 
   // Fallback to 127.0.0.1 if the mapped hostname fails to load
   let triedLocalFallback = false;
@@ -352,6 +531,22 @@ ipcMain.on('set-discord-enabled', (_event, enabled) => {
 });
 
 
+ipcMain.handle('set-always-on-top', (_event, flag) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setAlwaysOnTop(Boolean(flag));
+    return mainWindow.isAlwaysOnTop();
+  }
+  return false;
+});
+
+ipcMain.handle('get-minimize-to-tray', () => minimizeToTray);
+
+ipcMain.handle('set-minimize-to-tray', (_event, enabled) => {
+  minimizeToTray = Boolean(enabled);
+  scheduleSaveWindowState();
+  return minimizeToTray;
+});
+
 ipcMain.handle('toggle-devtools', (event, open) => {
   if (mainWindow) {
     if (open) {
@@ -394,6 +589,8 @@ app.whenReady().then(async () => {
     await startBackend(serverPort);
     await waitForServer(serverPort);
     createWindow(serverPort);
+    setupSystemTray();
+    registerGlobalMediaKeys();
   } catch (err) {
     dialog.showErrorBox(
       'AeroMusic — Startup Error',
@@ -411,6 +608,8 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', () => {
+  isQuitting = true;
+  try { globalShortcut.unregisterAll(); } catch (_) {}
   try {
     const discord = getDiscordRPC();
     discord.destroy();
@@ -418,5 +617,7 @@ app.on('before-quit', () => {
 });
 
 app.on('window-all-closed', () => {
-  app.quit();
+  if (!minimizeToTray || isQuitting) {
+    app.quit();
+  }
 });

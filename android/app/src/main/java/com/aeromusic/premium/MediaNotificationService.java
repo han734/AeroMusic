@@ -27,6 +27,7 @@ import android.support.v4.media.MediaMetadataCompat;
 import android.support.v4.media.session.MediaSessionCompat;
 import android.support.v4.media.session.PlaybackStateCompat;
 import android.util.Log;
+import android.util.LruCache;
 
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
@@ -165,6 +166,7 @@ public class MediaNotificationService extends Service implements AudioManager.On
     private long    lastDurationMs = 0;
     private long    lastPositionMs = 0;
     private Bitmap  lastBitmap     = null;
+    private final LruCache<String, Bitmap> artworkCache = new LruCache<>(20);
     private PowerManager.WakeLock wakeLock = null;
 
     @Override
@@ -1054,10 +1056,18 @@ public class MediaNotificationService extends Service implements AudioManager.On
 
     @SuppressWarnings("deprecation")
     private class ArtworkLoader extends AsyncTask<String, Void, Bitmap> {
+        private String requestedUrl = "";
+
         @Override
         protected Bitmap doInBackground(String... urls) {
+            if (urls == null || urls.length == 0 || urls[0] == null || urls[0].isEmpty()) return null;
+            requestedUrl = urls[0];
+            Bitmap cached = artworkCache.get(requestedUrl);
+            if (cached != null && !cached.isRecycled()) {
+                return cached;
+            }
             try {
-                URL url = new URL(urls[0]);
+                URL url = new URL(requestedUrl);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setConnectTimeout(5000);
                 conn.setReadTimeout(8000);
@@ -1066,6 +1076,9 @@ public class MediaNotificationService extends Service implements AudioManager.On
                 InputStream is = conn.getInputStream();
                 Bitmap bmp = BitmapFactory.decodeStream(is);
                 is.close();
+                if (bmp != null) {
+                    artworkCache.put(requestedUrl, bmp);
+                }
                 return bmp;
             } catch (Exception e) {
                 return null;

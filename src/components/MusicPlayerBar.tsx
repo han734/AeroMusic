@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Volume2, VolumeX, Heart, Music, Tv, Video, Loader2, ListMusic, ListPlus, ListChecks, Download, Check, Minimize2, Maximize2, FileText, Share2, Radio, Sparkles, Square } from "lucide-react";
+import { useState, useRef } from "react";
+import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Volume2, VolumeX, Heart, Music, Tv, Video, Loader2, ListMusic, ListPlus, ListChecks, Download, Check, Minimize2, Maximize2, FileText, Share2, Radio, Sparkles, Square, Moon, ChevronUp, ChevronDown, X } from "lucide-react";
+import { triggerHaptic } from "../lib/haptics";
 import { Track } from "../types";
 import { FmStation } from "./RadioHub";
 import { getPlaceholderUrl } from "../lib/api";
@@ -36,6 +37,11 @@ interface MusicPlayerBarProps {
   onToggleExtendedPlayer: () => void;
   onArtistClick?: (artistName: string) => void;
   onClearQueue?: () => void;
+  onRemoveFromQueue?: (trackId: string) => void;
+  onMoveQueueItem?: (fromIdx: number, toIdx: number) => void;
+  sleepRemainingSec?: number;
+  sleepAtEndOfTrack?: boolean;
+  onSetSleepTimer?: (mode: "off" | "end" | number) => void;
   activeVideoIdOverride?: string | null;
   onToggleMv?: (enabled: boolean) => Promise<void>;
   downloadingTrackId?: string | null;
@@ -90,6 +96,11 @@ export default function MusicPlayerBar({
   onToggleExtendedPlayer,
   onArtistClick,
   onClearQueue,
+  onRemoveFromQueue,
+  onMoveQueueItem,
+  sleepRemainingSec = 0,
+  sleepAtEndOfTrack = false,
+  onSetSleepTimer,
   activeVideoIdOverride,
   onToggleMv,
   downloadingTrackId,
@@ -121,7 +132,38 @@ export default function MusicPlayerBar({
   };
 
   const [showQueue, setShowQueue] = useState(false);
+  const [showSleepMenu, setShowSleepMenu] = useState(false);
   const [loadingMv, setLoadingMv] = useState(false);
+  const touchStartXRef = useRef<number | null>(null);
+  const touchStartYRef = useRef<number | null>(null);
+  const sleepActive = sleepAtEndOfTrack || sleepRemainingSec > 0;
+  const sleepLabel = sleepAtEndOfTrack
+    ? "End"
+    : sleepRemainingSec > 0
+      ? `${Math.ceil(sleepRemainingSec / 60)}m`
+      : "";
+  const handleMobileTouchStart = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    touchStartXRef.current = t.clientX;
+    touchStartYRef.current = t.clientY;
+  };
+  const handleMobileTouchEnd = (e: React.TouchEvent) => {
+    if (touchStartXRef.current === null || touchStartYRef.current === null) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - touchStartXRef.current;
+    const dy = t.clientY - touchStartYRef.current;
+    touchStartXRef.current = null;
+    touchStartYRef.current = null;
+    if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      if (dx < 0) {
+        triggerHaptic(12);
+        onNext();
+      } else {
+        triggerHaptic(12);
+        onPrevious();
+      }
+    }
+  };
   const currentIndex = currentTrack ? tracksContext.findIndex((t) => t.id === currentTrack.id) : -1;
   const upcomingTracks = currentIndex >= 0 ? tracksContext.slice(currentIndex + 1, currentIndex + 4) : tracksContext.slice(0, 3);
   const remainingCount = currentIndex >= 0 ? Math.max(0, tracksContext.length - (currentIndex + 1) - upcomingTracks.length) : Math.max(0, tracksContext.length - upcomingTracks.length);
@@ -360,6 +402,8 @@ export default function MusicPlayerBar({
   return (
     <footer
       id="spotify-player-bar"
+      onTouchStart={handleMobileTouchStart}
+      onTouchEnd={handleMobileTouchEnd}
       className="relative isolate overflow-hidden bg-transparent md:bg-black/75 border-none md:border-t md:border-white/10 p-0 md:px-4 md:py-2.5 select-none text-white font-sans z-40 md:shadow-[0_-12px_40px_rgba(0,0,0,0.55)]"
     >
       {/* Dynamic blurred artwork frosted glass backdrop (Desktop) */}
@@ -594,7 +638,48 @@ export default function MusicPlayerBar({
               <Tv size={16} />
             )}
           </button>
+          {onSetSleepTimer && (
+            <div className="relative">
+              <button
+                type="button"
+                aria-label="Sleep timer"
+                onClick={() => setShowSleepMenu((prev) => !prev)}
+                className={`p-2 rounded-full hover:bg-zinc-900 transition flex items-center gap-1 ${sleepActive ? "text-violet-400" : "text-zinc-400 hover:text-zinc-200"}`}
+                title={sleepActive ? `Sleep timer active (${sleepLabel})` : "Sleep timer"}
+              >
+                <Moon size={15} />
+                {sleepActive && <span className="text-[10px] font-bold">{sleepLabel}</span>}
+              </button>
+              {showSleepMenu && (
+                <div className="absolute bottom-full right-0 mb-2 w-40 rounded-2xl border border-white/10 bg-zinc-900/95 backdrop-blur-xl shadow-2xl p-1.5 z-50">
+                  <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">Sleep Timer</div>
+                  {[
+                    { label: "15 minutes", value: 15 as const },
+                    { label: "30 minutes", value: 30 as const },
+                    { label: "45 minutes", value: 45 as const },
+                    { label: "60 minutes", value: 60 as const },
+                    { label: "End of track", value: "end" as const },
+                    { label: "Off", value: "off" as const },
+                  ].map((opt) => (
+                    <button
+                      key={String(opt.value)}
+                      type="button"
+                      onClick={() => {
+                        onSetSleepTimer(opt.value);
+                        setShowSleepMenu(false);
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-xl text-xs text-zinc-200 hover:bg-white/10 hover:text-white transition cursor-pointer"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           <button
+            type="button"
+            aria-label={showQueue ? "Hide queue" : "Show queue"}
             onClick={() => setShowQueue((prev) => !prev)}
             disabled={!currentTrack}
             className={`p-2 rounded-full hover:bg-zinc-900 transition ${showQueue ? "text-violet-400" : "text-zinc-400 hover:text-zinc-200"}`}
@@ -747,16 +832,59 @@ export default function MusicPlayerBar({
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             {upcomingTracks.length > 0 ? (
-              upcomingTracks.map((track) => (
-                <button
-                  key={track.id}
-                  onClick={() => onQueueTrackSelect(track)}
-                  className="rounded-xl border border-zinc-800 bg-zinc-950/90 p-3 text-left text-sm text-white hover:border-violet-500"
-                >
-                  <div className="font-semibold truncate">{track.title}</div>
-                  <div className="text-zinc-500 text-[11px] truncate">{track.artist}</div>
-                </button>
-              ))
+              upcomingTracks.map((track, offset) => {
+                const absIdx = currentIndex >= 0 ? currentIndex + 1 + offset : offset;
+                return (
+                  <div
+                    key={`${track.id}-${absIdx}`}
+                    className="group flex items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-zinc-950/90 p-3 text-left text-sm text-white hover:border-violet-500 transition"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onQueueTrackSelect(track)}
+                      className="min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <div className="font-semibold truncate">{track.title}</div>
+                      <div className="text-zinc-500 text-[11px] truncate">{track.artist}</div>
+                    </button>
+                    <div className="flex items-center gap-0.5 shrink-0 opacity-80 group-hover:opacity-100">
+                      {onMoveQueueItem && absIdx > (currentIndex >= 0 ? currentIndex + 1 : 0) && (
+                        <button
+                          type="button"
+                          aria-label="Move up in queue"
+                          title="Move up"
+                          onClick={() => onMoveQueueItem(absIdx, absIdx - 1)}
+                          className="p-1 rounded-md text-zinc-500 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                        >
+                          <ChevronUp size={13} />
+                        </button>
+                      )}
+                      {onMoveQueueItem && absIdx < tracksContext.length - 1 && (
+                        <button
+                          type="button"
+                          aria-label="Move down in queue"
+                          title="Move down"
+                          onClick={() => onMoveQueueItem(absIdx, absIdx + 1)}
+                          className="p-1 rounded-md text-zinc-500 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                        >
+                          <ChevronDown size={13} />
+                        </button>
+                      )}
+                      {onRemoveFromQueue && (
+                        <button
+                          type="button"
+                          aria-label="Remove from queue"
+                          title="Remove"
+                          onClick={() => onRemoveFromQueue(track.id)}
+                          className="p-1 rounded-md text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer"
+                        >
+                          <X size={13} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
             ) : (
               <div className="col-span-full rounded-xl border border-zinc-800 bg-zinc-950/90 p-3 text-sm text-zinc-500">
                 No queued tracks. Use search, playlists, or add a track to start a queue.

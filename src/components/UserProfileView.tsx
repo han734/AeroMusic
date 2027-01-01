@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { appToast } from "./ToastProvider";
 import { User, Camera, Shield, Music, Play, Heart, Globe, Lock, Save, Edit3, Loader2, Sparkles, Check, ChevronRight } from "lucide-react";
 import { Track, Playlist, UserProfile } from "../types";
 import { aeroFetch, getPlaceholderUrl } from "../lib/api";
@@ -113,11 +114,11 @@ export default function UserProfileView({
         // Refresh local view
         setProfile(prev => prev ? { ...prev, ...fields } : null);
       } else {
-        alert(data.error || "Failed to update profile settings.");
+        appToast(data.error || "Failed to update profile settings.", "error");
       }
     } catch (e) {
       console.error(e);
-      alert("Network error: Could not sync profile updates.");
+      appToast("Network error: Could not sync profile updates.", "error");
     } finally {
       setIsSaving(false);
     }
@@ -131,7 +132,7 @@ export default function UserProfileView({
       await updateProfileOnServer({ avatar: compressed });
     } catch (err) {
       console.error(err);
-      alert("Failed to compress profile photo.");
+      appToast("Failed to compress profile photo.", "error");
     }
   };
 

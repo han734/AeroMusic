@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { appToast } from "./ToastProvider";
 import { User, Lock, Smile, LogIn, UserPlus, LogOut, CheckCircle, ShieldAlert, Camera, Upload } from "lucide-react";
 import { aeroFetch, getApiBaseUrl, saveApiBaseUrl, autoDiscoverLanServer, CLOUD_API_ENDPOINT } from "../lib/api";
 import { DEFAULT_API_ENDPOINT } from "../lib/default_endpoint";
@@ -230,8 +231,8 @@ export default function AuthPanel({ currentUser, onLoginSuccess, onLogout, onCon
 
   const handleSaveEndpoint = () => {
     saveApiBaseUrl(localEndpoint);
-    alert(`Server endpoint saved to ${localEndpoint || "Auto-detect"}. Reconnecting...`);
-    window.location.reload();
+    appToast(`Server endpoint saved to ${localEndpoint || "Auto-detect"}. Reconnecting...`, "success", 2000);
+    setTimeout(() => window.location.reload(), 600);
   };
 
   const isGuestSession = currentUser && (currentUser.username === "Offline Guest" || (currentUser as any).tier === "Standard (Local)");

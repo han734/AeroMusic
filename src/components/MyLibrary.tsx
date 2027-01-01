@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { appToast, appConfirm } from "./ToastProvider";
 import { 
   Heart, 
   ListMusic, 
@@ -196,21 +197,21 @@ export default function MyLibrary({
 
   const handleExportM3U = async (playlistName: string, tracks: Track[]) => {
     if (tracks.length === 0) {
-      alert("This item has no tracks to export.");
+      appToast("This item has no tracks to export.", "warning");
       return;
     }
     try {
       const savedPath = await exportPlaylistAsM3U(playlistName, tracks);
-      if (savedPath) alert(`Saved M3U playlist to ${savedPath}`);
+      if (savedPath) appToast(`Saved M3U playlist to ${savedPath}`, "success");
     } catch (err) {
       console.error("M3U export failed:", err);
-      alert("Failed to export M3U playlist.");
+      appToast("Failed to export M3U playlist.", "error");
     }
   };
 
   const handleExportZIP = async (playlistName: string, tracks: Track[]) => {
     if (tracks.length === 0) {
-      alert("This item has no tracks to export.");
+      appToast("This item has no tracks to export.", "warning");
       return;
     }
 
@@ -218,11 +219,11 @@ export default function MyLibrary({
     try {
       const { savedPath, includedAudioCount } = await exportPlaylistAsZIP(playlistName, tracks, downloadedTracks);
       if (savedPath) {
-        alert(`Saved ZIP (${includedAudioCount}/${tracks.length} audio tracks) to ${savedPath}`);
+        appToast(`Saved ZIP (${includedAudioCount}/${tracks.length} audio tracks) to ${savedPath}`, "success", 4500);
       }
     } catch (err) {
       console.error("Zipping failed:", err);
-      alert("Failed to build ZIP archive.");
+      appToast("Failed to build ZIP archive.", "error");
     } finally {
       setIsExportingZip(null);
     }
@@ -757,9 +758,16 @@ export default function MyLibrary({
                         {/* Delete playlist */}
                         {onDeletePlaylist && (
                           <button
-                            onClick={() => {
-                              if (confirm(`Are you sure you want to delete the playlist "${pl.name}"?`)) {
+                            onClick={async () => {
+                              const ok = await appConfirm({
+                                title: "Delete Playlist",
+                                message: `Are you sure you want to delete "${pl.name}"?`,
+                                confirmLabel: "Delete",
+                                destructive: true,
+                              });
+                              if (ok) {
                                 onDeletePlaylist(pl.id);
+                                appToast(`Deleted playlist "${pl.name}"`, "info");
                               }
                             }}
                             className="p-1.5 bg-zinc-800 hover:bg-red-950 text-zinc-500 hover:text-red-400 rounded transition cursor-pointer"
@@ -965,8 +973,14 @@ export default function MyLibrary({
                         {/* Delete/Trash Button */}
                         {onDeleteDownloadedTrack && (
                           <button
-                            onClick={() => {
-                              if (confirm(`Are you sure you want to delete the downloaded song "${track.title}"?`)) {
+                            onClick={async () => {
+                              const ok = await appConfirm({
+                                title: "Delete Download",
+                                message: `Are you sure you want to delete the downloaded song "${track.title}"?`,
+                                confirmLabel: "Delete",
+                                destructive: true,
+                              });
+                              if (ok) {
                                 onDeleteDownloadedTrack(track);
                               }
                             }}

@@ -1,6 +1,7 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import {ToastProvider} from './components/ToastProvider.tsx';
 import './index.css';
 
 // Global console logger for diagnostics in packaged builds
@@ -28,6 +29,8 @@ console.warn = (...args) => {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <ToastProvider>
+      <App />
+    </ToastProvider>
   </StrictMode>,
 );
