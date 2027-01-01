@@ -633,7 +633,20 @@ export default function HomeDashboard({
     if (loadingOccasionId) return;
     setLoadingOccasionId(pl.id);
     try {
-      const tracks = await ytMusicSearchSongs(pl.query);
+      let tracks = await fetchCuratedTracks(pl.query, 25);
+      if (!tracks || tracks.length === 0) {
+        try {
+          const res = await aeroFetch("/api/search", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ query: pl.query }),
+          });
+          const data = await res.json();
+          if (data?.success && Array.isArray(data.results)) {
+            tracks = data.results.slice(0, 25);
+          }
+        } catch {}
+      }
       if (tracks && tracks.length > 0) {
         const mapped: Track[] = tracks.slice(0, 25).map((t) => ({
           id: t.id,
